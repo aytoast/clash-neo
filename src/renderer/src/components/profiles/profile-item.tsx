@@ -8,28 +8,24 @@ import {
   Modal,
   ModalBody,
   ModalContent,
-  ModalHeader,
-  Tooltip
+  ModalHeader
 } from '@heroui/react'
-import { IoMdMore, IoMdRefresh } from 'react-icons/io'
-import dayjs from '@renderer/utils/dayjs'
+import { IoMdMore } from 'react-icons/io'
 import React, { Key, useMemo, useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import {
-  exportLocalConfig,
-  getProfileStr,
-  openFile,
-  setProfileStr,
-  updatePluginProfile
-} from '@renderer/utils/ipc'
-import { showError } from '@renderer/utils/error-display'
+import { exportLocalConfig, getProfileStr, openFile, setProfileStr } from '@renderer/utils/ipc'
 import { toast } from '@renderer/components/base/toast'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { useTranslation } from 'react-i18next'
+import { parse, stringify } from 'yaml'
+import { cleanProxiesList } from '@renderer/utils/clean-nodes'
+import { calcTraffic } from '@renderer/utils/calc'
+import dayjs from '@renderer/utils/dayjs'
+import { isReviewCurrentVersion } from '@renderer/review/version'
 import BaseConfirmModal from '../base/base-confirm-modal'
 import LocalNodes from '../local/local-nodes'
-import { isLocalProfile } from '../../../../shared/local-config'
+import { canEditProfileFile, isLocalProfile } from '../../../../shared/local-config'
 import EditTunnelsModal from './edit-tunnels-modal'
 import EditInfoModal from './edit-info-modal'
 import EditFileModal from './edit-file-modal'
@@ -60,14 +56,12 @@ const ProfileItem: React.FC<Props> = (props) => {
   const {
     info,
     isSource = false,
-    addProfileItem,
     removeProfileItem,
     mutateProfileConfig,
     updateProfileItem,
     onPress,
     isCurrent
   } = props
-  const [updating, setUpdating] = useState(false)
   const [openInfoEditor, setOpenInfoEditor] = useState(false)
   const [openFileEditor, setOpenFileEditor] = useState(false)
   const [openTunnelsEditor, setOpenTunnelsEditor] = useState(false)
@@ -90,28 +84,43 @@ const ProfileItem: React.FC<Props> = (props) => {
   const [clickStartPos, setClickStartPos] = useState<{ x: number; y: number } | null>(null)
 
   const menuItems: MenuItem[] = useMemo(() => {
-    const list = [
-      {
-        key: 'edit-info',
-        label: t('profiles.editInfo.title'),
+    const editableProfile = canEditProfileFile(info)
+    const list: MenuItem[] = []
+    if (editableProfile) {
+      list.push({
+        key: 'clean-nodes',
+        label: 'Auto-clean node names',
         showDivider: false,
         color: 'default',
         className: ''
-      } as MenuItem,
-      {
-        key: 'edit-file',
-        label: t('profiles.editFile.title'),
-        showDivider: false,
-        color: 'default',
-        className: ''
-      } as MenuItem,
-      {
-        key: 'edit-tunnels',
-        label: t('profiles.editTunnels.title'),
-        showDivider: false,
-        color: 'default',
-        className: ''
-      } as MenuItem,
+      } as MenuItem)
+    }
+    list.push({
+      key: 'edit-info',
+      label: t('profiles.editInfo.title'),
+      showDivider: false,
+      color: 'default',
+      className: ''
+    } as MenuItem)
+    if (editableProfile) {
+      list.push(
+        {
+          key: 'edit-file',
+          label: t('profiles.editFile.title'),
+          showDivider: false,
+          color: 'default',
+          className: ''
+        } as MenuItem,
+        {
+          key: 'edit-tunnels',
+          label: t('profiles.editTunnels.title'),
+          showDivider: false,
+          color: 'default',
+          className: ''
+        } as MenuItem
+      )
+    }
+    list.push(
       {
         key: 'open-file',
         label: t('profiles.openFile'),
@@ -126,7 +135,7 @@ const ProfileItem: React.FC<Props> = (props) => {
         color: 'danger',
         className: 'text-danger'
       } as MenuItem
-    ]
+    )
     if (info.type === 'remote' && info.url) {
       list.unshift({
         key: 'show-qrcode',
@@ -170,16 +179,34 @@ const ProfileItem: React.FC<Props> = (props) => {
 
   const onMenuAction = async (key: Key): Promise<void> => {
     switch (key) {
+      case 'clean-nodes': {
+        if (!canEditProfileFile(info)) break
+        try {
+          const str = await getProfileStr(info.id)
+          const parsed = parse(str)
+          if (parsed && Array.isArray(parsed.proxies) && parsed.proxies.length > 0) {
+            parsed.proxies = cleanProxiesList(parsed.proxies)
+            await setProfileStr(info.id, stringify(parsed))
+            toast.success(`Cleaned ${parsed.proxies.length} node names`)
+            mutateProfileConfig()
+          } else {
+            toast.warning('No proxies found to clean in this profile')
+          }
+        } catch (e) {
+          toast.error(String(e))
+        }
+        break
+      }
       case 'edit-info': {
         setOpenInfoEditor(true)
         break
       }
       case 'edit-file': {
-        setOpenFileEditor(true)
+        if (canEditProfileFile(info)) setOpenFileEditor(true)
         break
       }
       case 'edit-tunnels': {
-        setOpenTunnelsEditor(true)
+        if (canEditProfileFile(info)) setOpenTunnelsEditor(true)
         break
       }
       case 'open-file': {
@@ -200,12 +227,12 @@ const ProfileItem: React.FC<Props> = (props) => {
         break
       }
       case 'local-nodes': {
-        if (!isCurrent) await changeCurrentProfile(info.id)
+        if (!isCurrent && !(await changeCurrentProfile(info.id))) break
         setOpenLocalNodes(true)
         break
       }
       case 'local-export': {
-        if (!isCurrent) await changeCurrentProfile(info.id)
+        if (!isCurrent && !(await changeCurrentProfile(info.id))) break
         try {
           const result = await exportLocalConfig()
           if (result.path) toast.success(result.path)
@@ -264,9 +291,13 @@ const ProfileItem: React.FC<Props> = (props) => {
     cleanup()
   }
 
+  const currentView = isReviewCurrentVersion()
+  const usage = (info.extra?.upload ?? 0) + (info.extra?.download ?? 0)
+  const total = info.extra?.total ?? 0
+
   return (
     <div
-      className="grid col-span-1"
+      className={currentView ? 'grid col-span-1' : 'w-full'}
       style={{
         position: 'relative',
         transform: CSS.Transform.toString(transform),
@@ -274,7 +305,9 @@ const ProfileItem: React.FC<Props> = (props) => {
         zIndex: isDragging ? 'calc(infinity)' : undefined
       }}
     >
-      {openFileEditor && <EditFileModal id={info.id} onClose={() => setOpenFileEditor(false)} />}
+      {openFileEditor && canEditProfileFile(info) && (
+        <EditFileModal id={info.id} onClose={() => setOpenFileEditor(false)} />
+      )}
       {openLocalNodes && (
         <Modal
           size="3xl"
@@ -317,93 +350,123 @@ const ProfileItem: React.FC<Props> = (props) => {
         />
       )}
 
-      <Card
-        as="div"
-        fullWidth
-        isPressable={false}
-        onContextMenu={handleContextMenu}
-        className={`${isCurrent ? 'bg-primary' : ''} ${onPress ? 'cursor-pointer' : 'cursor-default'} transition-colors duration-150`}
-      >
+      {!currentView ? (
         <div
           ref={setNodeRef}
           {...attributes}
           {...listeners}
-          className="w-full h-full"
+          onContextMenu={handleContextMenu}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
+          className={`w-full px-4 h-10 flex items-center justify-between gap-3 transition-colors hover:bg-content2/40 ${
+            onPress ? 'cursor-pointer' : 'cursor-default'
+          } ${isCurrent ? 'bg-primary/10' : ''}`}
         >
-          <ProfileCardContent
-            info={info}
-            isCurrent={isCurrent}
-            actions={
-              <div className="flex">
-                <Tooltip
-                  placement="left"
-                  content={
-                    info.type === 'local' && !info.pluginId
-                      ? t('common.error.reload')
-                      : dayjs(info.updated).fromNow()
-                  }
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <span
+              className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                isCurrent ? 'bg-primary' : 'bg-default-300'
+              }`}
+            />
+            <span
+              title={info?.name}
+              className="text-xs font-medium text-foreground truncate min-w-0"
+            >
+              {info?.name}
+            </span>
+            <span className="text-2xs font-mono px-1.5 py-0.5 rounded-sm bg-muted text-muted-foreground shrink-0">
+              {info.type}
+            </span>
+            {info.extra && (
+              <span className="text-2xs font-mono text-muted-foreground tabular-nums shrink-0 hidden sm:inline">
+                {`${calcTraffic(usage)} / ${calcTraffic(total)}`}
+              </span>
+            )}
+            {info.updated && (
+              <span className="text-2xs text-muted-foreground shrink-0 hidden md:inline">
+                {dayjs(info.updated).fromNow()}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <Dropdown isOpen={dropdownOpen} onOpenChange={setDropdownOpen}>
+              <DropdownTrigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  color="default"
+                  className="h-7 w-7 min-w-0"
                 >
-                  <Button
-                    isIconOnly
-                    aria-label={
-                      info.type === 'local' && !info.pluginId
-                        ? t('common.error.reload')
-                        : t('common.refresh')
-                    }
-                    size="sm"
-                    variant="light"
-                    color="default"
-                    isDisabled={updating}
-                    onPress={async () => {
-                      try {
-                        setUpdating(true)
-                        if (info.type === 'remote') await addProfileItem(info)
-                        else if (info.pluginId) await updatePluginProfile(info.pluginId, true)
-                        else await setProfileStr(info.id, await getProfileStr(info.id))
-                      } catch (error) {
-                        await showError(error, t('common.error.updateProfileFailed'))
-                      } finally {
-                        setUpdating(false)
-                      }
-                    }}
+                  <IoMdMore color="default" className="text-base text-foreground" />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu onAction={onMenuAction}>
+                {menuItems.map((item) => (
+                  <DropdownItem
+                    showDivider={item.showDivider}
+                    key={item.key}
+                    color={item.color}
+                    className={item.className}
                   >
-                    <IoMdRefresh
-                      color="default"
-                      className={`${isCurrent ? 'text-primary-foreground' : 'text-foreground'} text-[24px] ${updating ? 'animate-spin' : ''}`}
-                    />
-                  </Button>
-                </Tooltip>
-
-                <Dropdown isOpen={dropdownOpen} onOpenChange={setDropdownOpen}>
-                  <DropdownTrigger>
-                    <Button isIconOnly size="sm" variant="light" color="default">
-                      <IoMdMore
-                        color="default"
-                        className={`text-[24px] ${isCurrent ? 'text-primary-foreground' : 'text-foreground'}`}
-                      />
-                    </Button>
-                  </DropdownTrigger>
-                  <DropdownMenu onAction={onMenuAction}>
-                    {menuItems.map((item) => (
-                      <DropdownItem
-                        showDivider={item.showDivider}
-                        key={item.key}
-                        color={item.color}
-                        className={item.className}
-                      >
-                        {item.label}
-                      </DropdownItem>
-                    ))}
-                  </DropdownMenu>
-                </Dropdown>
-              </div>
-            }
-          />
+                    {item.label}
+                  </DropdownItem>
+                ))}
+              </DropdownMenu>
+            </Dropdown>
+          </div>
         </div>
-      </Card>
+      ) : (
+        <Card
+          as="div"
+          fullWidth
+          isPressable={false}
+          onContextMenu={handleContextMenu}
+          className={`${isCurrent ? 'bg-primary' : ''} ${onPress ? 'cursor-pointer' : 'cursor-default'} transition-colors duration-150`}
+        >
+          <div
+            ref={setNodeRef}
+            {...attributes}
+            {...listeners}
+            className="w-full h-full"
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+          >
+            <ProfileCardContent
+              info={info}
+              isCurrent={isCurrent}
+              actions={
+                <div className="flex">
+                  <Dropdown isOpen={dropdownOpen} onOpenChange={setDropdownOpen}>
+                    <DropdownTrigger>
+                      <Button isIconOnly size="sm" variant="light" color="default">
+                        <IoMdMore
+                          color="default"
+                          className={`text-[24px] ${isCurrent ? 'text-primary-foreground' : 'text-foreground'}`}
+                        />
+                      </Button>
+                    </DropdownTrigger>
+                    <DropdownMenu onAction={onMenuAction}>
+                      {menuItems.map((item) => (
+                        <DropdownItem
+                          showDivider={item.showDivider}
+                          key={item.key}
+                          color={item.color}
+                          className={item.className}
+                        >
+                          {item.label}
+                        </DropdownItem>
+                      ))}
+                    </DropdownMenu>
+                  </Dropdown>
+                </div>
+              }
+            />
+          </div>
+        </Card>
+      )}
     </div>
   )
 }

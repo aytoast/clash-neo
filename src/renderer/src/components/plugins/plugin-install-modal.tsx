@@ -5,9 +5,9 @@ import {
   ModalBody,
   ModalFooter,
   Button,
-  Checkbox,
-  Tooltip
+  Checkbox
 } from '@heroui/react'
+import { SimpleTooltip } from '@renderer/components/ui/tooltip'
 import React, { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@renderer/components/base/toast'
@@ -126,9 +126,8 @@ const PluginInstallModal: React.FC<Props> = ({ onClose, initialFile, initialData
   return (
     <Modal
       backdrop="blur"
-      classNames={{ backdrop: 'top-[48px]' }}
+      classNames={{ backdrop: 'top-[32px]' }}
       isOpen
-      hideCloseButton
       onOpenChange={(open) => !open && onClose()}
       size="md"
     >
@@ -184,7 +183,7 @@ const PluginInstallModal: React.FC<Props> = ({ onClose, initialFile, initialData
           )}
         </ModalBody>
         <ModalFooter className="flex items-center justify-between">
-          <Tooltip content={t('plugins.useProxyWarning')} placement="bottom">
+          <SimpleTooltip content={t('plugins.useProxyWarning')} side="bottom">
             <Checkbox
               size="sm"
               isSelected={pluginUseProxy}
@@ -192,7 +191,7 @@ const PluginInstallModal: React.FC<Props> = ({ onClose, initialFile, initialData
             >
               {t('plugins.defaultUseProxy')}
             </Checkbox>
-          </Tooltip>
+          </SimpleTooltip>
           <div className="flex items-center gap-2">
             <Button variant="light" onPress={onClose}>
               {t('plugins.cancel')}

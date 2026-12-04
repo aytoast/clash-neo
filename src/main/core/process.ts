@@ -15,11 +15,8 @@ const CORE_READY_RETRY_INTERVAL_MS = 100
 const windowsCoreExecutables = ['mihomo.exe', 'mihomo-alpha.exe', 'mihomo-smart.exe']
 
 export async function cleanupSocketFile(): Promise<void> {
-  if (process.platform === 'win32') {
-    await cleanupWindowsNamedPipes()
-  } else {
-    await cleanupUnixSockets()
-  }
+  // Windows pipe names include this application's PID and are released by the OS.
+  if (process.platform !== 'win32') await cleanupUnixSockets()
 }
 
 // thorough=true 走 PowerShell 慢路径，仅在外部控制器监听冲突时使用

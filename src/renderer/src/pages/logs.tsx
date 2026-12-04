@@ -1,7 +1,9 @@
 import BasePage from '@renderer/components/base/base-page'
 import LogItem from '@renderer/components/logs/log-item'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Divider, Input, Select, SelectItem } from '@heroui/react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { motion } from 'motion/react'
+import { Input } from '@heroui/react'
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso'
 import { IoLocationSharp } from 'react-icons/io5'
 import { CgTrash } from 'react-icons/cg'
@@ -56,8 +58,13 @@ if (import.meta.hot) {
   })
 }
 
-const Logs: React.FC = () => {
+interface LogsProps {
+  embedded?: boolean
+}
+
+const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const [logs, setLogs] = useState<IMihomoLogInfo[]>(cachedLogs.log)
   const [filter, setFilter] = useState(() => {
     return localStorage.getItem(LOGS_FILTER_KEY) || ''
@@ -109,64 +116,76 @@ const Logs: React.FC = () => {
     }
   }, [])
 
-  return (
-    <BasePage title={t('logs.title')}>
-      <div className="sticky top-0 z-40">
-        <div className="w-full flex p-2">
+  const headerControls = (
+    <div className="flex items-center gap-1.5 app-nodrag">
+      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md border border-divider bg-content1/80 text-xs">
+        {(['error', 'warning', 'info', 'debug'] as const).map((lvl) => (
+          <button
+            key={lvl}
+            type="button"
+            onClick={() => setLevelFilter(lvl)}
+            className={`relative px-2 py-0.5 rounded-sm transition-[color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.97] capitalize ${
+              levelFilter === lvl
+                ? 'text-primary font-semibold'
+                : 'text-default-500 hover:text-foreground hover:bg-content2/50 font-medium'
+            }`}
+          >
+            {levelFilter === lvl && (
+              <motion.span
+                layoutId="logs-level-pill"
+                transition={{ type: 'spring', duration: 0.25, bounce: 0.12 }}
+                className="absolute inset-0 rounded-sm bg-primary/15 -z-0"
+              />
+            )}
+            <span className="relative z-10">{t(`mihomo.${lvl}`)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="w-[1px] h-3.5 bg-divider/60 mx-0.5 shrink-0" />
+      <button
+        type="button"
+        title={t('logs.autoScroll')}
+        aria-label={t('logs.autoScroll')}
+        onClick={() => setTrace((prev) => !prev)}
+        className={`h-7 w-7 inline-flex items-center justify-center rounded-md transition-colors ${
+          trace
+            ? 'bg-primary/15 text-primary'
+            : 'text-default-500 hover:text-foreground hover:bg-default-200/50'
+        }`}
+      >
+        <IoLocationSharp className="text-sm" />
+      </button>
+      <button
+        type="button"
+        title={t('logs.clear')}
+        aria-label={t('logs.clear')}
+        onClick={() => cachedLogs.clean()}
+        className="h-7 w-7 inline-flex items-center justify-center rounded-md text-danger hover:bg-danger/10 transition-colors"
+      >
+        <CgTrash className="text-base" />
+      </button>
+    </div>
+  )
+
+  const bodyContent = (
+    <div className="flex flex-col h-full w-full">
+      <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-divider shrink-0">
+        <div className="w-full flex flex-wrap px-4 py-2 min-h-[40px] items-center justify-between gap-2">
           <Input
             size="sm"
             value={filter}
             placeholder={t('logs.filter')}
             isClearable
+            className="min-w-[160px] flex-1 max-w-sm"
+            classNames={{
+              inputWrapper: 'h-7 min-h-7 bg-content1/60 border border-divider shadow-none'
+            }}
             onValueChange={setFilter}
           />
-          <Select
-            size="sm"
-            className="ml-2 w-28 shrink-0"
-            aria-label={t('mihomo.selectLogLevel')}
-            selectedKeys={[levelFilter]}
-            disallowEmptySelection
-            onSelectionChange={(selection) => {
-              const level = selection.currentKey
-              if (level && level in logLevelOrder) setLevelFilter(level as LogLevel)
-            }}
-          >
-            <SelectItem key="silent">{t('mihomo.silent')}</SelectItem>
-            <SelectItem key="error">{t('mihomo.error')}</SelectItem>
-            <SelectItem key="warning">{t('mihomo.warning')}</SelectItem>
-            <SelectItem key="info">{t('mihomo.info')}</SelectItem>
-            <SelectItem key="debug">{t('mihomo.debug')}</SelectItem>
-          </Select>
-          <Button
-            size="sm"
-            isIconOnly
-            className="ml-2"
-            color={trace ? 'primary' : 'default'}
-            variant={trace ? 'solid' : 'bordered'}
-            title={t('logs.autoScroll')}
-            onPress={() => {
-              setTrace((prev) => !prev)
-            }}
-          >
-            <IoLocationSharp className="text-lg" />
-          </Button>
-          <Button
-            size="sm"
-            isIconOnly
-            title={t('logs.clear')}
-            className="ml-2"
-            variant="light"
-            color="danger"
-            onPress={() => {
-              cachedLogs.clean()
-            }}
-          >
-            <CgTrash className="text-lg" />
-          </Button>
+          {headerControls}
         </div>
-        <Divider />
       </div>
-      <div className="h-[calc(100vh-100px)] mt-px">
+      <div className={embedded ? 'flex-1 min-h-0' : 'h-[calc(100vh-76px)]'}>
         <Virtuoso
           ref={virtuosoRef}
           data={filteredLogs}
@@ -177,6 +196,19 @@ const Logs: React.FC = () => {
           )}
         />
       </div>
+    </div>
+  )
+
+  if (embedded) {
+    return bodyContent
+  }
+
+  return (
+    <BasePage
+      title={t('logs.title')}
+      breadcrumb={{ parentLabel: 'Settings', onBack: () => navigate('/settings?tab=about') }}
+    >
+      {bodyContent}
     </BasePage>
   )
 }

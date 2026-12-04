@@ -1,17 +1,25 @@
+// Remove preview credentials before other modules can start child processes.
+// eslint-disable-next-line import/order
+import { previewSettings } from './utils/preview-env'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { electronApp, optimizer } from '@electron-toolkit/utils'
+import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { app, dialog, ipcMain } from 'electron'
 import i18next from 'i18next'
 import { initI18n } from '../shared/i18n'
-import { registerIpcMainHandlers } from './utils/ipc'
+import {
+  registerIpcMainHandlers,
+  startAgentHotControl,
+  startNativePreviewBridge
+} from './utils/ipc'
 import { getAppConfig, patchAppConfig, subscribeAppConfig } from './config'
 import {
   beginCoreInitialization,
   completeCoreInitialization,
   startCoreForStartup,
   checkAdminRestartForTun,
-  checkHighPrivilegeCore,
+  checkTunPermissions,
+  grantTunPermissions,
   restartAsAdmin,
   initAdminStatus,
   checkAdminPrivileges,
@@ -21,6 +29,7 @@ import { createTray } from './resolve/tray'
 import { init, initBasic, safeShowErrorBox, startSubStoreServices } from './utils/init'
 import { initShortcut } from './resolve/shortcut'
 import { initProfileUpdater } from './core/profileUpdater'
+import { stopProxyLocationChecks } from './local/proxy-location-service'
 import { startMonitor } from './resolve/trafficMonitor'
 import { showFloatingWindow } from './resolve/floatingWindow'
 import { logger, createLogger } from './utils/logger'
@@ -88,6 +97,10 @@ async function ensureSupportedWindowsPowerShell(): Promise<boolean> {
 }
 
 configureAppPaths()
+app.once('before-quit', stopProxyLocationChecks)
+if (!app.isPackaged) {
+  app.commandLine.appendSwitch('remote-debugging-port', '9222')
+}
 subscribeAppConfig((config) => setTrafficUsageEnabled(config.enableTrafficLogger === true))
 
 const mainLogger = createLogger('Main')
@@ -247,36 +260,26 @@ const initPromise = (async () => {
   return { appConfig: await appConfigPromise, adminPromise }
 })()
 
-async function ensureNoHighPrivilegeCore(isAdmin: boolean): Promise<boolean> {
-  if (process.platform !== 'win32' || isAdmin) return true
+async function ensureStartupAdminElevation(isAdmin: boolean): Promise<boolean> {
+  if (process.platform !== 'win32' || isAdmin || is.dev || previewSettings.enabled) return true
+
+  if (process.argv.includes('--admin-elevation-attempted')) {
+    safeShowErrorBox(
+      'common.error.adminRequired',
+      i18next.t('common.error.adminRequired') ||
+        'Administrator privileges are required to run Virtual tunnel.'
+    )
+    app.exit(1)
+    return false
+  }
 
   try {
-    if (!(await checkHighPrivilegeCore())) return true
-
-    const choice = dialog.showMessageBoxSync({
-      type: 'warning',
-      title: i18next.t('core.highPrivilege.title'),
-      message: i18next.t('core.highPrivilege.message'),
-      buttons: [i18next.t('common.confirm'), i18next.t('common.cancel')],
-      defaultId: 0,
-      cancelId: 1
-    })
-
-    if (choice === 0) {
-      try {
-        await restartAsAdmin(false)
-        app.exit(0)
-      } catch (error) {
-        safeShowErrorBox('common.error.adminRequired', `${error}`)
-        app.exit(1)
-      }
-    } else {
-      app.exit(0)
-    }
+    await restartAsAdmin(false, ['--admin-elevation-attempted'])
     return false
-  } catch (e) {
-    mainLogger.error('Failed to check high privilege core', e)
-    return true
+  } catch (error) {
+    safeShowErrorBox('common.error.adminRequired', `${error}`)
+    app.exit(1)
+    return false
   }
 }
 
@@ -288,16 +291,21 @@ app
     const { appConfig, adminPromise } = await initPromise
     beginCoreInitialization()
 
-    // 安全检查尽早并行执行，但只用一个布尔 gate 控制核心启动。
+    // 安全检查尽早并行执行，并在未提权时阻止普通窗口闪现。
     const startupSafetyPromise = (async (): Promise<boolean> => {
       const isAdmin = await adminPromise
       await initAdminStatus()
       if (!(await ensureSupportedWindowsPowerShell())) return false
-      return ensureNoHighPrivilegeCore(isAdmin)
+      return ensureStartupAdminElevation(isAdmin)
     })().catch((error) => {
       mainLogger.error('Startup safety checks failed', error)
       return false
     })
+
+    if (!(await startupSafetyPromise)) {
+      completeCoreInitialization(false)
+      return
+    }
 
     const rendererFirstContentWaiter = createRendererFirstContentWaiter()
 
@@ -321,24 +329,26 @@ app
     markInitialRendererReady()
 
     // 首窗完成加载后再启动磁盘和子进程密集型任务，避免与 renderer 抢占冷启动资源。
-    const runtimeInitPromise = startupSafetyPromise
-      .then(async (canContinue) => {
-        if (!canContinue) return
-        await init()
-      })
-      .catch((error) => {
-        mainLogger.error('Failed to initialize background services', error)
-      })
+    const runtimeInitPromise = init().catch((error) => {
+      mainLogger.error('Failed to initialize background services', error)
+    })
 
     let coreStarted = false
     const coreStartPromise = (async (): Promise<void> => {
-      if (!(await startupSafetyPromise)) {
-        completeCoreInitialization(false)
-        return
-      }
-
       try {
         initCoreWatcher()
+        if (
+          (process.platform === 'darwin' || process.platform === 'linux') &&
+          !is.dev &&
+          !previewSettings.enabled
+        ) {
+          const permitted = await checkTunPermissions().catch(() => false)
+          if (!permitted) {
+            await grantTunPermissions().catch((e) => {
+              mainLogger.warn('Failed to grant TUN core permissions on startup', e)
+            })
+          }
+        }
         const startPromises = await startCoreForStartup()
         if (startPromises.length > 0) {
           startPromises[0].then(async () => {
@@ -416,7 +426,12 @@ app
     }
 
     await Promise.all(uiTasks)
-    void runtimeInitPromise
+    void Promise.all([runtimeInitPromise, coreStartPromise])
+      .then(() => {
+        startNativePreviewBridge(previewSettings)
+        return startAgentHotControl()
+      })
+      .catch((error) => mainLogger.warn('Failed to start control/preview connection', error))
     await Promise.all([coreStartPromise, monitorPromise])
 
     if (coreStarted) {

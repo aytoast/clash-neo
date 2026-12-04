@@ -41,6 +41,9 @@ export default defineConfig({
   },
   renderer: {
     define: { __LEGACY_BUILD__: JSON.stringify(isLegacyBuild) },
+    server: process.env.RENDERER_PORT
+      ? { port: Number(process.env.RENDERER_PORT), strictPort: true }
+      : undefined,
     build: {
       rollupOptions: {
         input: {

@@ -3,8 +3,17 @@ export type LocalObject = Record<string, unknown>
 export const LOCAL_PROFILE_ID = 'local'
 export const LEGACY_SIMPLE_PROFILE_ID = 'simple-mode'
 
-export function isLocalProfile(item?: { id?: string; type?: string; pluginId?: string }): boolean {
-  return item?.type === 'local' && item.id !== 'default' && !item.pluginId
+export function isLocalProfile(item?: {
+  id?: string
+  type?: string
+  pluginId?: string
+  sourceBase?: boolean
+}): boolean {
+  return item?.type === 'local' && item.id !== 'default' && !item.pluginId && !item.sourceBase
+}
+
+export function canEditProfileFile(item?: { type?: string }): boolean {
+  return item?.type !== 'remote'
 }
 
 export const LOCAL_BUILTIN_OUTBOUNDS: readonly string[] = [
@@ -82,6 +91,7 @@ export type LocalModule = keyof typeof LOCAL_MODULES
 
 export interface LocalSubscriptionOptions {
   mode: 'group' | 'nodes'
+  requireLinkedFile?: boolean
   prefix?: string
   providerName?: string
   targetGroups?: string[]

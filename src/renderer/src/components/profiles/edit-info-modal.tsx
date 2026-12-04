@@ -1,24 +1,20 @@
+import { Checkbox, Switch, Tab, Tabs } from '@heroui/react'
+import { Badge } from '@renderer/components/ui/badge'
+import { Button } from '@renderer/components/ui/button'
 import {
-  cn,
-  Modal,
-  ModalContent,
-  ModalHeader,
-  ModalBody,
-  ModalFooter,
-  Button,
-  Checkbox,
-  Input,
-  Switch,
-  Select,
-  SelectItem,
-  Dropdown,
-  DropdownTrigger,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@renderer/components/ui/dialog'
+import {
   DropdownMenu,
-  DropdownItem,
-  Tabs,
-  Tab,
-  Tooltip
-} from '@heroui/react'
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@renderer/components/ui/dropdown-menu'
+import { Input } from '@renderer/components/ui/input'
 import { toast } from '@renderer/components/base/toast'
 import React, { useEffect, useState } from 'react'
 import { useOverrideConfig } from '@renderer/hooks/use-override-config'
@@ -35,15 +31,15 @@ import {
   addProfileItem as importProfile,
   updateProfileItem as saveProfile
 } from '@renderer/utils/ipc'
-import { MdDeleteForever, MdInfoOutline } from 'react-icons/md'
-import { FaPlus } from 'react-icons/fa6'
+import { LuChevronDown, LuChevronRight, LuPlus, LuTrash2 } from 'react-icons/lu'
 import { useTranslation } from 'react-i18next'
-import { isValidCron } from 'cron-validator'
 import { parse } from 'yaml'
-import SettingItem from '../base/base-setting-item'
 import type { LocalObject, LocalSubscriptionOptions } from '../../../../shared/local-config'
+import { DetailRow, DetailSection } from '../base/detail-sheet-rows'
 import ProviderOptions from '../local/provider-options'
 import type { HeaderRow } from '../local/provider-fields'
+
+const DEFAULT_AUTO_UPDATE_INTERVAL_MINUTES = 1440
 
 interface Props {
   item: IProfileItem
@@ -51,12 +47,22 @@ interface Props {
   updateProfileItem?: (item: IProfileItem) => Promise<void>
   addProfileItem?: (item: IProfileItem) => Promise<void>
   onImported?: (item: IProfileItem) => void
+  onImportMultiUrls?: (urls: string[]) => Promise<void>
   onClose: () => void
 }
 const EditInfoModal: React.FC<Props> = (props) => {
-  const { item, mode = 'edit', updateProfileItem, addProfileItem, onImported, onClose } = props
+  const {
+    item,
+    mode = 'edit',
+    updateProfileItem,
+    addProfileItem,
+    onImported,
+    onImportMultiUrls,
+    onClose
+  } = props
   const { mutateProfileConfig } = useProfileConfig()
   const { mutate } = useSWRConfig()
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [localOptions, setLocalOptions] = useState<LocalSubscriptionOptions>({
     mode: 'group'
   })
@@ -69,14 +75,12 @@ const EditInfoModal: React.FC<Props> = (props) => {
   const [saving, setSaving] = useState(false)
   const { overrideConfig } = useOverrideConfig()
   const { items: overrideItems = [] } = overrideConfig || {}
-  const [values, setValues] = useState({
-    ...item
-  })
+  const [values, setValues] = useState<IProfileItem>(() => ({
+    ...item,
+    ...(item.type === 'remote' ? { useProxy: true } : {})
+  }))
   const isImportMode = mode === 'import'
   const asSource = isImportMode || isSourceProfile
-  const inputWidth = asSource
-    ? 'w-[65%] min-w-0'
-    : 'w-[400px] md:w-[400px] lg:w-[600px] xl:w-[800px]'
   const { t } = useTranslation()
   useEffect(() => {
     const url = values.url?.trim()
@@ -85,12 +89,11 @@ const EditInfoModal: React.FC<Props> = (props) => {
     const timer = setTimeout(() => {
       getProfileImportInfo({
         url,
-        useProxy: values.useProxy,
+        useProxy: true,
         userAgent: values.userAgent,
         authToken: values.authToken,
         substore: values.substore,
-        allowFixedInterval: values.allowFixedInterval,
-        updateTimeout: values.updateTimeout
+        allowFixedInterval: values.allowFixedInterval
       })
         .then((info) => {
           if (!active) return
@@ -103,8 +106,6 @@ const EditInfoModal: React.FC<Props> = (props) => {
               (!next.name || next.name === 'Remote File')
             )
               next.name = info.name
-            if (info.home && !next.customHome && /^https?:\/\//i.test(info.home))
-              next.customHome = info.home
             if (info.interval && !next.interval) {
               next.interval = info.interval
               next.autoUpdate = true
@@ -125,12 +126,10 @@ const EditInfoModal: React.FC<Props> = (props) => {
     isImportMode,
     values.type,
     values.url,
-    values.useProxy,
     values.userAgent,
     values.authToken,
     values.substore,
-    values.allowFixedInterval,
-    values.updateTimeout
+    values.allowFixedInterval
   ])
   useEffect(() => {
     if (isImportMode) return
@@ -292,10 +291,12 @@ const EditInfoModal: React.FC<Props> = (props) => {
       active = false
     }
   }, [asSource])
-  const customHome = values.customHome?.trim() || ''
-  const validHome = !customHome || (/^https?:\/\//i.test(customHome) && URL.canParse(customHome))
+  const detectedUrls = React.useMemo(() => {
+    if (!isImportMode || values.type !== 'remote' || !values.url) return []
+    return values.url.match(/https?:\/\/[^\s,]+/gi) || []
+  }, [isImportMode, values.type, values.url])
+
   const canSave =
-    validHome &&
     (!asSource || isImportMode || optionsLoaded) &&
     (!isImportMode ||
       (values.type === 'remote' ? Boolean(values.url?.trim()) : values.file != null))
@@ -303,11 +304,34 @@ const EditInfoModal: React.FC<Props> = (props) => {
   const onSave = async (): Promise<void> => {
     setSaving(true)
     try {
+      if (
+        isImportMode &&
+        values.type === 'remote' &&
+        detectedUrls.length > 1 &&
+        onImportMultiUrls
+      ) {
+        await onImportMultiUrls(detectedUrls)
+        onClose()
+        return
+      }
+      const autoUpdate = values.autoUpdate ?? false
+      const normalizedValues: IProfileItem =
+        values.type === 'remote'
+          ? {
+              ...values,
+              useProxy: true,
+              autoUpdate,
+              interval: autoUpdate
+                ? values.interval || DEFAULT_AUTO_UPDATE_INTERVAL_MINUTES
+                : values.interval,
+              updateTimeout: undefined
+            }
+          : values
       const updatedItem = asSource
-        ? values
+        ? normalizedValues
         : {
-            ...values,
-            override: values.override?.filter(
+            ...normalizedValues,
+            override: normalizedValues.override?.filter(
               (i) =>
                 overrideItems.find((t) => t.id === i) &&
                 !overrideItems.find((t) => t.id === i)?.global
@@ -362,7 +386,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
   }
 
   const selectLocalFile = async (): Promise<void> => {
-    const files = await getFilePath(['yml', 'yaml'])
+    const files = await getFilePath(['yml', 'yaml', 'json', 'txt'])
     if (!files?.length) return
 
     const file = await readTextFile(files[0])
@@ -371,366 +395,402 @@ const EditInfoModal: React.FC<Props> = (props) => {
       ...values,
       type: 'local',
       file,
+      sourcePath: files[0],
       name: values.name || fileName || values.name
     })
   }
 
+  const fieldInputClass =
+    'h-8 rounded-lg border border-divider/70 bg-background px-2.5 text-xs font-mono'
+
   const subscriptionFields = (
-    <>
-      {isImportMode && (
-        <SettingItem title={t('profiles.editInfo.type')}>
-          <Select
-            classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            size="sm"
-            className={cn(inputWidth)}
-            selectedKeys={new Set([values.type])}
-            disallowEmptySelection={true}
-            onSelectionChange={(v) => {
-              setValues({
-                ...values,
-                type: v.currentKey as 'remote' | 'local'
-              })
-            }}
-          >
-            <SelectItem key="remote">{t('profiles.remote')}</SelectItem>
-            <SelectItem key="local">{t('profiles.local')}</SelectItem>
-          </Select>
-        </SettingItem>
-      )}
-      <SettingItem title={t('profiles.editInfo.name')}>
-        <Input
-          size="sm"
-          className={cn(inputWidth)}
-          value={values.name}
-          onValueChange={(v) => {
-            setValues({ ...values, name: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem title={t('profiles.editInfo.customHome')}>
-        <Input
-          size="sm"
-          type="url"
-          aria-label={t('profiles.editInfo.customHome')}
-          className={cn(inputWidth)}
-          value={values.customHome || ''}
-          isInvalid={!validHome}
-          errorMessage={t('profiles.editInfo.invalidHome')}
-          placeholder={values.home || t('profiles.editInfo.homePlaceholder')}
-          onValueChange={(customHome) => setValues({ ...values, customHome })}
-        />
-      </SettingItem>
-      {(isImportMode || isSourceProfile) && (
-        <SettingItem title={t('profiles.editInfo.source.title')}>
-          <Tabs
-            size="sm"
-            aria-label={t('profiles.editInfo.source.title')}
-            selectedKey={localOptions.mode}
-            onSelectionChange={(key) => {
-              setLocalOptions({
-                ...localOptions,
-                mode: key as LocalSubscriptionOptions['mode']
-              })
-            }}
-          >
-            <Tab key="group" title={t('profiles.editInfo.source.group')} />
-            <Tab key="nodes" title={t('profiles.editInfo.source.nodes')} />
-          </Tabs>
-        </SettingItem>
-      )}
-      {asSource && (
-        <>
-          {localOptions.mode === 'group' && (
-            <SettingItem title="引用名称">
-              <Input
+    <div className="flex flex-col gap-3">
+      <DetailSection title="General" className={asSource && !isImportMode ? 'border-t-0 pt-0' : ''}>
+        {isImportMode && (
+          <DetailRow
+            label={t('profiles.editInfo.type')}
+            value={
+              <select
+                aria-label={t('profiles.editInfo.type')}
+                value={values.type}
+                onChange={(e) =>
+                  setValues({
+                    ...values,
+                    type: e.target.value as 'remote' | 'local'
+                  })
+                }
+                className="h-7 rounded-lg border border-divider/70 bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+              >
+                <option value="remote">{t('profiles.remote')}</option>
+                <option value="local">{t('profiles.local')}</option>
+              </select>
+            }
+          />
+        )}
+
+        <div className="space-y-1 py-0.5">
+          <label className="block text-xs text-muted-foreground">
+            {t('profiles.editInfo.name')}
+          </label>
+          <Input
+            className={fieldInputClass}
+            value={values.name}
+            onChange={(e) => setValues({ ...values, name: e.target.value })}
+          />
+        </div>
+
+        {(isImportMode || isSourceProfile) && (
+          <DetailRow
+            label={t('profiles.editInfo.source.title')}
+            value={
+              <Tabs
                 size="sm"
-                className={cn(inputWidth)}
-                value={localOptions.providerName ?? ''}
-                placeholder={values.name}
-                onValueChange={(providerName) => setLocalOptions({ ...localOptions, providerName })}
+                aria-label={t('profiles.editInfo.source.title')}
+                selectedKey={localOptions.mode}
+                onSelectionChange={(key) => {
+                  setLocalOptions({
+                    ...localOptions,
+                    mode: key as LocalSubscriptionOptions['mode']
+                  })
+                }}
+              >
+                <Tab key="group" title={t('profiles.editInfo.source.group')} />
+                <Tab key="nodes" title={t('profiles.editInfo.source.nodes')} />
+              </Tabs>
+            }
+          />
+        )}
+
+        {asSource && localOptions.mode === 'group' && (
+          <div className="space-y-1 py-0.5">
+            <label className="block text-xs text-muted-foreground">引用名称</label>
+            <Input
+              className={fieldInputClass}
+              value={localOptions.providerName ?? ''}
+              placeholder={values.name}
+              onChange={(e) => setLocalOptions({ ...localOptions, providerName: e.target.value })}
+            />
+          </div>
+        )}
+
+        {asSource && !isImportMode && sourceGroupsLoaded && (
+          <div className="space-y-1.5 py-1">
+            <span className="block text-xs text-muted-foreground">关联代理组</span>
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+              {localGroupNames.length ? (
+                localGroupNames.map((name) => (
+                  <Checkbox
+                    key={name}
+                    size="sm"
+                    isSelected={localOptions.targetGroups?.includes(name) ?? false}
+                    onValueChange={(selected) =>
+                      setLocalOptions((current) => ({
+                        ...current,
+                        targetGroups: selected
+                          ? [...new Set([...(current.targetGroups || []), name])]
+                          : (current.targetGroups || []).filter((item) => item !== name)
+                      }))
+                    }
+                  >
+                    <span className="text-xs">{name}</span>
+                  </Checkbox>
+                ))
+              ) : (
+                <span className="text-xs text-muted-foreground">暂无代理组</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1 py-0.5">
+          <label className="block text-xs text-muted-foreground">
+            {t('profiles.editInfo.ageSecretKey')}
+          </label>
+          <Input
+            type="password"
+            className={fieldInputClass}
+            value={values.ageSecretKey || ''}
+            onChange={(e) => setValues({ ...values, ageSecretKey: e.target.value || undefined })}
+            placeholder={t('profiles.editInfo.ageSecretKeyPlaceholder')}
+          />
+        </div>
+
+        {isImportMode && values.type === 'local' && (
+          <DetailRow
+            label={t('profiles.editInfo.file')}
+            value={
+              <Button
+                size="sm"
+                variant={values.file ? 'secondary' : 'default'}
+                className="h-7 px-2.5 text-xs"
+                onClick={() => void selectLocalFile()}
+              >
+                {values.file
+                  ? values.name || t('profiles.editInfo.selectFile')
+                  : t('profiles.editInfo.selectFile')}
+              </Button>
+            }
+          />
+        )}
+      </DetailSection>
+
+      {values.type === 'remote' && (
+        <DetailSection title="Subscription">
+          <div className="space-y-1 py-0.5">
+            <label className="block text-xs text-muted-foreground">
+              {t('profiles.editInfo.url')}
+            </label>
+            <Input
+              className={fieldInputClass}
+              value={values.url}
+              onChange={(e) => setValues({ ...values, url: e.target.value })}
+            />
+          </div>
+          <div className="space-y-1 py-0.5">
+            <label className="block text-xs text-muted-foreground">
+              {t('profiles.editInfo.authToken')}
+            </label>
+            <Input
+              type="password"
+              className={fieldInputClass}
+              value={values.authToken || ''}
+              onChange={(e) => setValues({ ...values, authToken: e.target.value })}
+              placeholder={t('profiles.editInfo.authTokenPlaceholder')}
+            />
+          </div>
+          <div className="space-y-1 py-0.5">
+            <label className="block text-xs text-muted-foreground">
+              {t('profiles.editInfo.userAgent')}
+            </label>
+            <Input
+              className={fieldInputClass}
+              value={values.userAgent || ''}
+              onChange={(e) => setValues({ ...values, userAgent: e.target.value || undefined })}
+              placeholder={t('profiles.editInfo.userAgentPlaceholder')}
+            />
+          </div>
+          <DetailRow
+            label={t('profiles.editInfo.autoUpdate')}
+            value={
+              <Switch
+                size="sm"
+                isSelected={values.autoUpdate ?? false}
+                onValueChange={(v) => {
+                  setValues({
+                    ...values,
+                    autoUpdate: v,
+                    interval: v
+                      ? values.interval || DEFAULT_AUTO_UPDATE_INTERVAL_MINUTES
+                      : values.interval
+                  })
+                }}
               />
-            </SettingItem>
-          )}
-          {!isImportMode && sourceGroupsLoaded && (
-            <SettingItem title="关联代理组">
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                {localGroupNames.length ? (
-                  localGroupNames.map((name) => (
-                    <Checkbox
-                      key={name}
-                      size="sm"
-                      isSelected={localOptions.targetGroups?.includes(name) ?? false}
-                      onValueChange={(selected) =>
-                        setLocalOptions((current) => ({
-                          ...current,
-                          targetGroups: selected
-                            ? [...new Set([...(current.targetGroups || []), name])]
-                            : (current.targetGroups || []).filter((item) => item !== name)
-                        }))
-                      }
-                    >
-                      {name}
-                    </Checkbox>
-                  ))
-                ) : (
-                  <span className="text-sm text-default-500">暂无代理组</span>
-                )}
-              </div>
-            </SettingItem>
-          )}
-        </>
+            }
+          />
+        </DetailSection>
       )}
-      <SettingItem title={t('profiles.editInfo.ageSecretKey')}>
-        <Input
-          size="sm"
-          type="password"
-          className={cn(inputWidth)}
-          value={values.ageSecretKey || ''}
-          onValueChange={(v) => {
-            setValues({ ...values, ageSecretKey: v || undefined })
-          }}
-          placeholder={t('profiles.editInfo.ageSecretKeyPlaceholder')}
-        />
-      </SettingItem>
-      {isImportMode && values.type === 'local' && (
-        <SettingItem title={t('profiles.editInfo.file')}>
-          <div className={cn(inputWidth, 'flex justify-end')}>
-            <Button size="sm" variant={values.file ? 'flat' : 'solid'} onPress={selectLocalFile}>
+
+      {!asSource && values.type !== undefined && (
+        <DetailSection
+          title={t('profiles.editInfo.override.title')}
+          action={
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 gap-1 px-2 text-2xs"
+                  aria-label="Add override"
+                >
+                  <LuPlus className="size-3" />
+                  <span>Add</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {overrideItems.filter((i) => !values.override?.includes(i.id) && !i.global)
+                  .length === 0 ? (
+                  <div className="px-2 py-1.5 text-2xs text-muted-foreground">
+                    {t('profiles.editInfo.override.noAvailable')}
+                  </div>
+                ) : (
+                  overrideItems
+                    .filter((i) => !values.override?.includes(i.id) && !i.global)
+                    .map((i) => (
+                      <DropdownMenuItem
+                        key={i.id}
+                        onSelect={() => {
+                          setValues({
+                            ...values,
+                            override: Array.from(values.override || []).concat(i.id)
+                          })
+                        }}
+                      >
+                        {i.name}
+                      </DropdownMenuItem>
+                    ))
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          }
+        >
+          <div className="flex flex-wrap gap-1.5 py-1">
+            {overrideItems
+              .filter((i) => i.global)
+              .map((i) => (
+                <Badge key={i.id} size="sm" variant="secondary">
+                  {i.name} ({t('profiles.editInfo.override.global')})
+                </Badge>
+              ))}
+            {values.override?.map((i) => {
+              const target = overrideItems.find((entry) => entry.id === i)
+              if (!target || target.global) return null
+              return (
+                <Badge key={i} size="sm" variant="outline" className="gap-1 pr-1">
+                  <span>{target.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${target.name}`}
+                    onClick={() => {
+                      setValues({
+                        ...values,
+                        override: values.override?.filter((entry) => entry !== i)
+                      })
+                    }}
+                    className="rounded p-0.5 text-muted-foreground hover:bg-danger/15 hover:text-danger transition-colors"
+                  >
+                    <LuTrash2 className="size-3" />
+                  </button>
+                </Badge>
+              )
+            })}
+            {overrideItems.filter((i) => i.global).length === 0 &&
+              (!values.override || values.override.length === 0) && (
+                <span className="text-xs text-muted-foreground">None</span>
+              )}
+          </div>
+        </DetailSection>
+      )}
+    </div>
+  )
+
+  const importPrimaryFields = (
+    <DetailSection title="Source" className="space-y-2.5">
+      {values.type === 'remote' ? (
+        <div className="space-y-1">
+          <label className="block text-xs text-muted-foreground">
+            {t('profiles.editInfo.url')}
+          </label>
+          <Input
+            autoFocus
+            className={fieldInputClass}
+            value={values.url || ''}
+            placeholder={t('profiles.input.placeholder')}
+            onChange={(e) => setValues({ ...values, url: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && canSave && !saving) void onSave()
+            }}
+          />
+          {detectedUrls.length > 1 && (
+            <div className="flex justify-end">
+              <span className="text-xs font-semibold text-primary px-2 py-0.5 rounded bg-primary/10">
+                {detectedUrls.length} links detected (auto-merge &amp; dedup)
+              </span>
+            </div>
+          )}
+        </div>
+      ) : (
+        <DetailRow
+          label={t('profiles.editInfo.file')}
+          value={
+            <Button
+              size="sm"
+              variant={values.file ? 'secondary' : 'default'}
+              className="h-7 px-2.5 text-xs"
+              onClick={() => void selectLocalFile()}
+            >
               {values.file
                 ? values.name || t('profiles.editInfo.selectFile')
                 : t('profiles.editInfo.selectFile')}
             </Button>
-          </div>
-        </SettingItem>
+          }
+        />
       )}
-      {values.type === 'remote' && (
-        <>
-          <SettingItem title={t('profiles.editInfo.url')}>
-            <Input
-              size="sm"
-              className={cn(inputWidth)}
-              value={values.url}
-              onValueChange={(v) => {
-                setValues({ ...values, url: v })
-              }}
-            />
-          </SettingItem>
-          <SettingItem title={t('profiles.editInfo.authToken')}>
-            <Input
-              size="sm"
-              type="password"
-              className={cn(inputWidth)}
-              value={values.authToken || ''}
-              onValueChange={(v) => {
-                setValues({ ...values, authToken: v })
-              }}
-              placeholder={t('profiles.editInfo.authTokenPlaceholder')}
-            />
-          </SettingItem>
-          <SettingItem title={t('profiles.editInfo.userAgent')}>
-            <Input
-              size="sm"
-              className={cn(inputWidth)}
-              value={values.userAgent || ''}
-              onValueChange={(v) => {
-                setValues({ ...values, userAgent: v || undefined })
-              }}
-              placeholder={t('profiles.editInfo.userAgentPlaceholder')}
-            />
-          </SettingItem>
-          <SettingItem title={t('profiles.editInfo.useProxy')}>
-            <Switch
-              size="sm"
-              isSelected={values.useProxy ?? false}
-              onValueChange={(v) => {
-                setValues({ ...values, useProxy: v })
-              }}
-            />
-          </SettingItem>
-          <SettingItem title={t('profiles.editInfo.autoUpdate')}>
-            <Switch
-              size="sm"
-              isSelected={values.autoUpdate ?? false}
-              onValueChange={(v) => {
-                setValues({ ...values, autoUpdate: v })
-              }}
-            />
-          </SettingItem>
-          {values.autoUpdate && (
-            <>
-              <SettingItem
-                title={t('profiles.editInfo.interval')}
-                actions={
-                  <Tooltip
-                    content={
-                      typeof values.interval === 'number' ||
-                      /^\d+$/.test(values.interval?.toString() || '')
-                        ? t('profiles.editInfo.intervalMinutes')
-                        : isValidCron(values.interval?.toString() || '', { seconds: false })
-                          ? t('profiles.editInfo.intervalCron')
-                          : t('profiles.editInfo.intervalHint')
-                    }
-                  >
-                    <button
-                      type="button"
-                      aria-label={t('profiles.editInfo.intervalHint')}
-                      className="ml-1.5 flex h-8 items-center text-foreground-500"
-                    >
-                      <MdInfoOutline className="text-sm" />
-                    </button>
-                  </Tooltip>
-                }
-              >
-                <Input
-                  size="sm"
-                  type="text"
-                  className={cn(
-                    inputWidth,
-                    // 不合法
-                    typeof values.interval === 'string' &&
-                      !/^\d+$/.test(values.interval) &&
-                      !isValidCron(values.interval, { seconds: false }) &&
-                      'border-red-500'
-                  )}
-                  value={values.interval?.toString() ?? ''}
-                  onValueChange={(v) => {
-                    // 输入限制
-                    if (/^[\d\s*\-,/]*$/.test(v)) {
-                      // 纯数字
-                      if (/^\d+$/.test(v)) {
-                        setValues({ ...values, interval: parseInt(v, 10) || 0 })
-                        return
-                      }
-                      // 非纯数字
-                      try {
-                        setValues({ ...values, interval: v })
-                      } catch {
-                        // ignore
-                      }
-                    }
-                  }}
-                  placeholder={t('profiles.editInfo.intervalPlaceholder')}
-                />
-              </SettingItem>
-              <SettingItem title={t('profiles.editInfo.fixedInterval')}>
-                <Switch
-                  size="sm"
-                  isSelected={values.allowFixedInterval ?? false}
-                  onValueChange={(v) => {
-                    setValues({ ...values, allowFixedInterval: v })
-                  }}
-                />
-              </SettingItem>
-            </>
-          )}
-          <SettingItem title={t('profiles.editInfo.updateTimeout')}>
-            <Input
-              size="sm"
-              type="text"
-              className={cn(inputWidth)}
-              value={values.updateTimeout?.toString() ?? ''}
-              onValueChange={(v) => {
-                if (v === '') {
-                  setValues({ ...values, updateTimeout: undefined })
-                  return
-                }
-                if (/^\d+$/.test(v)) {
-                  setValues({ ...values, updateTimeout: parseInt(v, 10) })
-                }
-              }}
-              placeholder={t('profiles.editInfo.updateTimeoutPlaceholder')}
-            />
-          </SettingItem>
-        </>
+      {detectedUrls.length <= 1 && (
+        <div className="space-y-1">
+          <label className="block text-xs text-muted-foreground">
+            {t('profiles.editInfo.name')}
+          </label>
+          <Input
+            className={fieldInputClass}
+            value={values.name || ''}
+            placeholder="Auto-detected from URL if left empty"
+            onChange={(e) => setValues({ ...values, name: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && canSave && !saving) void onSave()
+            }}
+          />
+        </div>
       )}
-      {!asSource && values.type !== undefined && (
-        <SettingItem title={t('profiles.editInfo.override.title')}>
-          <div>
-            {overrideItems
-              .filter((i) => i.global)
-              .map((i) => {
-                return (
-                  <div className="flex mb-2" key={i.id}>
-                    <Button disabled fullWidth variant="flat" size="sm">
-                      {i.name} ({t('profiles.editInfo.override.global')})
-                    </Button>
-                  </div>
-                )
-              })}
-            {values.override?.map((i) => {
-              if (!overrideItems.find((t) => t.id === i)) return null
-              if (overrideItems.find((t) => t.id === i)?.global) return null
-              return (
-                <div className="flex mb-2" key={i}>
-                  <Button disabled fullWidth variant="flat" size="sm">
-                    {overrideItems.find((t) => t.id === i)?.name}
-                  </Button>
-                  <Button
-                    color="warning"
-                    variant="flat"
-                    className="ml-2"
-                    size="sm"
-                    onPress={() => {
-                      setValues({
-                        ...values,
-                        override: values.override?.filter((t) => t !== i)
-                      })
-                    }}
-                  >
-                    <MdDeleteForever className="text-lg" />
-                  </Button>
-                </div>
-              )
-            })}
-            <Dropdown>
-              <DropdownTrigger>
-                <Button fullWidth size="sm" variant="flat" color="default">
-                  <FaPlus />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu
-                emptyContent={t('profiles.editInfo.override.noAvailable')}
-                onAction={(key) => {
-                  setValues({
-                    ...values,
-                    override: Array.from(values.override || []).concat(key.toString())
-                  })
-                }}
-              >
-                {overrideItems
-                  .filter((i) => !values.override?.includes(i.id) && !i.global)
-                  .map((i) => (
-                    <DropdownItem key={i.id}>{i.name}</DropdownItem>
-                  ))}
-              </DropdownMenu>
-            </Dropdown>
-          </div>
-        </SettingItem>
-      )}
-    </>
+      <button
+        type="button"
+        onClick={() => setShowAdvanced((v) => !v)}
+        className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors w-fit py-0.5"
+      >
+        {showAdvanced ? (
+          <LuChevronDown className="size-3.5" />
+        ) : (
+          <LuChevronRight className="size-3.5" />
+        )}
+        <span>Advanced options</span>
+      </button>
+    </DetailSection>
   )
 
   return (
-    <Modal
-      backdrop="blur"
-      size="5xl"
-      classNames={{
-        backdrop: 'top-[48px]',
-        base: asSource
-          ? 'w-[min(720px,calc(100vw-32px))] max-h-[min(680px,calc(100dvh-96px))]'
-          : 'w-[600px] md:w-[600px] lg:w-[800px] xl:w-[1024px]'
-      }}
-      hideCloseButton
-      isOpen={true}
-      onOpenChange={onClose}
-      scrollBehavior="inside"
-    >
-      <ModalContent>
-        <ModalHeader className="flex app-drag">
-          {isImportMode ? t('profiles.import') : t('profiles.editInfo.title')}
-        </ModalHeader>
-        <ModalBody className={asSource ? 'pt-0' : undefined}>
-          {asSource ? (
+    <Dialog open={true} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        aria-describedby={undefined}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          ;(e.currentTarget as HTMLElement | null)?.focus()
+        }}
+        className="max-w-md gap-3"
+      >
+        <DialogHeader>
+          <DialogTitle className="pr-6">
+            {isImportMode ? t('profiles.import') : t('profiles.editInfo.title')}
+          </DialogTitle>
+        </DialogHeader>
+
+        {isImportMode ? (
+          <>
+            {importPrimaryFields}
+            {showAdvanced && (
+              <div className="border-t border-divider/60 pt-3">
+                <ProviderOptions
+                  values={localOptions.providerOptions || {}}
+                  prefix={
+                    localOptions.prefix ??
+                    `[${localOptions.providerName || values.name || '订阅'}] `
+                  }
+                  onPrefixChange={(prefix) => setLocalOptions({ ...localOptions, prefix })}
+                  remote={values.type === 'remote'}
+                  group={localOptions.mode === 'group'}
+                  outbounds={outbounds}
+                  headers={providerHeaders}
+                  disabled={saving}
+                  onChange={(providerOptions) =>
+                    setLocalOptions({ ...localOptions, providerOptions })
+                  }
+                  onHeadersChange={setProviderHeaders}
+                >
+                  {subscriptionFields}
+                </ProviderOptions>
+              </div>
+            )}
+          </>
+        ) : asSource ? (
+          <div className="border-t border-divider/60 pt-3">
             <ProviderOptions
               values={localOptions.providerOptions || {}}
               prefix={
@@ -741,32 +801,27 @@ const EditInfoModal: React.FC<Props> = (props) => {
               group={localOptions.mode === 'group'}
               outbounds={outbounds}
               headers={providerHeaders}
-              disabled={saving || (!isImportMode && !optionsLoaded)}
+              disabled={saving || !optionsLoaded}
               onChange={(providerOptions) => setLocalOptions({ ...localOptions, providerOptions })}
               onHeadersChange={setProviderHeaders}
             >
               {subscriptionFields}
             </ProviderOptions>
-          ) : (
-            subscriptionFields
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button size="sm" variant="light" onPress={onClose}>
+          </div>
+        ) : (
+          subscriptionFields
+        )}
+
+        <DialogFooter className="border-t border-divider/60 pt-3">
+          <Button size="sm" variant="ghost" onClick={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button
-            size="sm"
-            color="primary"
-            isDisabled={!canSave || saving}
-            isLoading={saving}
-            onPress={onSave}
-          >
-            {isImportMode ? t('profiles.import') : t('common.save')}
+          <Button size="sm" disabled={!canSave || saving} onClick={() => void onSave()}>
+            {saving ? '...' : isImportMode ? t('profiles.import') : t('common.save')}
           </Button>
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

@@ -13,7 +13,7 @@ const LogItem: React.FC<IMihomoLogInfo & { index: number }> = (props) => {
     <div className={`px-2 pb-2 ${index === 0 ? 'pt-2' : ''}`}>
       <Card>
         <CardHeader className="pb-0 pt-1">
-          <div className={`mr-2 text-lg font-bold text-${colorMap[type]}`}>
+          <div className={`mr-2 text-base font-semibold text-${colorMap[type]}`}>
             {type.toUpperCase()}
           </div>
           <small className="text-foreground-500">{time}</small>

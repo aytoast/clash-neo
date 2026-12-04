@@ -2,7 +2,12 @@ import { exec, spawn } from 'child_process'
 import { networkInterfaces } from 'os'
 import { promisify } from 'util'
 import { ipcMain, net } from 'electron'
-import { getAppConfig, patchAppConfig, patchControledMihomoConfig } from '../config'
+import {
+  getAppConfig,
+  getControledMihomoConfig,
+  patchAppConfig,
+  patchControledMihomoConfig
+} from '../config'
 import { changeCurrentProfile, getProfileConfig } from '../config/profile'
 import { patchMihomoConfig } from '../core/mihomoApi'
 import { mainWindow } from '../window'
@@ -42,6 +47,7 @@ let ssidCheckInterval: NodeJS.Timeout | null = null
 let networkWatcher: ReturnType<typeof spawn> | null = null
 let watcherDebounce: NodeJS.Timeout | null = null
 let profileBeforeSSIDSwitch: string | undefined
+let tunEnabledBeforePause: boolean | undefined
 let lastNetworkFingerprint: string | undefined
 let lastSSIDProbeAt = 0
 
@@ -95,8 +101,12 @@ async function handleSSIDChange(): Promise<void> {
       if (disableDnsOnPauseSSID) {
         await patchAppConfig({ controlDnsBeforePause: controlDns, controlDns: false })
       }
-      await patchControledMihomoConfig({ mode: 'direct' })
-      await patchMihomoConfig({ mode: 'direct' })
+      if (tunEnabledBeforePause === undefined) {
+        const { tun } = await getControledMihomoConfig()
+        tunEnabledBeforePause = tun?.enable === true
+      }
+      await patchControledMihomoConfig({ tun: { enable: false } })
+      await patchMihomoConfig({ tun: { enable: false } })
       mainWindow?.webContents.send('controledMihomoConfigUpdated')
       mainWindow?.webContents.send('appConfigUpdated')
       ipcMain.emit('updateTrayMenu')
@@ -109,8 +119,11 @@ async function handleSSIDChange(): Promise<void> {
       pauseSSID.includes(previousSSID) &&
       (!currentSSID || !pauseSSID.includes(currentSSID))
     ) {
-      await patchControledMihomoConfig({ mode: 'rule' })
-      await patchMihomoConfig({ mode: 'rule' })
+      if (tunEnabledBeforePause) {
+        await patchControledMihomoConfig({ tun: { enable: true } })
+        await patchMihomoConfig({ tun: { enable: true } })
+      }
+      tunEnabledBeforePause = undefined
       mainWindow?.webContents.send('controledMihomoConfigUpdated')
       mainWindow?.webContents.send('appConfigUpdated')
       ipcMain.emit('updateTrayMenu')

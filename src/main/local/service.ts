@@ -572,7 +572,8 @@ export async function removeLocalNode(name: string, expected: LocalObject): Prom
 
 export async function configureLocalSource(
   profileId: string,
-  options?: LocalSubscriptionOptions
+  options?: LocalSubscriptionOptions,
+  beforeRollback?: () => Promise<void>
 ): Promise<void> {
   if (options && !['group', 'nodes'].includes(options.mode)) {
     throw new Error('未知订阅导入方式')
@@ -648,17 +649,29 @@ export async function configureLocalSource(
       ...Object.keys(parse(state.draft.modules['proxy-providers']) || {})
     ])
     let name = options?.providerName?.trim() || previous?.name || item.name.trim() || '订阅'
-    if (!previous && !options?.providerName?.trim()) {
+    if (!previous) {
       const base = name
       for (let suffix = 2; names.has(name); suffix++) name = `${base} (${suffix})`
     }
+    const providerOptions =
+      options?.providerOptions !== undefined
+        ? normalizeLocalProviderOptions(options.providerOptions)
+        : previous?.providerOptions
+    const requiresHttpProvider =
+      item.type === 'remote' &&
+      (previous?.mode === 'http' ||
+        ['proxy', 'path'].some((key) => {
+          const value = providerOptions?.[key]
+          if (key === 'proxy' && value === 'DIRECT') return false
+          return value !== undefined && value !== null && value !== ''
+        }))
     const mode = options
       ? options.mode === 'nodes'
         ? 'extract'
-        : item.type === 'remote'
+        : requiresHttpProvider
           ? 'http'
           : 'inline'
-      : previous?.mode || (item.type === 'remote' ? 'http' : 'inline')
+      : previous?.mode || 'inline'
     const source: LocalSource = {
       ...previous,
       id: previous?.id || `profile-${profileId}`,
@@ -666,10 +679,7 @@ export async function configureLocalSource(
       name,
       mode,
       prefix: options?.prefix ?? previous?.prefix ?? `[${name}] `,
-      providerOptions:
-        options?.providerOptions !== undefined
-          ? normalizeLocalProviderOptions(options.providerOptions)
-          : previous?.providerOptions,
+      providerOptions,
       interval: previous?.interval ?? 3600,
       proxies: []
     }
@@ -688,7 +698,8 @@ export async function configureLocalSource(
       }
     }
     const resolved = await resolveLocalDraft(sourceDraft)
-    const nextSource = resolved.sources[0]
+    const nextSource = resolved.sources.find((candidate) => candidate.profileId === profileId)
+    if (!nextSource) throw new Error('找不到订阅来源')
     const update = async (draft: LocalDraft): Promise<LocalDraft> => {
       const old =
         draft.sources.find((source) => source.profileId === profileId) ||
@@ -713,19 +724,36 @@ export async function configureLocalSource(
             }
           : draft
       const oldResolved = old
-        ? (await resolveLocalDraft({ ...base, sources: [old] })).sources[0]
+        ? old.mode === 'extract' && old.proxies.length
+          ? old
+          : (await resolveLocalDraft({ ...base, sources: [old] })).sources[0]
         : undefined
       const next = replaceLocalSource(base, oldResolved, nextSource)
-      return options?.targetGroups !== undefined
-        ? setLocalSourceGroups(next, oldResolved || nextSource, nextSource, options.targetGroups)
-        : next
+      if (options?.targetGroups !== undefined)
+        return setLocalSourceGroups(
+          next,
+          oldResolved || nextSource,
+          nextSource,
+          options.targetGroups
+        )
+      if (!old) {
+        const groups = readLocalGroups(next)
+          .filter((group) => group.type === 'select' && typeof group.name === 'string')
+          .map((group) => String(group.name))
+        return setLocalSourceGroups(next, nextSource, nextSource, groups)
+      }
+      return next
     }
-    const result = await commitLocalState(state, {
-      ...state,
-      revision: state.revision + 1,
-      draft: await update(state.draft),
-      published: await update(state.published)
-    })
+    const result = await commitLocalState(
+      state,
+      {
+        ...state,
+        revision: state.revision + 1,
+        draft: await update(state.draft),
+        published: await update(state.published)
+      },
+      { beforeRollback }
+    )
     if (result.errors.length) throw new Error(result.errors.join('\n'))
   })
 }
@@ -744,14 +772,22 @@ export async function refreshLocalSource(id: string): Promise<LocalPreview> {
     } else {
       throw new Error(`订阅 ${source.name} 没有可刷新的地址`)
     }
-    const draft = {
-      ...state.draft,
-      sources: state.draft.sources.map((item) =>
-        item.id === id ? { ...item, proxies, updated: Date.now() } : item
+    if (!proxies.length) throw new Error(`订阅 ${source.name} 没有可导入的 proxies 节点`)
+    const updated = Date.now()
+    const refresh = (draft: LocalDraft): LocalDraft => ({
+      ...draft,
+      sources: draft.sources.map((item) =>
+        item.id === id ? { ...item, proxies: structuredClone(proxies), updated } : item
       )
-    }
-    await saveLocalState({ ...state, draft, published: structuredClone(draft) })
-    return compileLocalConfig(await resolveLocalDraft(draft), await getSharedConfig())
+    })
+    const result = await commitLocalState(state, {
+      ...state,
+      revision: state.revision + 1,
+      draft: refresh(state.draft),
+      published: refresh(state.published)
+    })
+    if (result.errors.length) throw new Error(result.errors.join('\n'))
+    return result
   })
 }
 export async function removeLocalSource(id: string): Promise<LocalPreview> {

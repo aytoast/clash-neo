@@ -12,14 +12,22 @@ const RulesContext = createContext<RulesContextType | undefined>(undefined)
 export const RulesProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { data: rules, mutate } = useSWR<IMihomoRulesInfo>('mihomoRules', mihomoRules, {
     errorRetryInterval: 200,
-    errorRetryCount: 10
+    errorRetryCount: 10,
+    refreshInterval: 30000,
+    focusThrottleInterval: 5000,
+    revalidateOnFocus: true
   })
 
   React.useEffect(() => {
     const handler = (): void => {
       mutate()
     }
-    return window.electron.ipcRenderer.on('rulesUpdated', handler)
+    const unsubRules = window.electron.ipcRenderer.on('rulesUpdated', handler)
+    const unsubFocused = window.electron.ipcRenderer.on('windowFocused', handler)
+    return () => {
+      unsubRules()
+      unsubFocused()
+    }
   }, [mutate])
 
   return <RulesContext.Provider value={{ rules, mutate }}>{children}</RulesContext.Provider>

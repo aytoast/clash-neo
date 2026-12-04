@@ -1,11 +1,11 @@
-import { Button, Input, Switch, Tab, Tabs } from '@heroui/react'
-import { toast } from '@renderer/components/base/toast'
+import { Switch } from '@heroui/react'
+import { Button } from '@renderer/components/ui/button'
+import { Input } from '@renderer/components/ui/input'
+import { Tabs, TabsList, TabsTrigger } from '@renderer/components/ui/tabs'
 import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
-import { mihomoUpgradeGeo } from '@renderer/utils/ipc'
 import { useState } from 'react'
-import { IoMdRefresh } from 'react-icons/io'
 import { useTranslation } from 'react-i18next'
 
 const GeoData: React.FC = () => {
@@ -18,123 +18,107 @@ const GeoData: React.FC = () => {
       mmdb: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
       asn: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb'
     },
-    'geodata-mode': geoMode = false,
-    'geo-auto-update': geoAutoUpdate = false,
+    'geodata-mode': geoMode = true,
+    'geo-auto-update': geoAutoUpdate = true,
     'geo-update-interval': geoUpdateInterval = 24
   } = controledMihomoConfig || {}
   const [geoipInput, setGeoIpInput] = useState(geoxUrl.geoip)
   const [geositeInput, setGeositeInput] = useState(geoxUrl.geosite)
   const [mmdbInput, setMmdbInput] = useState(geoxUrl.mmdb)
   const [asnInput, setAsnInput] = useState(geoxUrl.asn)
-  const [updating, setUpdating] = useState(false)
 
   return (
-    <SettingCard>
+    <SettingCard title="GeoData">
       <SettingItem title={t('resources.geoData.geoip')} divider>
-        <div className="flex w-[70%]">
+        <div className="flex items-center gap-2">
           {geoipInput !== geoxUrl.geoip && (
             <Button
               size="sm"
-              color="primary"
-              className="mr-2"
-              onPress={() => {
+              onClick={() => {
                 patchControledMihomoConfig({ 'geox-url': { ...geoxUrl, geoip: geoipInput } })
               }}
             >
               {t('common.confirm')}
             </Button>
           )}
-          <Input size="sm" value={geoipInput} onValueChange={setGeoIpInput} />
+          <Input
+            className="w-[155px] max-w-full"
+            value={geoipInput ?? ''}
+            onChange={(e) => setGeoIpInput(e.target.value)}
+          />
         </div>
       </SettingItem>
       <SettingItem title={t('resources.geoData.geosite')} divider>
-        <div className="flex w-[70%]">
+        <div className="flex items-center gap-2">
           {geositeInput !== geoxUrl.geosite && (
             <Button
               size="sm"
-              color="primary"
-              className="mr-2"
-              onPress={() => {
+              onClick={() => {
                 patchControledMihomoConfig({ 'geox-url': { ...geoxUrl, geosite: geositeInput } })
               }}
             >
               {t('common.confirm')}
             </Button>
           )}
-          <Input size="sm" value={geositeInput} onValueChange={setGeositeInput} />
+          <Input
+            className="w-[155px] max-w-full"
+            value={geositeInput ?? ''}
+            onChange={(e) => setGeositeInput(e.target.value)}
+          />
         </div>
       </SettingItem>
       <SettingItem title={t('resources.geoData.mmdb')} divider>
-        <div className="flex w-[70%]">
+        <div className="flex items-center gap-2">
           {mmdbInput !== geoxUrl.mmdb && (
             <Button
               size="sm"
-              color="primary"
-              className="mr-2"
-              onPress={() => {
+              onClick={() => {
                 patchControledMihomoConfig({ 'geox-url': { ...geoxUrl, mmdb: mmdbInput } })
               }}
             >
               {t('common.confirm')}
             </Button>
           )}
-          <Input size="sm" value={mmdbInput} onValueChange={setMmdbInput} />
+          <Input
+            className="w-[155px] max-w-full"
+            value={mmdbInput ?? ''}
+            onChange={(e) => setMmdbInput(e.target.value)}
+          />
         </div>
       </SettingItem>
       <SettingItem title={t('resources.geoData.asn')} divider>
-        <div className="flex w-[70%]">
+        <div className="flex items-center gap-2">
           {asnInput !== geoxUrl.asn && (
             <Button
               size="sm"
-              color="primary"
-              className="mr-2"
-              onPress={() => {
+              onClick={() => {
                 patchControledMihomoConfig({ 'geox-url': { ...geoxUrl, asn: asnInput } })
               }}
             >
               {t('common.confirm')}
             </Button>
           )}
-          <Input size="sm" value={asnInput} onValueChange={setAsnInput} />
+          <Input
+            className="w-[155px] max-w-full"
+            value={asnInput ?? ''}
+            onChange={(e) => setAsnInput(e.target.value)}
+          />
         </div>
       </SettingItem>
       <SettingItem title={t('resources.geoData.mode')} divider>
         <Tabs
-          size="sm"
-          color="primary"
-          selectedKey={geoMode ? 'dat' : 'db'}
-          onSelectionChange={(key) => {
+          value={geoMode ? 'dat' : 'db'}
+          onValueChange={(key) => {
             patchControledMihomoConfig({ 'geodata-mode': key === 'dat' })
           }}
         >
-          <Tab key="db" title="db" />
-          <Tab key="dat" title="dat" />
+          <TabsList>
+            <TabsTrigger value="db">db</TabsTrigger>
+            <TabsTrigger value="dat">dat</TabsTrigger>
+          </TabsList>
         </Tabs>
       </SettingItem>
-      <SettingItem
-        title={t('resources.geoData.autoUpdate')}
-        actions={
-          <Button
-            size="sm"
-            isIconOnly
-            variant="light"
-            onPress={async () => {
-              setUpdating(true)
-              try {
-                await mihomoUpgradeGeo()
-                new Notification(t('resources.geoData.updateSuccess'))
-              } catch (e) {
-                toast.error(String(e))
-              } finally {
-                setUpdating(false)
-              }
-            }}
-          >
-            <IoMdRefresh className={`text-lg ${updating ? 'animate-spin' : ''}`} />
-          </Button>
-        }
-        divider={geoAutoUpdate}
-      >
+      <SettingItem title={t('resources.geoData.autoUpdate')} divider={geoAutoUpdate}>
         <Switch
           size="sm"
           isSelected={geoAutoUpdate}
@@ -146,12 +130,11 @@ const GeoData: React.FC = () => {
       {geoAutoUpdate && (
         <SettingItem title={t('resources.geoData.updateInterval')}>
           <Input
-            size="sm"
             type="number"
             className="w-25"
             value={(geoUpdateInterval ?? 24).toString()}
-            onValueChange={(v) => {
-              const nextInterval = parseInt(v)
+            onChange={(e) => {
+              const nextInterval = Number.parseInt(e.target.value, 10)
               if (Number.isNaN(nextInterval)) return
               patchControledMihomoConfig({ 'geo-update-interval': nextInterval })
             }}

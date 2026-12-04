@@ -1,16 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { toast } from '@renderer/components/base/toast'
-import {
-  Button,
-  Divider,
-  Input,
-  Select,
-  SelectItem,
-  Switch,
-  Tab,
-  Tabs,
-  Tooltip
-} from '@heroui/react'
+import { Button, Divider, Input, Select, SelectItem, Switch, Tab, Tabs } from '@heroui/react'
+import { SimpleTooltip } from '@renderer/components/ui/tooltip'
 import { BiCopy, BiSolidFileImport } from 'react-icons/bi'
 import useSWR from 'swr'
 import {
@@ -55,7 +46,7 @@ const GITHUB_PROXY_BUILTINS = [
   'https://download.mihomo.party'
 ]
 type TrayIconCropTarget = 'custom' | keyof ICustomTrayIcons
-const customTrayIconStateKeys: (keyof ICustomTrayIcons)[] = ['off', 'sysProxy', 'tun']
+const customTrayIconStateKeys: (keyof ICustomTrayIcons)[] = ['off', 'tun']
 
 const GeneralConfig: React.FC = () => {
   const { t, i18n } = useTranslation()
@@ -93,7 +84,6 @@ const GeneralConfig: React.FC = () => {
     disableHardwareAcceleration = false,
     useWindowFrame = false,
     rememberSelectedSiderCard = false,
-    lockSiderCards = false,
     autoQuitWithoutCore = false,
     autoQuitWithoutCoreDelay = 60,
     autoQuitWithoutCoreMode = 'core',
@@ -106,7 +96,6 @@ const GeneralConfig: React.FC = () => {
     appTheme = 'system',
     language = 'zh-CN',
     triggerMainWindowBehavior = 'show',
-    hideConnectionCardWave = false,
     disableAppLog = false
   } = appConfig || {}
 
@@ -182,7 +171,7 @@ const GeneralConfig: React.FC = () => {
   ): React.ReactNode => (
     <div
       key={target}
-      className="grid min-w-0 grid-cols-[7rem_minmax(0,1fr)_auto_auto] items-center gap-2 rounded-md px-2 py-1.5"
+      className="flex flex-wrap min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5"
     >
       <span className="shrink-0 text-sm text-default-600">{label}</span>
       <span
@@ -269,11 +258,11 @@ const GeneralConfig: React.FC = () => {
           }}
         />
       )}
-      <SettingCard>
+      <SettingCard title="General">
         <SettingItem title={t('settings.language')} divider>
           <Select
             classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            className="w-37.5"
+            className="w-[140px] max-w-full"
             size="sm"
             selectedKeys={[language]}
             aria-label={t('settings.language')}
@@ -336,19 +325,21 @@ const GeneralConfig: React.FC = () => {
             }}
           />
         </SettingItem>
-        <SettingItem title={t('settings.silentUpdate')} divider>
-          <Switch
-            size="sm"
-            isSelected={silentUpdate}
-            onValueChange={(v) => {
-              patchAppConfig({ silentUpdate: v })
-            }}
-          />
-        </SettingItem>
+        {autoCheckUpdate && (
+          <SettingItem title={t('settings.silentUpdate')} divider>
+            <Switch
+              size="sm"
+              isSelected={silentUpdate}
+              onValueChange={(v) => {
+                patchAppConfig({ silentUpdate: v })
+              }}
+            />
+          </SettingItem>
+        )}
         <SettingItem title={t('settings.githubProxy')} divider>
           <Select
             classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            className="w-50"
+            className="w-[155px] max-w-full"
             size="sm"
             selectedKeys={[isCustomGithubProxy ? 'custom' : githubProxy]}
             aria-label={t('settings.githubProxy')}
@@ -370,7 +361,7 @@ const GeneralConfig: React.FC = () => {
           <SettingItem title={t('settings.githubProxy.customAddress')} divider>
             <Input
               size="sm"
-              className="w-70"
+              className="w-[155px] max-w-full"
               value={customGithubProxy}
               placeholder={t('settings.githubProxy.customPlaceholder')}
               onValueChange={(v) => {
@@ -392,11 +383,11 @@ const GeneralConfig: React.FC = () => {
         <SettingItem
           title={t('settings.autoQuitWithoutCore')}
           actions={
-            <Tooltip content={t('settings.autoQuitWithoutCoreTooltip')}>
+            <SimpleTooltip content={t('settings.autoQuitWithoutCoreTooltip')}>
               <Button isIconOnly size="sm" variant="light">
                 <IoIosHelpCircle className="text-lg" />
               </Button>
-            </Tooltip>
+            </SimpleTooltip>
           }
           divider
         >
@@ -471,7 +462,7 @@ const GeneralConfig: React.FC = () => {
         >
           <Select
             classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            className="w-37.5"
+            className="w-[140px] max-w-full"
             size="sm"
             selectionMode="multiple"
             selectedKeys={new Set(envType)}
@@ -534,9 +525,9 @@ const GeneralConfig: React.FC = () => {
                     }, 100)
                   }}
                 />
-                <Tooltip content={t('settings.floatingWindowCompatModeTooltip')}>
+                <SimpleTooltip content={t('settings.floatingWindowCompatModeTooltip')}>
                   <IoIosHelpCircle className="text-default-500 cursor-help" />
-                </Tooltip>
+                </SimpleTooltip>
               </div>
             </SettingItem>
           </>
@@ -604,16 +595,16 @@ const GeneralConfig: React.FC = () => {
             <SettingItem
               title={t('settings.customTrayIcon')}
               actions={
-                <Tooltip content={t('settings.customTrayIconTooltip')}>
+                <SimpleTooltip content={t('settings.customTrayIconTooltip')}>
                   <Button isIconOnly size="sm" variant="light">
                     <IoIosHelpCircle className="text-lg" />
                   </Button>
-                </Tooltip>
+                </SimpleTooltip>
               }
             >
-              <div className="flex min-w-0 max-w-[68%] items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
                 <span
-                  className="min-w-0 truncate text-xs text-default-500"
+                  className="max-w-[120px] truncate text-xs text-default-500"
                   title={getTrayIconDisplayText(customTrayIcon)}
                 >
                   {getTrayIconDisplayText(customTrayIcon)}
@@ -745,15 +736,6 @@ const GeneralConfig: React.FC = () => {
             }}
           />
         </SettingItem>
-        <SettingItem title={t('settings.lockSiderCards')} divider>
-          <Switch
-            size="sm"
-            isSelected={lockSiderCards}
-            onValueChange={async (v) => {
-              await patchAppConfig({ lockSiderCards: v })
-            }}
-          />
-        </SettingItem>
         <SettingItem title={t('settings.disableAnimations')} divider>
           <Switch
             size="sm"
@@ -785,23 +767,14 @@ const GeneralConfig: React.FC = () => {
             <Tab key="toggle" title={t('settings.triggerMainWindowBehaviorToggle')} />
           </Tabs>
         </SettingItem>
-        <SettingItem title={t('settings.hideConnectionCardWave')} divider>
-          <Switch
-            size="sm"
-            isSelected={hideConnectionCardWave}
-            onValueChange={async (v) => {
-              await patchAppConfig({ hideConnectionCardWave: v })
-            }}
-          />
-        </SettingItem>
         <SettingItem
           title={t('settings.disableHardwareAcceleration')}
           actions={
-            <Tooltip content={t('settings.disableHardwareAccelerationTooltip')}>
+            <SimpleTooltip content={t('settings.disableHardwareAccelerationTooltip')}>
               <Button isIconOnly size="sm" variant="light">
                 <IoIosHelpCircle className="text-lg" />
               </Button>
-            </Tooltip>
+            </SimpleTooltip>
           }
           divider
         >
@@ -890,7 +863,7 @@ const GeneralConfig: React.FC = () => {
           {customThemes && (
             <Select
               classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-              className="w-[60%]"
+              className="w-[155px] max-w-full"
               size="sm"
               selectedKeys={new Set([customTheme])}
               aria-label={t('settings.selectTheme')}

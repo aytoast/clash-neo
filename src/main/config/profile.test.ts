@@ -2,15 +2,20 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addProfileUpdater } from '../core/profileUpdater'
+import { addProfileUpdater, removeProfileUpdater } from '../core/profileUpdater'
+import { watchLocalProfile } from '../core/local-profile-watcher'
+import { defaultLocalDraft } from '../../shared/local-config'
 import { getOverrideConfig, updateOverrideConfig } from './override'
 import {
   addProfileItem,
+  changeCurrentProfile,
   createProfile,
   getProfileImportInfo,
   getProfileConfig,
   getProfileItem,
   removeProfileItem,
+  refreshExistingProfileItem,
+  setProfileStr,
   updateProfileConfig,
   updateProfileItem,
   upsertPluginProfile,
@@ -39,10 +44,15 @@ const mocks = vi.hoisted(() => ({
   generateProfile: vi.fn(),
   hotReload: vi.fn(),
   restartCore: vi.fn(),
+  convertSourceContent: vi.fn(),
+  refreshLocalProfileWatcher: vi.fn(),
   yamlMaxAliasCount: 100
 }))
 
-vi.mock('electron', () => ({ app: { getVersion: () => '2.0.0' } }))
+vi.mock('electron', () => ({
+  app: { getVersion: () => '2.0.0' },
+  BrowserWindow: { getAllWindows: () => [] }
+}))
 vi.mock('fs/promises', async (importOriginal) => {
   const orig = await importOriginal<typeof import('fs/promises')>()
   const readFile = orig.readFile as (p: string, o?: unknown) => Promise<unknown>
@@ -81,7 +91,10 @@ vi.mock('axios', () => ({ default: { get: mocks.axiosGet, head: mocks.axiosHead 
 vi.mock('../utils/age', () => ({
   decryptAgeContent: (content: string) => Promise.resolve(content)
 }))
+vi.mock('../local/source-conversion', () => ({ convertSourceContent: mocks.convertSourceContent }))
+vi.mock('../local/proxy-location-service', () => ({ scheduleProxyLocationRefresh: vi.fn() }))
 vi.mock('../utils/dirs', () => ({
+  dataDir: () => testDir,
   mihomoCorePath: () => join(testDir, 'mihomo'),
   mihomoProfileWorkDir: (id: string) => join(testDir, 'work', id),
   mihomoWorkDir: () => join(testDir, 'work'),
@@ -91,10 +104,13 @@ vi.mock('../utils/dirs', () => ({
   },
   profilePath: (id: string) => join(testDir, 'profiles', `${id}.yaml`),
   localConfigPath: () => join(testDir, 'local-config.yaml'),
+  localOutputPath: () => join(testDir, 'output.yaml'),
+  mihomoWorkConfigPath: () => join(testDir, 'work', 'work.yaml'),
   overrideConfigPath: () => join(testDir, 'override.yaml'),
   overridePath: (id: string, ext: string) => join(testDir, 'overrides', `${id}.${ext}`)
 }))
 vi.mock('../utils/logger', () => ({
+  logger: { warn: vi.fn() },
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -112,6 +128,7 @@ vi.mock('../core/manager', () => ({
 }))
 vi.mock('../core/profileUpdater', () => ({
   addProfileUpdater: vi.fn(),
+  refreshLocalProfileWatcher: mocks.refreshLocalProfileWatcher,
   removeProfileUpdater: vi.fn()
 }))
 vi.mock('./app', () => ({
@@ -124,7 +141,8 @@ vi.mock('./app', () => ({
     })
 }))
 vi.mock('./controledMihomo', () => ({
-  getControledMihomoConfig: () => Promise.resolve({ 'mixed-port': 7890 })
+  getControledMihomoConfig: () => Promise.resolve({ 'mixed-port': 7890 }),
+  writeLocalSharedConfig: vi.fn()
 }))
 vi.mock('./plugin', () => ({
   getPluginItem: mocks.getPluginItem,
@@ -171,6 +189,7 @@ beforeEach(async () => {
   mocks.generateProfile.mockResolvedValue('remote')
   mocks.checkProfileConfig.mockResolvedValue(undefined)
   mocks.hotReload.mockResolvedValue(undefined)
+  mocks.refreshLocalProfileWatcher.mockResolvedValue(undefined)
   mocks.yamlMaxAliasCount = 100
   // the plugin record the schedule is read from at write time
   mocks.getPluginItem.mockResolvedValue({ id: 'pg', interval: 60, autoUpdate: true })
@@ -194,6 +213,1054 @@ afterEach(() => {
 })
 
 describe('remote profile candidate validation', () => {
+  it('does not recreate a linked local source deleted during its refresh', async () => {
+    const original = join(testDir, 'linked-original.yaml')
+    writeFileSync(original, oldProfile)
+    const source = await addProfileItem(
+      { id: 'linked-race', type: 'local', name: 'Linked', sourcePath: original },
+      { mode: 'nodes', requireLinkedFile: true }
+    )
+    writeFileSync(original, newProfile)
+    let entered!: () => void
+    let release!: () => void
+    const checking = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const resume = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mocks.checkProfileConfig.mockImplementationOnce(async () => {
+      entered()
+      await resume
+    })
+    vi.mocked(removeProfileUpdater).mockClear()
+    const refreshing = refreshExistingProfileItem({ ...source, file: newProfile })
+    await checking
+    const removing = removeProfileItem(source.id)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const removalWaitedForRefresh = vi.mocked(removeProfileUpdater).mock.calls.length === 0
+    release()
+    await Promise.all([refreshing, removing])
+    expect(removalWaitedForRefresh).toBe(true)
+    expect(await getProfileItem(source.id)).toBeUndefined()
+    expect(existsSync(join(testDir, 'profiles', `${source.id}.yaml`))).toBe(false)
+    expect(readFileSync(original, 'utf8')).toBe(newProfile)
+  })
+  it('ignores a queued local refresh when the source was already deleted', async () => {
+    const original = join(testDir, 'linked-removed.yaml')
+    writeFileSync(original, oldProfile)
+    const source = await addProfileItem(
+      { id: 'linked-removed', type: 'local', name: 'Linked', sourcePath: original },
+      { mode: 'nodes', requireLinkedFile: true }
+    )
+    await removeProfileItem(source.id)
+    await expect(refreshExistingProfileItem({ ...source, file: newProfile })).resolves.toBe(false)
+    expect(await getProfileItem(source.id)).toBeUndefined()
+    expect(readFileSync(original, 'utf8')).toBe(oldProfile)
+  })
+  it('waits for a cloud refresh before removing its profile', async () => {
+    const source = {
+      id: 'remote',
+      type: 'remote' as const,
+      name: 'Remote',
+      url: 'https://example.test',
+      autoUpdate: true
+    }
+    await updateProfileConfig((config) => ({ ...config, items: [source] }))
+    let entered!: () => void
+    let release!: () => void
+    const downloading = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const resume = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mocks.axiosGet.mockImplementationOnce(async () => {
+      entered()
+      await resume
+      return { status: 200, data: newProfile, headers: { 'content-type': 'text/yaml' } }
+    })
+    vi.mocked(removeProfileUpdater).mockClear()
+    const refreshing = refreshExistingProfileItem(source)
+    await downloading
+    const removing = removeProfileItem(source.id)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const removalWaitedForRefresh = vi.mocked(removeProfileUpdater).mock.calls.length === 0
+    release()
+    await Promise.all([refreshing, removing])
+    expect(removalWaitedForRefresh).toBe(true)
+    expect(await getProfileItem(source.id)).toBeUndefined()
+    expect(existsSync(join(testDir, 'profiles', `${source.id}.yaml`))).toBe(false)
+  })
+  it('preserves source edits and refreshed metadata when a cloud refresh overlaps a save', async () => {
+    const source = {
+      id: 'remote',
+      type: 'remote' as const,
+      name: 'Remote',
+      url: 'https://old.example.test',
+      autoUpdate: true,
+      updated: 1
+    }
+    await updateProfileConfig((config) => ({ ...config, items: [source] }))
+    let entered!: () => void
+    let release!: () => void
+    const downloading = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const resume = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mocks.axiosGet.mockImplementationOnce(async () => {
+      entered()
+      await resume
+      return {
+        status: 200,
+        data: newProfile,
+        headers: {
+          'content-type': 'text/yaml',
+          'profile-web-page-url': 'https://provider.example.test'
+        }
+      }
+    })
+    const refreshing = refreshExistingProfileItem(source)
+    await downloading
+    const saving = updateProfileItem({
+      ...source,
+      name: 'Renamed',
+      url: 'https://new.example.test'
+    })
+    const savedWhileDownloading = await Promise.race([
+      saving.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 100))
+    ])
+    release()
+    await Promise.all([refreshing, saving])
+    const saved = await getProfileItem(source.id)
+    expect(savedWhileDownloading).toBe(false)
+    expect(saved).toMatchObject({
+      name: 'Renamed',
+      url: 'https://new.example.test',
+      home: 'https://provider.example.test'
+    })
+    expect(saved?.updated).not.toBe(1)
+  })
+  it('preserves the latest linked-file fingerprint when a refresh overlaps a save', async () => {
+    const original = join(testDir, 'linked-edited.yaml')
+    writeFileSync(original, oldProfile)
+    const source = await addProfileItem(
+      { id: 'linked-edited', type: 'local', name: 'Linked', sourcePath: original },
+      { mode: 'nodes', requireLinkedFile: true }
+    )
+    writeFileSync(original, newProfile)
+    let entered!: () => void
+    let release!: () => void
+    const checking = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const resume = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mocks.checkProfileConfig.mockImplementationOnce(async () => {
+      entered()
+      await resume
+    })
+    const refreshing = refreshExistingProfileItem({ ...source, file: newProfile })
+    await checking
+    const saving = updateProfileItem({ ...source, name: 'Renamed' })
+    const savedWhileChecking = await Promise.race([
+      saving.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 100))
+    ])
+    release()
+    await Promise.all([refreshing, saving])
+    const saved = await getProfileItem(source.id)
+    expect(savedWhileChecking).toBe(false)
+    expect(saved).toMatchObject({ name: 'Renamed', sourcePath: original })
+    expect(saved?.sourceHash).not.toBe(source.sourceHash)
+    expect(readFileSync(original, 'utf8')).toBe(newProfile)
+    await expect(refreshExistingProfileItem({ ...source, file: newProfile })).resolves.toBe(false)
+  })
+  it('rolls back a failed source-settings save and accepts a later save', async () => {
+    const original = await requireProfileItem('remote')
+    await expect(
+      updateProfileItem({ ...original, name: 'Unsuccessful' }, { mode: 'invalid' as 'nodes' })
+    ).rejects.toThrow()
+    expect((await requireProfileItem('remote')).name).toBe(original.name)
+    await updateProfileItem({ ...original, name: 'Saved' })
+    expect((await requireProfileItem('remote')).name).toBe('Saved')
+  })
+  it('does not download a cloud source after it has been removed', async () => {
+    const source = {
+      id: 'remote',
+      type: 'remote' as const,
+      name: 'Remote',
+      url: 'https://example.test',
+      autoUpdate: true
+    }
+    await updateProfileConfig((config) => ({ ...config, items: [source] }))
+    await removeProfileItem(source.id)
+    mocks.axiosGet.mockClear()
+    await expect(refreshExistingProfileItem(source)).resolves.toBe(false)
+    expect(mocks.axiosGet).not.toHaveBeenCalled()
+  })
+  it('ignores a background cloud refresh after its URL or automatic-update setting changes', async () => {
+    const old = {
+      id: 'remote',
+      type: 'remote' as const,
+      name: 'Remote',
+      url: 'https://old.example.test',
+      autoUpdate: true
+    }
+    await updateProfileConfig((config) => ({
+      ...config,
+      items: [{ ...old, url: 'https://new.example.test' }]
+    }))
+    await expect(refreshExistingProfileItem(old)).resolves.toBe(false)
+    await updateProfileConfig((config) => ({ ...config, items: [{ ...old, autoUpdate: false }] }))
+    await expect(refreshExistingProfileItem(old)).resolves.toBe(false)
+    expect(mocks.axiosGet).not.toHaveBeenCalled()
+  })
+  it('ignores a background local refresh after its original path changes', async () => {
+    const old = {
+      id: 'linked-moved',
+      type: 'local' as const,
+      name: 'Local',
+      sourcePath: join(testDir, 'old.yaml'),
+      file: newProfile
+    }
+    const replacement = join(testDir, 'new.yaml')
+    await updateProfileConfig((config) => ({
+      ...config,
+      items: [...config.items, { ...old, sourcePath: replacement }]
+    }))
+    await expect(refreshExistingProfileItem(old)).resolves.toBe(false)
+    expect(existsSync(join(testDir, 'profiles', `${old.id}.yaml`))).toBe(false)
+    expect((await getProfileItem(old.id))?.sourcePath).toBe(replacement)
+  })
+  it('imports a linked sing-box configuration with selectors and routes as the first base', async () => {
+    await updateProfileConfig((config) => {
+      config.current = undefined
+      config.items = []
+      return config
+    })
+    const original = join(testDir, 'sing-box.json')
+    const content = JSON.stringify({
+      outbounds: [
+        { type: 'selector', tag: 'pick', outbounds: ['node', 'direct'] },
+        {
+          type: 'shadowsocks',
+          tag: 'node',
+          server: 'example.invalid',
+          server_port: 443,
+          method: 'aes-128-gcm',
+          password: 'example'
+        },
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: { rules: [{ domain: 'example.org', outbound: 'direct' }], final: 'pick' }
+    })
+    writeFileSync(original, content)
+
+    const source = await addProfileItem(
+      { id: 'sing-box-source', type: 'local', name: 'Sing-box', sourcePath: original },
+      { mode: 'nodes', requireLinkedFile: true }
+    )
+
+    const { parse } = await import('../utils/yaml')
+    const saved = parse(
+      readFileSync(join(testDir, 'profiles', 'sing-box-source.yaml'), 'utf8')
+    ) as {
+      rules: string[]
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
+    }
+    expect((await getProfileConfig()).current).toBe(source.id)
+    expect(saved.rules).toEqual(['DOMAIN,example.org,DIRECT', 'MATCH,pick'])
+    expect(saved['proxy-groups'][0]).toMatchObject({ name: 'pick', proxies: ['node', 'DIRECT'] })
+    expect(readFileSync(original, 'utf8')).toBe(content)
+
+    const updated = content.replace('example.org', 'updated.example.org')
+    writeFileSync(original, updated)
+    await addProfileItem(source)
+    const refreshed = readFileSync(join(testDir, 'profiles', 'sing-box-source.yaml'), 'utf8')
+    expect((parse(refreshed) as { rules: string[] }).rules[0]).toBe(
+      'DOMAIN,updated.example.org,DIRECT'
+    )
+    const unsupported = JSON.parse(updated)
+    unsupported.route.auto_detect_interface = true
+    writeFileSync(original, JSON.stringify(unsupported))
+    await expect(addProfileItem(source)).rejects.toThrow('discard configuration')
+    expect(readFileSync(join(testDir, 'profiles', 'sing-box-source.yaml'), 'utf8')).toBe(refreshed)
+  }, 15000)
+  it('activates a first linked full configuration with its rules and keeps it linked on update', async () => {
+    await updateProfileConfig((config) => {
+      config.current = undefined
+      config.items = []
+      return config
+    })
+    const original = join(testDir, 'original.yaml')
+    const content = `proxies:
+  - {name: node, type: http, server: example.invalid, port: 8080}
+proxy-groups:
+  - {name: Pick, type: select, proxies: [node, DIRECT]}
+rules:
+  - DOMAIN,example.org,Pick
+  - MATCH,DIRECT
+`
+    writeFileSync(original, content)
+    const source = await addProfileItem(
+      { id: 'first-full', type: 'local', name: 'First', sourcePath: original },
+      { mode: 'nodes', prefix: '', requireLinkedFile: true }
+    )
+    const { isLocalProfile } = await import('../../shared/local-config')
+    const { getLocalState } = await import('../local/store')
+    expect((await getProfileConfig()).current).toBe(source.id)
+    expect(isLocalProfile(await getProfileItem(source.id))).toBe(false)
+    expect((await getLocalState()).published.sources.map((entry) => entry.profileId)).toEqual([
+      source.id
+    ])
+    expect(readFileSync(join(testDir, 'profiles', 'first-full.yaml'), 'utf8')).toContain(
+      'DOMAIN,example.org,Pick'
+    )
+
+    const updated = content.replace('example.org', 'updated.example.org')
+    writeFileSync(original, updated)
+    await addProfileItem(source)
+    expect((await getProfileConfig()).current).toBe(source.id)
+    expect(isLocalProfile(await getProfileItem(source.id))).toBe(false)
+    expect(readFileSync(join(testDir, 'profiles', 'first-full.yaml'), 'utf8')).toContain(
+      'DOMAIN,updated.example.org,Pick'
+    )
+    expect(readFileSync(original, 'utf8')).toBe(updated)
+  })
+  it('keeps the original file and rolls back when activating a first full configuration fails', async () => {
+    await updateProfileConfig((config) => {
+      config.current = undefined
+      config.items = []
+      return config
+    })
+    const original = join(testDir, 'first-full.yaml')
+    const content = `${oldProfile}proxy-groups: [{name: PICK, type: select, proxies: [old]}]\nrules: [MATCH,PICK]\n`
+    writeFileSync(original, content)
+    mocks.restartCore.mockRejectedValueOnce(new Error('restart failed'))
+
+    await expect(
+      addProfileItem(
+        { id: 'first-full', type: 'local', name: 'First', sourcePath: original },
+        { mode: 'nodes', prefix: '', requireLinkedFile: true }
+      )
+    ).rejects.toThrow('restart failed')
+
+    const { getLocalState } = await import('../local/store')
+    expect((await getProfileConfig()).current).toBeUndefined()
+    expect((await getProfileConfig()).items.some((item) => item.id === 'first-full')).toBe(false)
+    expect((await getLocalState()).published.sources).toEqual([])
+    expect(readFileSync(original, 'utf8')).toBe(content)
+  })
+  it('keeps an existing active profile when importing another full configuration', async () => {
+    const original = join(testDir, 'second-full.yaml')
+    writeFileSync(
+      original,
+      `${newProfile}proxy-groups: [{name: PICK, type: select, proxies: [new]}]\nrules: [MATCH,PICK]\n`
+    )
+    await addProfileItem(
+      { id: 'second-full', type: 'local', name: 'Second', sourcePath: original },
+      { mode: 'nodes', prefix: '', requireLinkedFile: true }
+    )
+    expect((await getProfileConfig()).current).toBe('remote')
+    expect((await getProfileItem('second-full'))?.sourceBase).toBeUndefined()
+  })
+  it('keeps same-name distinct source nodes when a simple provider override is enabled', async () => {
+    const { parse } = await import('../utils/yaml')
+    const service = await import('../local/service')
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    mocks.axiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: 'proxies:\n  - {name: same, type: http, server: one.invalid, port: 8080}\n  - {name: same, type: http, server: two.invalid, port: 8080}\n',
+      headers: { 'content-type': 'text/yaml' }
+    })
+    try {
+      await addProfileItem(
+        { id: 'overridden', type: 'remote', name: 'File', url: 'https://example.test' },
+        { mode: 'group', prefix: '', providerOptions: { override: { udp: false } } }
+      )
+      const snapshot = parse(
+        readFileSync(join(testDir, 'profiles', 'overridden.yaml'), 'utf8')
+      ) as {
+        proxies: Array<{ name: string; server: string }>
+      }
+      expect(snapshot.proxies).toHaveLength(2)
+      expect(new Set(snapshot.proxies.map((node) => node.name)).size).toBe(2)
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('rejects a new local source when the original file cannot be linked', async () => {
+    await expect(
+      addProfileItem(
+        { id: 'unlinked', type: 'local', name: 'File', file: newProfile },
+        { mode: 'nodes', requireLinkedFile: true }
+      )
+    ).rejects.toThrow('original')
+    expect(existsSync(join(testDir, 'profiles', 'unlinked.yaml'))).toBe(false)
+    expect((await getProfileConfig()).items.some((item) => item.id === 'unlinked')).toBe(false)
+  })
+  it('retains the original path when updating a linked source without resending it', async () => {
+    const sourcePath = join(testDir, 'linked-again.yaml')
+    writeFileSync(sourcePath, newProfile)
+    const service = await import('../local/service')
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    try {
+      const item = await addProfileItem(
+        { id: 'linked-again', type: 'local', name: 'File', sourcePath },
+        { mode: 'nodes' }
+      )
+      const updated = await addProfileItem(
+        { ...item, sourcePath: undefined, file: oldProfile },
+        { mode: 'nodes' }
+      )
+      expect(updated.sourcePath).toBe(sourcePath)
+      expect(readFileSync(join(testDir, 'profiles', 'linked-again.yaml'), 'utf8')).toBe(newProfile)
+      expect(readFileSync(sourcePath, 'utf8')).toBe(newProfile)
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('deduplicates a new linked file without changing the original and retains its node name on refresh', async () => {
+    const { parse } = await import('../utils/yaml')
+    const service = await import('../local/service')
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    const sourcePath = join(testDir, 'linked.yaml')
+    const lines = [
+      '  - {name: first, type: http, server: a.invalid, port: 8080}',
+      '  - {name: second, type: http, server: a.invalid, port: 8080}'
+    ]
+    const initial = `proxies:\n${lines.join('\n')}\n`
+    writeFileSync(sourcePath, initial)
+    try {
+      const item = await addProfileItem(
+        { id: 'linked', type: 'local', name: 'Linked', sourcePath },
+        { mode: 'nodes', prefix: '' }
+      )
+      const snapshotPath = join(testDir, 'profiles', 'linked.yaml')
+      expect(
+        (parse(readFileSync(snapshotPath, 'utf8')) as { proxies: unknown[] }).proxies
+      ).toHaveLength(1)
+      expect(readFileSync(sourcePath, 'utf8')).toBe(initial)
+      writeFileSync(sourcePath, `proxies:\n${lines.reverse().join('\n')}\n`)
+      await addProfileItem(item, { mode: 'nodes', prefix: '' })
+      expect(
+        (parse(readFileSync(snapshotPath, 'utf8')) as { proxies: Array<{ name: string }> }).proxies
+      ).toEqual([expect.objectContaining({ name: 'first' })])
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('does not replace a profile selected before first-source activation', async () => {
+    await changeCurrentProfile('local', { onlyIfUnset: true })
+    expect((await getProfileConfig()).current).toBe('remote')
+    expect(mocks.restartCore).not.toHaveBeenCalled()
+    expect(mocks.hotReload).not.toHaveBeenCalled()
+  })
+  it('schedules location checks after switching the active profile', async () => {
+    await updateProfileConfig((config) => ({
+      ...config,
+      items: [...config.items, { id: 'other', type: 'remote', name: 'Other' }]
+    }))
+    const { scheduleProxyLocationRefresh } = await import('../local/proxy-location-service')
+    await changeCurrentProfile('other')
+    await vi.waitFor(() => expect(scheduleProxyLocationRefresh).toHaveBeenCalled())
+  })
+  it('schedules a location refresh after a subscription update', async () => {
+    const { scheduleProxyLocationRefresh } = await import('../local/proxy-location-service')
+    await addProfileItem({
+      id: 'remote',
+      type: 'remote',
+      name: 'Remote',
+      url: 'https://example.test'
+    })
+    await vi.waitFor(() => expect(scheduleProxyLocationRefresh).toHaveBeenCalled())
+  })
+  it('uses custom request headers on the first source import', async () => {
+    const service = await import('../local/service')
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    try {
+      await addProfileItem(
+        { id: 'source', type: 'remote', name: 'Source', url: 'https://example.test' },
+        { mode: 'nodes', providerOptions: { header: { 'X-Provider-Key': ['first', 'second'] } } }
+      )
+      expect(mocks.axiosGet).toHaveBeenCalledWith(
+        'https://example.test',
+        expect.objectContaining({
+          headers: expect.objectContaining({ 'X-Provider-Key': ['first', 'second'] })
+        })
+      )
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('schedules a new remote source hourly when the provider supplies no interval', async () => {
+    const service = await import('../local/service')
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    try {
+      const item = await addProfileItem(
+        { id: 'source', type: 'remote', name: 'Source', url: 'https://example.test' },
+        { mode: 'nodes' }
+      )
+      expect(item).toMatchObject({ autoUpdate: true, interval: 60 })
+      expect(addProfileUpdater).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'source', autoUpdate: true, interval: 60 })
+      )
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('keeps automatic updates disabled when explicitly requested', async () => {
+    const service = await import('../local/service')
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    try {
+      const item = await addProfileItem(
+        {
+          id: 'source',
+          type: 'remote',
+          name: 'Source',
+          url: 'https://example.test',
+          autoUpdate: false
+        },
+        { mode: 'nodes' }
+      )
+      expect(item).toMatchObject({ autoUpdate: false, interval: 0 })
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('respects an update interval supplied by the source', async () => {
+    const service = await import('../local/service')
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    mocks.axiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: newProfile,
+      headers: { 'profile-update-interval': '6' }
+    })
+    try {
+      const item = await addProfileItem(
+        { id: 'source', type: 'remote', name: 'Source', url: 'https://example.test' },
+        { mode: 'nodes' }
+      )
+      expect(item.interval).toBe(360)
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('uses saved published request headers when refreshing a linked source', async () => {
+    const draft = defaultLocalDraft()
+    draft.sources = [
+      {
+        id: 'source',
+        profileId: 'remote',
+        name: 'Remote',
+        mode: 'extract',
+        prefix: '',
+        interval: 0,
+        proxies: [],
+        providerOptions: { header: { 'X-Provider-Key': ['saved'] } }
+      }
+    ]
+    const store = await import('../local/store')
+    const service = await import('../local/service')
+    const state = vi
+      .spyOn(store, 'getLocalState')
+      .mockResolvedValue({ version: 2, revision: 1, draft, published: structuredClone(draft) })
+    const configure = vi.spyOn(service, 'configureLocalSource').mockResolvedValue(undefined)
+    try {
+      await addProfileItem({
+        id: 'remote',
+        type: 'remote',
+        name: 'Remote',
+        url: 'https://example.test'
+      })
+      expect(mocks.axiosGet).toHaveBeenCalledWith(
+        'https://example.test',
+        expect.objectContaining({
+          headers: expect.objectContaining({ 'X-Provider-Key': ['saved'] })
+        })
+      )
+    } finally {
+      state.mockRestore()
+      configure.mockRestore()
+    }
+  })
+  it('rejects malformed custom headers before sending a source request', async () => {
+    await expect(
+      addProfileItem(
+        { id: 'unsafe-source', type: 'remote', name: 'Source', url: 'https://example.test' },
+        { mode: 'nodes', providerOptions: { header: { 'X-Provider-Key': ['good\r\nbad'] } } }
+      )
+    ).rejects.toThrow()
+    expect(mocks.axiosGet).not.toHaveBeenCalled()
+  })
+  it('imports and refreshes a source through a real local server with its saved headers', async () => {
+    const { createServer } = await import('node:http')
+    const { default: realAxios } = await vi.importActual<typeof import('axios')>('axios')
+    const requests: string[][] = []
+    let body = oldProfile
+    const server = createServer((request, response) => {
+      requests.push(request.rawHeaders)
+      response.writeHead(200, { 'Content-Type': 'text/yaml' }).end(body)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Local server unavailable')
+    const url = `http://127.0.0.1:${address.port}/subscription`
+    const draft = defaultLocalDraft()
+    const published = structuredClone(draft)
+    const store = await import('../local/store')
+    const service = await import('../local/service')
+    const state = vi
+      .spyOn(store, 'getLocalState')
+      .mockResolvedValue({ version: 2, revision: 1, draft, published })
+    const configure = vi
+      .spyOn(service, 'configureLocalSource')
+      .mockImplementation(async (id, options) => {
+        if (draft.sources.length) return
+        const source = {
+          id: `profile-${id}`,
+          profileId: id,
+          name: 'Source',
+          mode: 'extract' as const,
+          prefix: '',
+          interval: 0,
+          proxies: [],
+          providerOptions: options?.providerOptions
+        }
+        draft.sources.push(source)
+        published.sources.push(structuredClone(source))
+      })
+    mocks.axiosGet.mockImplementation((requestUrl, options) => realAxios.get(requestUrl, options))
+    try {
+      const imported = await addProfileItem(
+        { id: 'source', type: 'remote', name: 'Source', url, authToken: 'Bearer example' },
+        { mode: 'nodes', providerOptions: { header: { 'X-Provider-Key': ['one', 'two'] } } }
+      )
+      expect(readFileSync(join(testDir, 'profiles', 'source.yaml'), 'utf8')).toBe(oldProfile)
+      body = newProfile
+      await addProfileItem(imported)
+      expect(readFileSync(join(testDir, 'profiles', 'source.yaml'), 'utf8')).toBe(newProfile)
+      expect(requests).toHaveLength(2)
+      for (const raw of requests) {
+        const pairs = Array.from({ length: raw.length / 2 }, (_, i) => [
+          raw[i * 2].toLowerCase(),
+          raw[i * 2 + 1]
+        ])
+        expect(
+          pairs.filter(([name]) => name === 'x-provider-key').map(([, value]) => value)
+        ).toEqual(['one', 'two'])
+        expect(pairs).toContainEqual(['authorization', 'Bearer example'])
+      }
+      mocks.checkProfileConfig.mockRejectedValueOnce(new Error('invalid candidate'))
+      body = oldProfile
+      await expect(addProfileItem(await requireProfileItem('source'))).rejects.toThrow(
+        'invalid candidate'
+      )
+      expect(readFileSync(join(testDir, 'profiles', 'source.yaml'), 'utf8')).toBe(newProfile)
+      expect((await getProfileConfig()).current).toBe('remote')
+    } finally {
+      state.mockRestore()
+      configure.mockRestore()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 20000)
+  it('restores a linked source if applying its updated configuration fails', async () => {
+    const draft = defaultLocalDraft()
+    draft.sources = [
+      {
+        id: 'src',
+        profileId: 'remote',
+        name: 'Remote',
+        mode: 'extract',
+        prefix: '',
+        interval: 0,
+        proxies: []
+      }
+    ]
+    const store = await import('../local/store')
+    const service = await import('../local/service')
+    const state = vi
+      .spyOn(store, 'getLocalState')
+      .mockResolvedValue({ version: 2, revision: 1, draft, published: structuredClone(draft) })
+    const configure = vi
+      .spyOn(service, 'configureLocalSource')
+      .mockRejectedValueOnce(new Error('apply failed'))
+    try {
+      await expect(
+        addProfileItem({
+          id: 'remote',
+          type: 'remote',
+          name: 'Remote',
+          url: 'https://example.test'
+        })
+      ).rejects.toThrow('apply failed')
+      expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(oldProfile)
+      expect((await getProfileItem('remote'))?.url).toBeUndefined()
+    } finally {
+      state.mockRestore()
+      configure.mockRestore()
+    }
+  })
+  it('updates linked source groups before reloading an active local configuration', async () => {
+    await updateProfileConfig((config) => ({
+      ...config,
+      current: 'local-file',
+      items: [...config.items, { id: 'local-file', type: 'local', name: 'Local' }]
+    }))
+    const draft = defaultLocalDraft()
+    draft.modules['proxy-groups'] = '- name: PROXY\n  type: select\n  proxies: [old]\n'
+    draft.sources = [
+      {
+        id: 'src',
+        profileId: 'remote',
+        name: 'Remote',
+        mode: 'extract',
+        prefix: '',
+        interval: 0,
+        proxies: [{ name: 'old', type: 'http', server: '127.0.0.1', port: 8080 }]
+      }
+    ]
+    const store = await import('../local/store')
+    const service = await import('../local/service')
+    const state = vi
+      .spyOn(store, 'getLocalState')
+      .mockResolvedValue({ version: 2, revision: 1, draft, published: structuredClone(draft) })
+    let configured = false
+    mocks.hotReload.mockImplementation(async () => {
+      if (!configured) throw new Error('reloaded before updating source groups')
+    })
+    const configure = vi.spyOn(service, 'configureLocalSource').mockImplementation(async () => {
+      configured = true
+      await mocks.hotReload()
+    })
+    try {
+      await addProfileItem({
+        id: 'remote',
+        type: 'remote',
+        name: 'Remote',
+        url: 'https://example.test'
+      })
+      expect(configure).toHaveBeenCalledOnce()
+      expect(mocks.hotReload).toHaveBeenCalledOnce()
+      expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(newProfile)
+    } finally {
+      state.mockRestore()
+      configure.mockRestore()
+    }
+  })
+  it('updates an active local configuration from a changed linked subscription', async () => {
+    const localId = 'local-file'
+    writeFileSync(
+      join(testDir, 'profiles', `${localId}.yaml`),
+      'proxies: []\nproxy-groups:\n  - {name: PROXY, type: select, proxies: [DIRECT]}\nrules: ["MATCH,PROXY"]\n'
+    )
+    await updateProfileConfig((config) => ({
+      ...config,
+      current: localId,
+      items: [...config.items, { id: localId, type: 'local', name: 'Local' }]
+    }))
+    const { configureLocalSource, compileLocalRuntime } = await import('../local/service')
+    await configureLocalSource('remote', { mode: 'nodes', prefix: '', targetGroups: ['PROXY'] })
+    mocks.hotReload.mockClear()
+    mocks.hotReload.mockImplementation(async () => {
+      const result = await compileLocalRuntime()
+      if (result.errors.length) throw new Error(result.errors.join('\n'))
+    })
+    await addProfileItem({
+      id: 'remote',
+      type: 'remote',
+      name: 'Remote',
+      url: 'https://example.test'
+    })
+    expect(mocks.hotReload).toHaveBeenCalledOnce()
+    const output = readFileSync(join(testDir, 'work', 'work.yaml'), 'utf8')
+    expect(output).toContain('name: new')
+    expect(output).not.toContain('name: old')
+    expect(output).toContain('- new')
+    expect(output).toContain('MATCH,PROXY')
+  })
+  it('restores the linked source and groups if applying an update fails', async () => {
+    const localId = 'local-file'
+    writeFileSync(
+      join(testDir, 'profiles', `${localId}.yaml`),
+      'proxies: []\nproxy-groups:\n  - {name: PROXY, type: select, proxies: [DIRECT]}\nrules: ["MATCH,PROXY"]\n'
+    )
+    await updateProfileConfig((config) => ({
+      ...config,
+      current: localId,
+      items: [...config.items, { id: localId, type: 'local', name: 'Local' }]
+    }))
+    const { configureLocalSource, compileLocalRuntime, previewLocalConfig } =
+      await import('../local/service')
+    mocks.hotReload.mockImplementation(async () => {
+      const result = await compileLocalRuntime()
+      if (result.errors.length) throw new Error(result.errors.join('\n'))
+    })
+    await configureLocalSource('remote', { mode: 'nodes', prefix: '', targetGroups: ['PROXY'] })
+    mocks.hotReload.mockRejectedValueOnce(new Error('simulated reload failure'))
+    await expect(
+      addProfileItem({ id: 'remote', type: 'remote', name: 'Remote', url: 'https://example.test' })
+    ).rejects.toThrow('simulated reload failure')
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(oldProfile)
+    const preview = await previewLocalConfig()
+    expect(preview.errors).toEqual([])
+    expect(preview.yaml).toContain('name: old')
+    expect(preview.yaml).toContain('- old')
+    expect(preview.yaml).not.toContain('name: new')
+  })
+  it('rebuilds the active configuration when an imported original file changes', async () => {
+    const localId = 'local-file'
+    const original = join(testDir, 'original.yaml')
+    writeFileSync(original, oldProfile)
+    writeFileSync(
+      join(testDir, 'profiles', `${localId}.yaml`),
+      'proxies: []\nproxy-groups:\n  - {name: PROXY, type: select, proxies: [DIRECT]}\nrules: ["MATCH,PROXY"]\n'
+    )
+    await updateProfileConfig((config) => ({
+      ...config,
+      current: localId,
+      items: [...config.items, { id: localId, type: 'local', name: 'Local' }]
+    }))
+    const { compileLocalRuntime } = await import('../local/service')
+    mocks.hotReload.mockImplementation(async () => {
+      const result = await compileLocalRuntime()
+      if (result.errors.length) throw new Error(result.errors.join('\n'))
+    })
+    await addProfileItem(
+      { id: 'linked-file', type: 'local', name: 'File', sourcePath: original },
+      { mode: 'nodes', prefix: '' }
+    )
+    const watcher = watchLocalProfile(
+      original,
+      async (file) => {
+        const item = await requireProfileItem('linked-file')
+        await addProfileItem({ ...item, file })
+      },
+      { debounceMs: 5 }
+    )
+    try {
+      writeFileSync(original, newProfile)
+      await vi.waitFor(
+        () => {
+          const output = readFileSync(join(testDir, 'work', 'work.yaml'), 'utf8')
+          expect(output).toContain('name: new')
+          expect(output).toContain('- new')
+          expect(output).not.toContain('name: old')
+        },
+        { timeout: 5000, interval: 25 }
+      )
+      expect(
+        (await getProfileConfig()).items.filter((item) => item.id === 'linked-file')
+      ).toHaveLength(1)
+      expect(readFileSync(original, 'utf8')).toBe(newProfile)
+    } finally {
+      watcher.close()
+    }
+  })
+  it('removes a newly imported source if applying it fails', async () => {
+    const service = await import('../local/service')
+    const configure = vi
+      .spyOn(service, 'configureLocalSource')
+      .mockRejectedValueOnce(new Error('source cannot be applied'))
+    try {
+      await expect(
+        addProfileItem(
+          { id: 'new-source', type: 'remote', name: 'New', url: 'https://example.test' },
+          { mode: 'nodes' }
+        )
+      ).rejects.toThrow('source cannot be applied')
+      expect((await getProfileConfig(true)).items.some((item) => item.id === 'new-source')).toBe(
+        false
+      )
+      expect(existsSync(join(testDir, 'profiles', 'new-source.yaml'))).toBe(false)
+      expect((await getProfileConfig()).current).toBe('remote')
+    } finally {
+      configure.mockRestore()
+    }
+  })
+  it('creates different IDs for sources imported in the same millisecond', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    try {
+      const first = await addProfileItem({ type: 'local', name: 'First', file: oldProfile })
+      const second = await addProfileItem({ type: 'local', name: 'Second', file: oldProfile })
+      expect(second.id).not.toBe(first.id)
+      expect(
+        (await getProfileConfig()).items.filter((item) => [first.id, second.id].includes(item.id))
+      ).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('does not overwrite an active local profile before validating the replacement', async () => {
+    writeFileSync(
+      join(testDir, 'profile.yaml'),
+      'current: local-file\nitems:\n  - id: local-file\n    type: local\n    name: Local\n'
+    )
+    writeFileSync(join(testDir, 'profiles', 'local-file.yaml'), oldProfile)
+    await getProfileConfig(true)
+    const store = await import('../local/store')
+    const save = vi
+      .spyOn(store, 'importLocalProfileContent')
+      .mockRejectedValueOnce(new Error('invalid candidate'))
+    try {
+      await expect(setProfileStr('local-file', newProfile)).rejects.toThrow('invalid candidate')
+      expect(readFileSync(join(testDir, 'profiles', 'local-file.yaml'), 'utf8')).toBe(oldProfile)
+    } finally {
+      save.mockRestore()
+    }
+  })
+  it('retains the original local source path and validates before saving', async () => {
+    const sourcePath = join(testDir, 'source.yaml')
+    writeFileSync(sourcePath, newProfile)
+    const result = await createProfile({
+      id: 'local-file',
+      type: 'local',
+      name: 'File',
+      file: newProfile,
+      sourcePath
+    })
+    expect(result.sourcePath).toBe(sourcePath)
+    expect(result.sourceHash).toHaveLength(64)
+    expect(mocks.checkProfileConfig).toHaveBeenCalledOnce()
+  })
+  it('imports current original file contents when they changed after file selection', async () => {
+    const sourcePath = join(testDir, 'source.yaml')
+    writeFileSync(sourcePath, newProfile)
+    const result = await createProfile({
+      id: 'local-file',
+      type: 'local',
+      name: 'File',
+      file: oldProfile,
+      sourcePath
+    })
+    expect(readFileSync(join(testDir, 'profiles', 'local-file.yaml'), 'utf8')).toBe(newProfile)
+    expect(readFileSync(sourcePath, 'utf8')).toBe(newProfile)
+    expect(result.sourcePath).toBe(sourcePath)
+  })
+  it('rejects invalid updates from local files without overwriting the previous profile', async () => {
+    const sourcePath = join(testDir, 'source.yaml')
+    writeFileSync(sourcePath, newProfile)
+    mocks.checkProfileConfig.mockRejectedValueOnce(new Error('invalid candidate'))
+    await expect(
+      createProfile({ id: 'remote', type: 'local', name: 'File', file: newProfile, sourcePath })
+    ).rejects.toThrow('invalid candidate')
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(oldProfile)
+  })
+  it('rejects watching the profile file itself', async () => {
+    const sourcePath = join(testDir, 'profiles', 'remote.yaml')
+    await expect(
+      createProfile({ id: 'remote', type: 'local', name: 'File', file: newProfile, sourcePath })
+    ).rejects.toThrow('itself')
+    expect(readFileSync(sourcePath, 'utf8')).toBe(oldProfile)
+  })
+  it('keeps the last valid local file after a watched update fails validation', async () => {
+    const sourcePath = join(testDir, 'source.yaml')
+    const savedPath = join(testDir, 'profiles', 'local-watch.yaml')
+    writeFileSync(sourcePath, newProfile)
+    const watcher = watchLocalProfile(
+      sourcePath,
+      async (file) => {
+        await createProfile({ id: 'local-watch', type: 'local', name: 'File', file, sourcePath })
+      },
+      { debounceMs: 10000 }
+    )
+    try {
+      await watcher.refresh()
+      expect(readFileSync(savedPath, 'utf8')).toBe(newProfile)
+      writeFileSync(sourcePath, oldProfile)
+      mocks.checkProfileConfig.mockRejectedValueOnce(new Error('invalid candidate'))
+      await expect(watcher.refresh()).rejects.toThrow('invalid candidate')
+      expect(readFileSync(savedPath, 'utf8')).toBe(newProfile)
+    } finally {
+      watcher.close()
+    }
+  })
+  it('updates the same linked profile when the original file changes', async () => {
+    const sourcePath = join(testDir, 'source.yaml')
+    const initial = {
+      id: 'local-watch',
+      type: 'local' as const,
+      name: 'File',
+      file: newProfile,
+      sourcePath
+    }
+    writeFileSync(sourcePath, newProfile)
+    await addProfileItem(initial)
+    const watcher = watchLocalProfile(
+      sourcePath,
+      async (file) => {
+        await addProfileItem({ ...initial, file })
+      },
+      { debounceMs: 10000 }
+    )
+    try {
+      await watcher.refresh()
+      writeFileSync(sourcePath, oldProfile)
+      await watcher.refresh()
+      const config = await getProfileConfig(true)
+      expect(config.items.filter((item) => item.id === initial.id)).toHaveLength(1)
+      expect(config.items.find((item) => item.id === initial.id)?.sourcePath).toBe(sourcePath)
+      expect(readFileSync(sourcePath, 'utf8')).toBe(oldProfile)
+      expect(readFileSync(join(testDir, 'profiles', 'local-watch.yaml'), 'utf8')).toBe(oldProfile)
+      expect(mocks.refreshLocalProfileWatcher).toHaveBeenCalledWith(initial.id)
+    } finally {
+      watcher.close()
+    }
+  })
+  it('converts a local node-link file before saving it', async () => {
+    const uri = 'ss://YWVzLTEyOC1nY206ZXhhbXBsZQ==@example.invalid:443#demo'
+    mocks.convertSourceContent.mockResolvedValue({ text: newProfile, omittedConfig: [] })
+    await createProfile({ id: 'local-file', type: 'local', name: 'File', file: uri })
+    expect(readFileSync(join(testDir, 'profiles', 'local-file.yaml'), 'utf8')).toBe(newProfile)
+    expect(mocks.checkProfileConfig).toHaveBeenCalledOnce()
+  })
+  it('preserves the original local file if conversion fails', async () => {
+    mocks.convertSourceContent.mockRejectedValue(new Error('Conversion failed'))
+    await expect(
+      createProfile({ id: 'remote', type: 'local', name: 'File', file: 'ss://invalid' })
+    ).rejects.toThrow('Conversion failed')
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(oldProfile)
+  })
+  it('keeps a native subscription and its routing configuration unchanged', async () => {
+    const config = `${newProfile}proxy-groups:\n  - {name: PICK, type: select, proxies: [new]}\nrules:\n  - MATCH,PICK\n`
+    mocks.axiosGet.mockResolvedValue({ status: 200, data: config, headers: {} })
+    await createProfile({
+      id: 'remote',
+      type: 'remote',
+      name: 'Remote',
+      url: 'https://example.test'
+    })
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(config)
+    expect(mocks.convertSourceContent).not.toHaveBeenCalled()
+  })
+  it('converts a node-link subscription before validating and saving it', async () => {
+    const uri = 'ss://YWVzLTEyOC1nY206ZXhhbXBsZQ==@example.invalid:443#demo'
+    mocks.axiosGet.mockResolvedValue({ status: 200, data: uri, headers: {} })
+    mocks.convertSourceContent.mockResolvedValue({ text: newProfile, omittedConfig: [] })
+    await createProfile({
+      id: 'remote',
+      type: 'remote',
+      name: 'Remote',
+      url: 'https://example.test'
+    })
+    expect(mocks.convertSourceContent).toHaveBeenCalledWith(uri, 'ClashMeta')
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(newProfile)
+    expect(mocks.checkProfileConfig).toHaveBeenCalledOnce()
+  })
+  it('keeps the existing profile when subscription conversion fails', async () => {
+    mocks.axiosGet.mockResolvedValue({ status: 200, data: 'ss://invalid', headers: {} })
+    mocks.convertSourceContent.mockRejectedValue(new Error('Conversion failed'))
+    await expect(
+      createProfile({ id: 'remote', type: 'remote', name: 'Remote', url: 'https://example.test' })
+    ).rejects.toThrow('Conversion failed')
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(oldProfile)
+  })
   const aliasedProfile = [
     'base: &base',
     '  type: http',
@@ -240,6 +1307,16 @@ describe('remote profile candidate validation', () => {
       expect.objectContaining({ profileId: 'remote', updateRuntimeConfig: false })
     )
     expect(mocks.hotReload).not.toHaveBeenCalled()
+  })
+
+  it('restores the previous profile if both reload and restart fail', async () => {
+    mocks.hotReload.mockRejectedValueOnce(new Error('reload failed'))
+    mocks.restartCore.mockRejectedValueOnce(new Error('restart failed'))
+    await expect(
+      createProfile({ id: 'remote', type: 'remote', name: 'Remote', url: 'https://example.test' })
+    ).rejects.toThrow('restart failed')
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(oldProfile)
+    expect(mocks.hotReload).toHaveBeenCalledTimes(2)
   })
 
   it('replaces the profile only after semantic validation succeeds', async () => {
@@ -359,6 +1436,78 @@ describe('remote profile import metadata', () => {
 })
 
 describe('profile deletion (R2-ISS-034 / R2-ISS-067)', () => {
+  it('removes a linked remote source without leaving a broken source reference', async () => {
+    await updateProfileConfig((config) => {
+      config.items.push({ id: 'other', type: 'remote', name: 'Other' })
+      return config
+    })
+    writeFileSync(join(testDir, 'profiles', 'other.yaml'), newProfile)
+    const { configureLocalSource } = await import('../local/service')
+    const { getLocalState } = await import('../local/store')
+    await configureLocalSource('other', { mode: 'nodes', prefix: '' })
+    expect((await getLocalState()).published.sources.map((source) => source.profileId)).toEqual([
+      'other'
+    ])
+
+    await removeProfileItem('other')
+
+    expect((await getLocalState()).published.sources).toEqual([])
+    expect((await getProfileConfig()).current).toBe('remote')
+    expect(existsSync(join(testDir, 'profiles', 'other.yaml'))).toBe(false)
+  })
+  it('retains another linked source when deleting a remote source from a local configuration', async () => {
+    await updateProfileConfig((config) => {
+      config.current = 'local'
+      config.items.push(
+        { id: 'local', type: 'local', name: 'Local' },
+        { id: 'other', type: 'remote', name: 'Other' }
+      )
+      return config
+    })
+    writeFileSync(join(testDir, 'profiles', 'other.yaml'), newProfile)
+    const { configureLocalSource, previewLocalConfig } = await import('../local/service')
+    const { getLocalState } = await import('../local/store')
+    await configureLocalSource('remote', { mode: 'nodes', prefix: '' })
+    await configureLocalSource('other', { mode: 'nodes', prefix: '' })
+
+    await removeProfileItem('other')
+
+    expect((await getLocalState()).published.sources.map((source) => source.profileId)).toEqual([
+      'remote'
+    ])
+    const { parse } = await import('../utils/yaml')
+    const preview = await previewLocalConfig()
+    expect(preview.errors).toEqual([])
+    expect(
+      (parse(preview.yaml) as { proxies: Array<{ name: string }> }).proxies.map((p) => p.name)
+    ).toEqual(['old'])
+    expect((await getProfileConfig()).current).toBe('local')
+  })
+  it('keeps a remote source and its file when detaching it cannot be applied', async () => {
+    await updateProfileConfig((config) => {
+      config.items.push({ id: 'other', type: 'remote', name: 'Other' })
+      return config
+    })
+    writeFileSync(join(testDir, 'profiles', 'other.yaml'), newProfile)
+    const { configureLocalSource } = await import('../local/service')
+    const { getLocalState } = await import('../local/store')
+    await configureLocalSource('other', { mode: 'nodes', prefix: '' })
+    mocks.hotReload.mockRejectedValueOnce(new Error('reload failed'))
+
+    await expect(removeProfileItem('other')).rejects.toThrow('reload failed')
+
+    expect((await getLocalState()).published.sources.map((source) => source.profileId)).toEqual([
+      'other'
+    ])
+    expect(existsSync(join(testDir, 'profiles', 'other.yaml'))).toBe(true)
+    expect((await getProfileConfig()).items.some((item) => item.id === 'other')).toBe(true)
+  })
+  it('also removes source state metadata when deleting a profile', async () => {
+    const metadata = join(testDir, 'profiles', 'remote.yaml.clash-neo-state.json')
+    writeFileSync(metadata, '{"version":1,"entries":[]}')
+    await removeProfileItem('remote')
+    expect(existsSync(metadata)).toBe(false)
+  })
   it('a failed core restart deletes nothing: the record stays for a retry, and the retry completes the deletion', async () => {
     const workDir = join(testDir, 'work', 'remote')
     mkdirSync(workDir, { recursive: true })

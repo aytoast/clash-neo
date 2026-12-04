@@ -9,6 +9,7 @@ import {
   type TrafficUsageDimension,
   type TrafficUsageOverview,
   type TrafficUsageSample,
+  type TrafficUsageTimelineSession,
   type TrafficUsageTrendPoint
 } from '../../shared/trafficUsage'
 import type {
@@ -164,15 +165,27 @@ function importBatch(batch: TrafficUsageImportBatch): void {
   })
 }
 
-function mapAggregate(row: Record<string, unknown>): TrafficUsageAggregate {
+function mapAggregate(
+  row: Record<string, unknown>,
+  resolution?: number,
+  endTime?: number
+): TrafficUsageAggregate {
   const upload = Number(row.upload ?? 0)
   const download = Number(row.download ?? 0)
+  const firstSeen = row.firstSeen != null ? Number(row.firstSeen) : undefined
+  const rawLastSeen = row.lastSeen != null ? Number(row.lastSeen) : undefined
+  const lastSeen =
+    rawLastSeen !== undefined
+      ? Math.min(endTime ?? Number.MAX_SAFE_INTEGER, rawLastSeen + (resolution ?? 0))
+      : undefined
   return {
     label: String(row.label ?? ''),
     upload,
     download,
     total: upload + download,
-    count: Number(row.count ?? 0)
+    count: Number(row.count ?? 0),
+    firstSeen,
+    lastSeen
   }
 }
 
@@ -198,7 +211,9 @@ function aggregateQuery(
     SELECT ${column} AS label,
            SUM(upload) AS upload,
            SUM(download) AS download,
-           SUM(samples) AS count
+           SUM(samples) AS count,
+           MIN(bucket) AS firstSeen,
+           MAX(bucket) AS lastSeen
     FROM traffic_usage
     WHERE ${clauses.join(' AND ')}
     GROUP BY ${column}
@@ -210,7 +225,75 @@ function aggregateQuery(
     statement = database.prepare(sql)
     aggregateStatements.set(sql, statement)
   }
-  return (statement.all(...values) as Record<string, unknown>[]).map(mapAggregate)
+  return (statement.all(...values) as Record<string, unknown>[]).map((row) =>
+    mapAggregate(row, resolution, endTime)
+  )
+}
+
+const sessionsQuery = database.prepare(`
+  SELECT host, process, outbound, bucket,
+         SUM(upload) AS upload,
+         SUM(download) AS download,
+         SUM(samples) AS count
+  FROM traffic_usage
+  WHERE resolution = ? AND bucket BETWEEN ? AND ?
+  GROUP BY host, process, outbound, bucket
+  ORDER BY bucket ASC
+`)
+
+function querySessions(
+  resolution: number,
+  start: number,
+  end: number,
+  endTime: number
+): TrafficUsageTimelineSession[] {
+  const rows = sessionsQuery.all(resolution, start, end) as Record<string, unknown>[]
+  const byKey = new Map<string, TrafficUsageTimelineSession>()
+  for (const row of rows) {
+    const host = String(row.host ?? 'Unknown') || 'Unknown'
+    const process = String(row.process ?? 'Unknown') || 'Unknown'
+    const outbound = String(row.outbound ?? 'DIRECT') || 'DIRECT'
+    const bucket = Number(row.bucket ?? 0)
+    const upload = Number(row.upload ?? 0)
+    const download = Number(row.download ?? 0)
+    const count = Number(row.count ?? 0)
+    const spanEnd = Math.min(endTime, bucket + resolution)
+    const key = `${host.toLowerCase()}::${process.toLowerCase()}`
+    const existing = byKey.get(key)
+    if (existing) {
+      existing.upload += upload
+      existing.download += download
+      existing.total += upload + download
+      existing.count += count
+      existing.lastSeen = Math.max(existing.lastSeen, spanEnd)
+      if (outbound !== 'DIRECT' && existing.outbound === 'DIRECT') {
+        existing.outbound = outbound
+      }
+      const prevSpan = existing.spans[existing.spans.length - 1]
+      if (prevSpan && bucket <= prevSpan.endMs) {
+        prevSpan.endMs = Math.max(prevSpan.endMs, spanEnd)
+        prevSpan.upload += upload
+        prevSpan.download += download
+      } else {
+        existing.spans.push({ startMs: bucket, endMs: spanEnd, upload, download })
+      }
+    } else {
+      byKey.set(key, {
+        host,
+        process,
+        outbound,
+        upload,
+        download,
+        total: upload + download,
+        count,
+        lastSeen: spanEnd,
+        spans: [{ startMs: bucket, endMs: spanEnd, upload, download }]
+      })
+    }
+  }
+  return Array.from(byKey.values())
+    .sort((a, b) => b.lastSeen - a.lastSeen || b.total - a.total)
+    .slice(0, TRAFFIC_USAGE_RESULT_LIMIT)
 }
 
 function queryOverview(
@@ -220,6 +303,7 @@ function queryOverview(
   const start = Math.floor(payload.startTime / resolution) * resolution
   const end = Math.floor(payload.endTime / resolution) * resolution
   const rankings = aggregateQuery(payload.type, {}, payload.startTime, payload.endTime)
+  const sessions = querySessions(resolution, start, end, payload.endTime)
   const totalsRow = totalsQuery.get(resolution, start, end) as Record<string, unknown>
   const trend = (
     trendQuery.all(
@@ -240,6 +324,7 @@ function queryOverview(
   return {
     rankings,
     trend,
+    sessions,
     totals: {
       upload,
       download,

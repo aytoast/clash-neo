@@ -1,21 +1,18 @@
-import {
-  mihomoProxyProviders,
-  mihomoUpdateProxyProviders,
-  getRuntimeConfig
-} from '@renderer/utils/ipc'
+import { mihomoProxyProviders, getRuntimeConfig } from '@renderer/utils/ipc'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { Button, Chip, Input } from '@heroui/react'
-import { toast } from '@renderer/components/base/toast'
-import { IoMdRefresh } from 'react-icons/io'
+import { Badge } from '@renderer/components/ui/badge'
+import { Button } from '@renderer/components/ui/button'
+import { Input } from '@renderer/components/ui/input'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { CgLoadbarDoc } from 'react-icons/cg'
+import { LuX } from 'react-icons/lu'
 import { MdEditDocument, MdQrCode2 } from 'react-icons/md'
 import dayjs from '@renderer/utils/dayjs'
 import { calcTraffic } from '@renderer/utils/calc'
 import { getHash } from '@renderer/utils/hash'
 import { useTranslation } from 'react-i18next'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
-import { useGroups } from '@renderer/hooks/use-groups'
 import { includesIgnoreCase } from '@renderer/utils/includes'
 import { FaPlus } from 'react-icons/fa6'
 import ProviderModal from '../local/provider-modal'
@@ -27,7 +24,6 @@ import Viewer from './viewer'
 const ProxyProvider: React.FC<{ editing?: boolean }> = ({ editing: editingProp }) => {
   const { t } = useTranslation()
   const { isLocalActive: localMode } = useActiveProfile()
-  const { mutate: mutateGroups } = useGroups()
   const editing = !!editingProp && localMode
   const [showDetails, setShowDetails] = useState({
     show: false,
@@ -81,33 +77,6 @@ const ProxyProvider: React.FC<{ editing?: boolean }> = ({ editing: editingProp }
     () => providers.filter((provider) => !filter || includesIgnoreCase(provider.name, filter)),
     [filter, providers]
   )
-  const [updating, setUpdating] = useState(Array(providers.length).fill(false))
-
-  const onUpdate = async (name: string, index: number): Promise<void> => {
-    setUpdating((prev) => {
-      prev[index] = true
-      return [...prev]
-    })
-    try {
-      await mihomoUpdateProxyProviders(name)
-      mutate()
-    } catch (e) {
-      toast.error(String(e))
-    } finally {
-      setUpdating((prev) => {
-        prev[index] = false
-        return [...prev]
-      })
-    }
-  }
-
-  const updateProviders = async (targets: IMihomoProxyProvider[]): Promise<void> => {
-    await Promise.all(
-      targets.map((provider) => onUpdate(provider.name, providers.indexOf(provider)))
-    )
-    // 代理组的节点列表来自 provider，只刷新这里的话代理组页面要等 30s 轮询才看到新节点（#638、#1153）
-    mutateGroups()
-  }
 
   if (!providers.length && !localMode) {
     return null
@@ -125,8 +94,59 @@ const ProxyProvider: React.FC<{ editing?: boolean }> = ({ editing: editingProp }
     }
   }
 
+  const headerActions = (
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <div className="relative w-28 sm:w-40">
+        <Input
+          value={filter}
+          placeholder={t('resources.proxyProviders.filter')}
+          onChange={(e) => setFilter(e.target.value)}
+          className={filter ? 'pr-7' : undefined}
+        />
+        {filter && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Clear filter"
+            className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            onClick={() => setFilter('')}
+          >
+            <LuX className="size-3" />
+          </Button>
+        )}
+      </div>
+      {editing && (
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setEditorName(undefined)
+              setEditorOpen(true)
+            }}
+          >
+            <FaPlus className="size-3" />
+            {t('common.add', 'Add')}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!filteredProviders.length}
+            onClick={() => {
+              setEditorName(filteredProviders[0]?.name)
+              setEditorOpen(true)
+            }}
+          >
+            <MdEditDocument className="size-3.5" />
+            {t('common.edit')}
+          </Button>
+        </>
+      )}
+    </div>
+  )
+
   return (
-    <SettingCard>
+    <SettingCard title={t('resources.proxyProviders.title')} actions={headerActions}>
       {editorOpen && (
         <ProviderModal
           kind="proxy-providers"
@@ -149,133 +169,78 @@ const ProxyProvider: React.FC<{ editing?: boolean }> = ({ editing: editingProp }
           }
         />
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider pb-2">
-        <h4 className="min-w-0 wrap-break-word text-md">{t('resources.proxyProviders.title')}</h4>
-        <div className="flex min-w-0 items-center gap-2">
-          <Input
-            size="sm"
-            className="w-28 sm:w-40"
-            value={filter}
-            placeholder={t('resources.proxyProviders.filter')}
-            isClearable
-            onValueChange={setFilter}
-          />
-          {editing && (
-            <>
-              <Button
-                size="sm"
-                variant="flat"
-                startContent={<FaPlus />}
-                onPress={() => {
-                  setEditorName(undefined)
-                  setEditorOpen(true)
-                }}
-              >
-                添加
-              </Button>
-              <Button
-                size="sm"
-                variant="flat"
-                startContent={<MdEditDocument />}
-                isDisabled={!filteredProviders.length}
-                onPress={() => {
-                  setEditorName(filteredProviders[0]?.name)
-                  setEditorOpen(true)
-                }}
-              >
-                编辑
-              </Button>
-            </>
-          )}
-          <Button
-            size="sm"
-            color="primary"
-            isDisabled={!filteredProviders.length}
-            onPress={() => updateProviders(filteredProviders)}
-          >
-            {t('resources.proxyProviders.updateAll')}
-          </Button>
-        </div>
-      </div>
       {filteredProviders.map((provider) => {
         const index = providers.indexOf(provider)
+        const viewOrEditLabel =
+          provider.vehicleType === 'File' ? t('common.editor.edit') : t('common.viewer.view')
         return (
           <Fragment key={provider.name}>
             <SettingItem
               title={provider.name}
-              actions={
-                <Chip className="ml-2" size="sm">
-                  {provider.proxies?.length || 0}
-                </Chip>
-              }
+              actions={<Badge variant="muted">{provider.proxies?.length || 0}</Badge>}
               divider={!provider.subscriptionInfo && index !== providers.length - 1}
             >
-              <div className="flex h-8 leading-8 text-foreground-500">
-                <div>{dayjs(provider.updatedAt).fromNow()}</div>
+              <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <span>{dayjs(provider.updatedAt).fromNow()}</span>
                 {provider.vehicleType === 'HTTP' && (
-                  <Button
-                    isIconOnly
-                    title={t('profiles.qrCode.show')}
-                    className="ml-2"
-                    size="sm"
-                    onPress={() => onShowQrCode(provider.name)}
-                  >
-                    <MdQrCode2 className="text-lg" />
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={t('profiles.qrCode.show')}
+                        onClick={() => onShowQrCode(provider.name)}
+                      >
+                        <MdQrCode2 className="size-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t('profiles.qrCode.show')}</TooltipContent>
+                  </Tooltip>
                 )}
-                <Button
-                  isIconOnly
-                  title={
-                    provider.vehicleType === 'File'
-                      ? t('common.editor.edit')
-                      : t('common.viewer.view')
-                  }
-                  className="ml-2"
-                  size="sm"
-                  onPress={() => {
-                    if (editing) {
-                      setEditorName(provider.name)
-                      setEditorOpen(true)
-                    } else {
-                      setShowDetails({
-                        show: false,
-                        privderType: 'proxy-providers',
-                        path: provider.name,
-                        type: provider.vehicleType,
-                        title: provider.name
-                      })
-                    }
-                  }}
-                >
-                  {provider.vehicleType === 'File' ? (
-                    <MdEditDocument className={`text-lg`} />
-                  ) : (
-                    <CgLoadbarDoc className={`text-lg`} />
-                  )}
-                </Button>
-                <Button
-                  isIconOnly
-                  title={t('common.updater.update')}
-                  className="ml-2"
-                  size="sm"
-                  onPress={() => updateProviders([provider])}
-                >
-                  <IoMdRefresh className={`text-lg ${updating[index] ? 'animate-spin' : ''}`} />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={viewOrEditLabel}
+                      onClick={() => {
+                        if (editing) {
+                          setEditorName(provider.name)
+                          setEditorOpen(true)
+                        } else {
+                          setShowDetails({
+                            show: false,
+                            privderType: 'proxy-providers',
+                            path: provider.name,
+                            type: provider.vehicleType,
+                            title: provider.name
+                          })
+                        }
+                      }}
+                    >
+                      {provider.vehicleType === 'File' ? (
+                        <MdEditDocument className="size-4" />
+                      ) : (
+                        <CgLoadbarDoc className="size-4" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{viewOrEditLabel}</TooltipContent>
+                </Tooltip>
               </div>
             </SettingItem>
             {!localMode && provider.subscriptionInfo && (
               <SettingItem
                 divider={index !== providers.length - 1}
                 title={
-                  <div className="text-foreground-500">
+                  <div className="text-muted-foreground">
                     {`${calcTraffic(
                       provider.subscriptionInfo.Upload + provider.subscriptionInfo.Download
                     )} / ${calcTraffic(provider.subscriptionInfo.Total)}`}
                   </div>
                 }
               >
-                <div className="h-8 leading-8 text-foreground-500">
+                <div className="h-8 leading-8 text-muted-foreground">
                   {provider.subscriptionInfo.Expire
                     ? new Date(provider.subscriptionInfo.Expire * 1000).toLocaleDateString()
                     : t('profiles.neverExpire')}
@@ -286,7 +251,7 @@ const ProxyProvider: React.FC<{ editing?: boolean }> = ({ editing: editingProp }
         )
       })}
       {!filteredProviders.length && (
-        <div className="py-6 text-center text-sm text-foreground/50">{t('traffic.noData')}</div>
+        <div className="py-6 text-center text-sm text-muted-foreground">{t('traffic.noData')}</div>
       )}
     </SettingCard>
   )

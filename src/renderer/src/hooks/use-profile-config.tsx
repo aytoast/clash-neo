@@ -1,14 +1,17 @@
-import React, { ReactNode, useCallback, useRef } from 'react'
+import React, { ReactNode, useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { showError } from '@renderer/utils/error-display'
+import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
 import {
   addProfileItem as add,
   changeCurrentProfile as change,
   getProfileConfig,
+  localSwitchNeedsDnsConfirm,
   removeProfileItem as remove,
   setProfileConfig as set,
   updateProfileItem as update
 } from '@renderer/utils/ipc'
+import { isLocalProfile } from '../../../shared/local-config'
 import { createConfigContext } from './create-config-context'
 
 const { Provider, useConfig } = createConfigContext<IProfileConfig>({
@@ -21,10 +24,14 @@ interface ProfileConfigContextType {
   profileConfig: IProfileConfig | undefined
   setProfileConfig: (config: IProfileConfig) => Promise<void>
   mutateProfileConfig: () => void
-  addProfileItem: (item: Partial<IProfileItem>) => Promise<void>
+  addProfileItem: (
+    item: Partial<IProfileItem>,
+    options?: { throwOnError?: boolean }
+  ) => Promise<void>
   updateProfileItem: (item: IProfileItem) => Promise<void>
   removeProfileItem: (id: string) => Promise<void>
-  changeCurrentProfile: (id: string) => Promise<void>
+  // 用户在 DNS 提示中取消时返回 false。
+  changeCurrentProfile: (id: string) => Promise<boolean>
 }
 
 const ProfileConfigContext = React.createContext<ProfileConfigContextType | undefined>(undefined)
@@ -42,6 +49,9 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
   const { t } = useTranslation()
   const targetProfileId = useRef<string | null>(null)
   const pendingTask = useRef<Promise<void> | null>(null)
+  // 切到本地配置前的 DNS 确认，保存弹窗的结果回调。
+  const [resolveDnsConfirm, setResolveDnsConfirm] = useState<((ok: boolean) => void) | null>(null)
+  const confirmingDns = useRef(false)
 
   const withErrorHandling = useCallback(
     (action: () => Promise<void>, errorKey: string, updateTray = true) =>
@@ -67,11 +77,17 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
   )
 
   const addProfileItem = useCallback(
-    (item: Partial<IProfileItem>) =>
-      withErrorHandling(async () => {
-        await add(item)
-      }, 'common.error.addProfileFailed')(),
-    [withErrorHandling]
+    async (item: Partial<IProfileItem>, options?: { throwOnError?: boolean }) => {
+      if (!options?.throwOnError) {
+        return withErrorHandling(async () => {
+          await add(item)
+        }, 'common.error.addProfileFailed')()
+      }
+      await add(item)
+      void mutate()
+      window.electron.ipcRenderer.send('updateTrayMenu')
+    },
+    [withErrorHandling, mutate]
   )
 
   const removeProfileItem = useCallback(
@@ -109,19 +125,35 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
     }
   }, [mutate, t])
 
+  const confirmLocalSwitch = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (!isLocalProfile(config?.items.find((item) => item.id === id))) return true
+      if (confirmingDns.current) return false
+      confirmingDns.current = true
+      try {
+        if (!(await localSwitchNeedsDnsConfirm(id))) return true
+        return await new Promise<boolean>((resolve) => setResolveDnsConfirm(() => resolve))
+      } finally {
+        setResolveDnsConfirm(null)
+        confirmingDns.current = false
+      }
+    },
+    [config]
+  )
+
   const changeCurrentProfile = useCallback(
     async (id: string) => {
-      if (targetProfileId.current === id) return
+      if (targetProfileId.current === id) return true
+      if (!(await confirmLocalSwitch(id))) return false
 
-      if (config) {
-        mutate({ ...config, current: id }, false)
-        window.electron.ipcRenderer.send('updateTrayMenu')
-      }
+      mutate((prev) => (prev ? { ...prev, current: id } : prev), false)
+      window.electron.ipcRenderer.send('updateTrayMenu')
 
       targetProfileId.current = id
       await processChange()
+      return true
     },
-    [config, mutate, processChange]
+    [confirmLocalSwitch, mutate, processChange]
   )
 
   React.useEffect(() => {
@@ -143,6 +175,15 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
       }}
     >
       {children}
+      <BaseConfirmModal
+        isOpen={resolveDnsConfirm !== null}
+        title={t('dns.overrideGuard.confirmTitle')}
+        content={t('dns.overrideGuard.confirmContent')}
+        cancelText={t('dns.overrideGuard.keepOff')}
+        confirmText={t('dns.overrideGuard.enableAnyway')}
+        onCancel={() => resolveDnsConfirm?.(false)}
+        onConfirm={() => resolveDnsConfirm?.(true)}
+      />
     </ProfileConfigContext.Provider>
   )
 }

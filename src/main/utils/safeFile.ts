@@ -15,6 +15,24 @@ function temporaryPath(filePath: string): string {
   )
 }
 
+async function replaceFile(tempPath: string, filePath: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(tempPath, filePath)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (
+        process.platform !== 'win32' ||
+        !['EPERM', 'EACCES', 'EBUSY'].includes(code || '') ||
+        attempt >= 5
+      )
+        throw error
+      await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt))
+    }
+  }
+}
+
 /**
  * Write a complete replacement beside the existing file, then atomically rename it into place.
  * A failed write never truncates the previous file.
@@ -33,7 +51,7 @@ export async function atomicWriteFile(
     await handle.sync()
     await handle.close()
     handle = undefined
-    await rename(tempPath, filePath)
+    await replaceFile(tempPath, filePath)
   } finally {
     if (handle) await handle.close().catch(() => {})
     await rm(tempPath, { force: true }).catch(() => {})

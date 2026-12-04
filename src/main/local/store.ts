@@ -22,7 +22,9 @@ import {
   type LocalState,
   type LocalPreview
 } from '../../shared/local-config'
+import { profileWritten } from '../core/applied-profile'
 import { compileLocalConfig, type LocalSharedConfig } from './compiler'
+import { journalHasLinkedSources, loadStateRecord, writeStateRecord } from './state-journal'
 import { resolveLocalDraft } from './subscriptions'
 import {
   cleanupLocalConfig,
@@ -96,18 +98,120 @@ function stateFromProfileConfig(value: unknown): LocalState {
   return state
 }
 
-export async function importLocalProfileContent(content: string): Promise<void> {
-  const state = await getLocalState()
-  const next = stateFromProfileConfig(parse(content))
-  next.revision = state.revision + 1
-  const result = await commitLocalState(state, next)
-  if (result.errors.length) throw new Error(result.errors.join('\n'))
+async function retainLinkedSources(
+  previous: LocalDraft,
+  incoming: LocalDraft
+): Promise<LocalDraft> {
+  const resolved = await resolveLocalDraft(previous)
+  const proxyNames = new Set<string>()
+  const providerNames = new Set<string>()
+  for (const source of resolved.sources) {
+    if (source.mode === 'extract') {
+      for (const node of source.proxies)
+        if (typeof node.name === 'string') proxyNames.add(`${source.prefix}${node.name}`)
+    } else providerNames.add(source.name)
+  }
+  const generated = compileLocalConfig(resolved)
+  if (generated.errors.length) throw new Error(generated.errors.join('\n'))
+  const priorConfig = parse(generated.yaml) as Record<string, unknown>
+  const priorProxies = Array.isArray(priorConfig.proxies) ? priorConfig.proxies : []
+  const incomingProxies = parse(incoming.modules.proxies)
+  if (!Array.isArray(incomingProxies)) throw new Error('Invalid proxies')
+  const baseProxies = incomingProxies.filter((node) => {
+    if (
+      !node ||
+      typeof node !== 'object' ||
+      typeof node.name !== 'string' ||
+      !proxyNames.has(node.name)
+    )
+      return true
+    const prior = priorProxies.find(
+      (candidate) => candidate && typeof candidate === 'object' && candidate.name === node.name
+    )
+    if (!prior || !isDeepStrictEqual(prior, node))
+      throw new Error(`Linked proxy ${node.name} must be edited in its source`)
+    return false
+  })
+  const priorProviders = priorConfig['proxy-providers'] as Record<string, unknown>
+  const incomingProviders = parse(incoming.modules['proxy-providers'])
+  if (
+    !incomingProviders ||
+    typeof incomingProviders !== 'object' ||
+    Array.isArray(incomingProviders)
+  )
+    throw new Error('Invalid proxy providers')
+  for (const name of providerNames) {
+    if (!Object.hasOwn(incomingProviders, name)) continue
+    if (!isDeepStrictEqual(incomingProviders[name], priorProviders?.[name]))
+      throw new Error(`Linked provider ${name} must be edited in its source`)
+    delete incomingProviders[name]
+  }
+  const oldGroups = parse(previous.modules['proxy-groups'])
+  const newGroups = parse(incoming.modules['proxy-groups'])
+  if (!Array.isArray(oldGroups) || !Array.isArray(newGroups))
+    throw new Error('Invalid proxy groups')
+  for (const old of oldGroups) {
+    if (!old || typeof old !== 'object' || Array.isArray(old) || typeof old.name !== 'string')
+      continue
+    const proxies = Array.isArray(old.proxies)
+      ? old.proxies.filter((name: unknown) => typeof name === 'string' && proxyNames.has(name))
+      : []
+    const providers = Array.isArray(old.use)
+      ? old.use.filter((name: unknown) => typeof name === 'string' && providerNames.has(name))
+      : []
+    if (!proxies.length && !providers.length) continue
+    let group = newGroups.find(
+      (candidate) => candidate && typeof candidate === 'object' && candidate.name === old.name
+    )
+    if (!group) {
+      group = structuredClone(old)
+      newGroups.push(group)
+      continue
+    }
+    if (proxies.length)
+      group.proxies = [
+        ...new Set([...(Array.isArray(group.proxies) ? group.proxies : []), ...proxies])
+      ]
+    if (providers.length)
+      group.use = [...new Set([...(Array.isArray(group.use) ? group.use : []), ...providers])]
+  }
+  return {
+    ...incoming,
+    sources: structuredClone(previous.sources),
+    modules: {
+      ...incoming.modules,
+      proxies: stringify(baseProxies),
+      'proxy-providers': stringify(incomingProviders),
+      'proxy-groups': stringify(newGroups)
+    }
+  }
+}
+
+export async function importLocalProfileContent(
+  content: string,
+  options: { preserveSources?: boolean } = {}
+): Promise<void> {
+  await localWriteQueue.run(async () => {
+    const state = await getLocalState()
+    const next = stateFromProfileConfig(parse(content))
+    if (options.preserveSources !== false) {
+      if (state.draft.sources.length)
+        next.draft = await retainLinkedSources(state.draft, next.draft)
+      if (state.published.sources.length)
+        next.published = await retainLinkedSources(state.published, next.published)
+    }
+    next.revision = state.revision + 1
+    const result = await commitLocalState(state, next)
+    if (result.errors.length) throw new Error(result.errors.join('\n'))
+  })
 }
 
 export async function getLocalState(): Promise<LocalState> {
   const profileId = await activeLocalProfileId()
   const statePath = profilePath(profileId)
   const legacyPath = localConfigPath()
+  if (!existsSync(statePath) && (await journalHasLinkedSources(statePath)))
+    throw new Error('Profile changed outside the application; linked sources were retained')
   const readPath = existsSync(statePath)
     ? statePath
     : profileId === 'local'
@@ -125,10 +229,20 @@ export async function getLocalState(): Promise<LocalState> {
     return defaultState()
   }
   let raw: unknown
+  let content: string
   try {
-    raw = parse(await readFile(readPath, 'utf8'))
+    content = await readFile(readPath, 'utf8')
+    raw = parse(content)
   } catch {
+    if (readPath === statePath && (await journalHasLinkedSources(statePath)))
+      throw new Error('Profile changed outside the application; linked sources were retained')
     return defaultState()
+  }
+  if (readPath === statePath) {
+    const recorded = await loadStateRecord(statePath, content)
+    if (recorded !== undefined) raw = recorded
+    else if (await journalHasLinkedSources(statePath))
+      throw new Error('Profile changed outside the application; linked sources were retained')
   }
   if (!raw || typeof raw !== 'object') return defaultState()
   const base = defaultState()
@@ -144,10 +258,13 @@ export async function getLocalState(): Promise<LocalState> {
 export async function saveLocalState(state: LocalState): Promise<void> {
   await mkdir(mihomoWorkDir(), { recursive: true })
   const profileId = await activeLocalProfileId()
-  const result = compileLocalConfig(await resolveLocalDraft(state.draft), await getSharedConfig())
+  const result = compileLocalConfig(
+    await resolveLocalDraft(state.published),
+    await getSharedConfig()
+  )
   if (result.errors.length) throw new Error(result.errors.join('\n'))
   await mkdir(path.dirname(profilePath(profileId)), { recursive: true })
-  await atomicWriteFile(profilePath(profileId), result.yaml, { encoding: 'utf8' })
+  await writeStateRecord(profilePath(profileId), result.yaml, state)
   await rm(localConfigPath(), { force: true })
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send('controledMihomoConfigUpdated')
@@ -167,6 +284,7 @@ export async function compileAndWriteLocal(
   await mkdir(mihomoWorkDir(), { recursive: true })
   await atomicWriteFile(localOutputPath(), result.yaml, { encoding: 'utf8' })
   await atomicWriteFile(mihomoWorkConfigPath('work'), result.yaml, { encoding: 'utf8' })
+  profileWritten()
   return result
 }
 export async function isLocalProfileActive(): Promise<boolean> {
@@ -178,7 +296,7 @@ export async function isLocalProfileActive(): Promise<boolean> {
 export async function commitLocalState(
   state: LocalState,
   next: LocalState,
-  options: { shared?: LocalSharedConfig } = {}
+  options: { shared?: LocalSharedConfig; beforeRollback?: () => Promise<void> } = {}
 ): Promise<LocalPreview> {
   const previousShared = await getSharedConfig()
   const shared = structuredClone(options.shared ?? previousShared)
@@ -190,7 +308,13 @@ export async function commitLocalState(
     sources: new Set()
   }
   for (const key of ['draft', 'published'] as const) {
-    const before = await resolveLocalDraft(state[key])
+    const nextSourceIds = new Set(next[key].sources.map((source) => source.id))
+    const removedSourceIds = new Set(
+      state[key].sources
+        .filter((source) => !nextSourceIds.has(source.id))
+        .map((source) => source.id)
+    )
+    const before = await resolveLocalDraft(state[key], undefined, removedSourceIds)
     const after = await resolveLocalDraft(next[key])
     const changes = removedLocalResources(
       compileLocalConfig(before, shared),
@@ -218,6 +342,10 @@ export async function commitLocalState(
   ])
   const appConfig = await getAppConfig()
   const active = await isLocalProfileActive()
+  const sourcesChanged = !isDeepStrictEqual(state.published.sources, next.published.sources)
+  const { getProfileConfig } = await import('../config/profile')
+  const current = (await getProfileConfig()).current
+  const reload = active || (sourcesChanged && Boolean(current && current !== 'default'))
   const candidate = path.join(mihomoWorkDir(), '.local-candidate.yaml')
   await mkdir(mihomoWorkDir(), { recursive: true })
   try {
@@ -236,10 +364,16 @@ export async function commitLocalState(
   try {
     if (sharedChanged) await writeLocalSharedConfig(shared)
     await saveLocalState(next)
-    if (active) await mihomoHotReloadConfig()
+    if (!active && sourcesChanged && next.published.sources.length) {
+      const { getUnifiedProxyCatalog } = await import('./source-catalog')
+      const catalog = await getUnifiedProxyCatalog()
+      if (catalog.sources.some((source) => source.status !== 'ready'))
+        throw new Error('Source processing is incomplete; the previous configuration was retained')
+    }
+    if (reload) await mihomoHotReloadConfig()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send('localConfigUpdated')
-      if (active) {
+      if (reload) {
         window.webContents.send('groupsUpdated')
         window.webContents.send('rulesUpdated')
       }
@@ -247,9 +381,10 @@ export async function commitLocalState(
     return result
   } catch (error) {
     try {
+      await options.beforeRollback?.()
       if (sharedChanged) await writeLocalSharedConfig(previousShared)
       await saveLocalState(state)
-      if (active) await mihomoHotReloadConfig()
+      if (reload) await mihomoHotReloadConfig()
     } catch (restoreError) {
       return {
         ...result,

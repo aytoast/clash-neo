@@ -1,6 +1,6 @@
 import { readFile } from 'fs/promises'
 import { existsSync } from 'fs'
-import { controledMihomoConfigPath } from '../utils/dirs'
+import { controledMihomoConfigPath, isIsolatedPreview } from '../utils/dirs'
 import { parse, stringify } from '../utils/yaml'
 import { generateProfile } from '../core/factory'
 import { patchMihomoConfig, startMihomoLogs } from '../core/mihomoApi'
@@ -29,7 +29,14 @@ let controledMihomoConfig: Partial<IMihomoConfig> // mihomo.yaml
 const controledMihomoWriteQueue = new WriteQueue()
 
 function cloneDefaultControledMihomoConfig(): Partial<IMihomoConfig> {
-  return JSON.parse(JSON.stringify(defaultControledMihomoConfig)) as Partial<IMihomoConfig>
+  const cfg = JSON.parse(JSON.stringify(defaultControledMihomoConfig)) as Partial<IMihomoConfig>
+  if (isIsolatedPreview()) {
+    cfg['mixed-port'] = 17890
+    cfg['socks-port'] = 17891
+    cfg.port = 17892
+    cfg.tun = { ...(cfg.tun ?? {}), enable: false }
+  }
+  return cfg
 }
 
 export async function getControledMihomoConfig(force = false): Promise<Partial<IMihomoConfig>> {
@@ -50,7 +57,6 @@ export async function getControledMihomoConfig(force = false): Promise<Partial<I
 
     // 确保配置包含所有必要的默认字段，处理升级场景
     controledMihomoConfig = deepMerge(cloneDefaultControledMihomoConfig(), controledMihomoConfig)
-
     // 清理端口字段中的 NaN 值，恢复为默认值
     const portFields = ['mixed-port', 'socks-port', 'port', 'redir-port', 'tproxy-port'] as const
     for (const field of portFields) {
@@ -78,7 +84,7 @@ export async function getControledMihomoConfig(force = false): Promise<Partial<I
     }
     for (const key of LOCAL_GENERAL_CONFIG_KEYS) {
       const value = controledMihomoConfig[key]
-      if (value !== undefined) {
+      if (value !== undefined && (localConfig as Record<string, unknown>)[key] === undefined) {
         ;(localConfig as Record<string, unknown>)[key] = structuredClone(value)
       }
     }

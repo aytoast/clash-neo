@@ -1,4 +1,5 @@
-import { Button, Tooltip } from '@heroui/react'
+import { Button } from '@heroui/react'
+import { SimpleTooltip } from '@renderer/components/ui/tooltip'
 import { toast } from '@renderer/components/base/toast'
 import {
   checkUpdate,
@@ -6,7 +7,8 @@ import {
   downloadAndInstallUpdate,
   quitApp,
   quitWithoutCore,
-  resetAppConfig
+  resetAppConfig,
+  restartCore
 } from '@renderer/utils/ipc'
 import { useState } from 'react'
 import { platform, version } from '@renderer/utils/init'
@@ -27,6 +29,7 @@ const Actions: React.FC = () => {
   const [openUpdate, setOpenUpdate] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
+  const [restartingCore, setRestartingCore] = useState(false)
 
   return (
     <>
@@ -49,7 +52,26 @@ const Actions: React.FC = () => {
           }}
         />
       )}
-      <SettingCard>
+      <SettingCard title="About & Diagnostics">
+        <SettingItem title="Proxy engine" divider>
+          <Button
+            size="sm"
+            isLoading={restartingCore}
+            onPress={async () => {
+              setRestartingCore(true)
+              try {
+                await restartCore()
+                toast.success('Core restarted')
+              } catch (error) {
+                toast.error(String(error))
+              } finally {
+                setRestartingCore(false)
+              }
+            }}
+          >
+            Restart core
+          </Button>
+        </SettingItem>
         <SettingItem title={t('actions.guide.title')} divider>
           <Button size="sm" onPress={() => getDriver()?.drive()}>
             {t('actions.guide.button')}
@@ -90,11 +112,11 @@ const Actions: React.FC = () => {
         <SettingItem
           title={t('actions.reset.title')}
           actions={
-            <Tooltip content={t('actions.reset.tooltip')}>
+            <SimpleTooltip content={t('actions.reset.tooltip')}>
               <Button isIconOnly size="sm" variant="light">
                 <IoIosHelpCircle className="text-lg" />
               </Button>
-            </Tooltip>
+            </SimpleTooltip>
           }
           divider
         >
@@ -105,11 +127,11 @@ const Actions: React.FC = () => {
         <SettingItem
           title={t('actions.heapSnapshot.title')}
           actions={
-            <Tooltip content={t('actions.heapSnapshot.tooltip')}>
+            <SimpleTooltip content={t('actions.heapSnapshot.tooltip')}>
               <Button isIconOnly size="sm" variant="light">
                 <IoIosHelpCircle className="text-lg" />
               </Button>
-            </Tooltip>
+            </SimpleTooltip>
           }
           divider
         >
@@ -120,11 +142,11 @@ const Actions: React.FC = () => {
         <SettingItem
           title={t('actions.lightMode.title')}
           actions={
-            <Tooltip content={t('actions.lightMode.tooltip')}>
+            <SimpleTooltip content={t('actions.lightMode.tooltip')}>
               <Button isIconOnly size="sm" variant="light">
                 <IoIosHelpCircle className="text-lg" />
               </Button>
-            </Tooltip>
+            </SimpleTooltip>
           }
           divider
         >
@@ -138,7 +160,9 @@ const Actions: React.FC = () => {
           </Button>
         </SettingItem>
         <SettingItem title={t('actions.version.title')}>
-          <div>v{version}</div>
+          <div className="text-xs font-mono text-muted-foreground">
+            v{version.replace(/^v/i, '')}
+          </div>
         </SettingItem>
       </SettingCard>
     </>

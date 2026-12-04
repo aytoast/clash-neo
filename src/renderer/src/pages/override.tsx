@@ -11,6 +11,7 @@ import BasePage from '@renderer/components/base/base-page'
 import { toast } from '@renderer/components/base/toast'
 import { getFilePath, readTextFile } from '@renderer/utils/ipc'
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { MdContentPaste } from 'react-icons/md'
 import {
   DndContext,
@@ -28,8 +29,14 @@ import { HiOutlineDocumentText } from 'react-icons/hi'
 import { RiArchiveLine } from 'react-icons/ri'
 import { useTranslation } from 'react-i18next'
 
-const Override: React.FC = () => {
+interface OverrideProps {
+  embedded?: boolean
+}
+
+// eslint-disable-next-line react/prop-types
+const Override: React.FC<OverrideProps> = ({ embedded = false }) => {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const {
     overrideConfig,
     setOverrideConfig,
@@ -148,41 +155,44 @@ const Override: React.FC = () => {
     setSortedItems(items)
   }, [items])
 
-  return (
-    <BasePage
-      ref={pageRef}
-      title={t('override.title')}
-      header={
-        <>
-          <Button
-            size="sm"
-            variant="light"
-            title={t('override.docs')}
-            isIconOnly
-            className="app-nodrag"
-            onPress={() => {
-              open('https://clashparty.org/docs/guide/override')
-            }}
-          >
-            <HiOutlineDocumentText className="text-lg" />
-          </Button>
-          <Button
-            className="app-nodrag"
-            title={t('override.repository')}
-            isIconOnly
-            variant="light"
-            size="sm"
-            onPress={() => {
-              open('https://github.com/mihomo-party-org/override-hub')
-            }}
-          >
-            <RiArchiveLine className="text-lg" />
-          </Button>
-        </>
-      }
-    >
+  const toolbarHeader = (
+    <div className="flex items-center gap-1 app-nodrag">
+      <Button
+        size="sm"
+        variant="light"
+        title={t('override.docs')}
+        isIconOnly
+        className="app-nodrag"
+        onPress={() => {
+          open('https://clashparty.org/docs/guide/override')
+        }}
+      >
+        <HiOutlineDocumentText className="text-lg" />
+      </Button>
+      <Button
+        className="app-nodrag"
+        title={t('override.repository')}
+        isIconOnly
+        variant="light"
+        size="sm"
+        onPress={() => {
+          open('https://github.com/mihomo-party-org/override-hub')
+        }}
+      >
+        <RiArchiveLine className="text-lg" />
+      </Button>
+    </div>
+  )
+
+  const bodyContent = (
+    <div className="flex flex-col h-full w-full">
+      {embedded && (
+        <div className="flex items-center justify-end px-4 py-2 border-b border-divider bg-background/50">
+          {toolbarHeader}
+        </div>
+      )}
       <div className="sticky top-0 z-40 bg-background">
-        <div className="flex p-2">
+        <div className="flex gap-2 px-4 py-2.5">
           <Input
             size="sm"
             placeholder={t('override.input.placeholder')}
@@ -274,7 +284,6 @@ const Override: React.FC = () => {
             {sortedItems.map((item) => (
               <OverrideItem
                 key={item.id}
-                addOverrideItem={addOverrideItem}
                 removeOverrideItem={removeOverrideItem}
                 mutateOverrideConfig={mutateOverrideConfig}
                 updateOverrideItem={updateOverrideItem}
@@ -284,6 +293,21 @@ const Override: React.FC = () => {
           </SortableContext>
         </div>
       </DndContext>
+    </div>
+  )
+
+  if (embedded) {
+    return bodyContent
+  }
+
+  return (
+    <BasePage
+      ref={pageRef}
+      title={t('override.title')}
+      breadcrumb={{ parentLabel: 'Settings', onBack: () => navigate('/settings?tab=about') }}
+      header={toolbarHeader}
+    >
+      {bodyContent}
     </BasePage>
   )
 }

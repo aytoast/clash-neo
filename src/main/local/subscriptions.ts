@@ -1,19 +1,43 @@
-import type { LocalDraft, LocalObject, LocalSource } from '../../shared/local-config'
+import { readFile } from 'node:fs/promises'
+import {
+  isLocalProfile,
+  type LocalDraft,
+  type LocalObject,
+  type LocalSource
+} from '../../shared/local-config'
 import { parse, stringify } from '../utils/yaml'
 import { readLocalGroups } from './groups'
+import { readInlineProxyProviders } from './inline-providers'
+import { withPreviousLocalRuntime } from './source-runtime-aliases'
 
 export interface LocalProfileSnapshot {
   item: IProfileItem
   config: IMihomoConfig
 }
 
+function otherLocalNodeNames(draft: LocalDraft, excludedSourceId: string): Set<string> {
+  const names = new Set<string>()
+  const baseNodes = parse(draft.modules.proxies)
+  if (Array.isArray(baseNodes)) {
+    for (const node of baseNodes) if (node && typeof node.name === 'string') names.add(node.name)
+  }
+  for (const source of draft.sources) {
+    if (source.id === excludedSourceId || source.mode !== 'extract') continue
+    for (const node of source.proxies) {
+      if (typeof node.name === 'string') names.add(`${source.prefix}${node.name}`)
+    }
+  }
+  return names
+}
+
 // Resolve linked subscriptions at compile time; profile files remain the only node store.
 export async function resolveLocalDraft(
   draft: LocalDraft,
-  candidate?: LocalProfileSnapshot
+  candidate?: LocalProfileSnapshot,
+  removedSources: ReadonlySet<string> = new Set()
 ): Promise<LocalDraft> {
   const { getProfileConfig, getProfile } = await import('../config/profile')
-  const { items } = await getProfileConfig()
+  const { items, current } = await getProfileConfig()
   const snapshots = new Map<string, Promise<IMihomoConfig>>()
   const sources: LocalSource[] = []
   for (const source of draft.sources) {
@@ -25,7 +49,12 @@ export async function resolveLocalDraft(
       candidate?.item.id === source.profileId
         ? candidate.item
         : items.find((item) => item.id === source.profileId)
-    if (!item) continue
+    if (!item) {
+      if (!removedSources.has(source.id))
+        throw new Error(`订阅来源 ${source.name} 不可用，已保留上次配置`)
+      sources.push(source)
+      continue
+    }
     const mode = source.mode === 'http' && item.type !== 'remote' ? 'inline' : source.mode
     let proxies: LocalObject[] = []
     if (mode !== 'http') {
@@ -33,11 +62,21 @@ export async function resolveLocalDraft(
         snapshots.get(item.id) ??
         (candidate?.item.id === item.id ? Promise.resolve(candidate.config) : getProfile(item.id))
       snapshots.set(item.id, snapshot)
-      const profile = await snapshot
-      if (!Array.isArray(profile?.proxies) || profile.proxies.length === 0) {
-        throw new Error(`订阅 ${item.name}: 没有可导入的 proxies 节点`)
+      let profile: IMihomoConfig
+      try {
+        profile = await snapshot
+        const inline = readInlineProxyProviders(profile?.['proxy-providers'])
+        if (!inline.complete) throw new Error(`订阅 ${item.name}: 无法完整读取代理集合`)
+        if (profile?.proxies !== undefined && !Array.isArray(profile.proxies))
+          throw new Error(`订阅 ${item.name}: proxies 必须是列表`)
+        const nodes = [...(profile?.proxies || []), ...inline.nodes]
+        if (nodes.length === 0) throw new Error(`订阅 ${item.name}: 没有可导入的 proxies 节点`)
+        proxies = structuredClone(nodes) as LocalObject[]
+      } catch (error) {
+        if (!removedSources.has(source.id)) throw error
+        sources.push(source)
+        continue
       }
-      proxies = structuredClone(profile.proxies) as LocalObject[]
       for (const node of proxies) {
         if (
           typeof node['dialer-proxy'] === 'string' &&
@@ -65,7 +104,18 @@ export async function resolveLocalDraft(
       proxies
     })
   }
-  return { ...draft, sources }
+  const resolved = { ...draft, sources }
+  const currentItem = items.find((item) => item.id === current)
+  const localId = isLocalProfile(currentItem) && current ? current : 'local'
+  try {
+    const { profilePath } = await import('../utils/dirs')
+    const previous = parse(await readFile(profilePath(localId), 'utf8'))
+    if (previous && typeof previous === 'object' && !Array.isArray(previous))
+      withPreviousLocalRuntime(resolved, previous as LocalObject)
+  } catch {
+    // The first local configuration has no previous runtime snapshot.
+  }
+  return resolved
 }
 
 export function replaceLocalSource(
@@ -79,12 +129,14 @@ export function replaceLocalSource(
   if (!previous) return { ...draft, sources }
   const groups = parse(draft.modules['proxy-groups']) as LocalObject[]
   if (!Array.isArray(groups)) throw new Error('策略组应为 YAML 列表')
+  const newNames = new Set(source.proxies.map((node) => String(node.name)))
   const oldNodes = new Map(
     previous.proxies.map((node) => [
       `${previous.prefix}${node.name}`,
-      `${source.prefix}${node.name}`
+      newNames.has(String(node.name)) ? `${source.prefix}${node.name}` : undefined
     ])
   )
+  const otherNames = otherLocalNodeNames(draft, previous.id)
   for (const group of groups) {
     if (group.source === previous.name) group.source = source.name
     if (Array.isArray(group.use) && group.use.includes(previous.name)) {
@@ -100,7 +152,18 @@ export function replaceLocalSource(
     }
     if (previous.mode === 'extract' && Array.isArray(group.proxies)) {
       if (source.mode === 'extract') {
-        group.proxies = [...new Set(group.proxies.map((name) => oldNodes.get(name) ?? name))]
+        const includesAll =
+          oldNodes.size > 0 &&
+          [...oldNodes.keys()].every((name) => (group.proxies as unknown[]).includes(name))
+        const members = group.proxies.flatMap((name) => {
+          if (typeof name !== 'string' || !oldNodes.has(name)) return [name]
+          const updated = oldNodes.get(name)
+          const retained = otherNames.has(name) ? [name] : []
+          return updated === undefined ? retained : [...retained, updated]
+        })
+        if (includesAll)
+          members.push(...source.proxies.map((node) => `${source.prefix}${node.name}`))
+        group.proxies = [...new Set(members)]
       } else if (group.proxies.some((name) => oldNodes.has(name))) {
         group.proxies = group.proxies.filter((name) => !oldNodes.has(name))
         group.use = [...new Set([...(Array.isArray(group.use) ? group.use : []), source.name])]
@@ -132,12 +195,13 @@ export function setLocalSourceGroups(
   const sourceEntries = new Set(
     source.mode === 'extract' ? source.proxies.map((node) => `${source.prefix}${node.name}`) : []
   )
+  const otherNames = otherLocalNodeNames(draft, source.id)
   for (const group of groups) {
     if (Array.isArray(group.use))
       group.use = group.use.filter((name) => name !== previous.name && name !== source.name)
     if (Array.isArray(group.proxies)) {
       group.proxies = group.proxies.filter(
-        (name) => !previousEntries.has(name) && !sourceEntries.has(name)
+        (name) => otherNames.has(name) || (!previousEntries.has(name) && !sourceEntries.has(name))
       )
     }
   }

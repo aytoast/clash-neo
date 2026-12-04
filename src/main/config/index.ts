@@ -1,4 +1,10 @@
-export { getAppConfig, patchAppConfig, subscribeAppConfig, syncAppConfigAfterApply } from './app'
+export {
+  consumeLegacySysProxyCleanupNeeded,
+  getAppConfig,
+  patchAppConfig,
+  subscribeAppConfig,
+  syncAppConfigAfterApply
+} from './app'
 export { getControledMihomoConfig, patchControledMihomoConfig } from './controledMihomo'
 export {
   getProfile,
@@ -9,6 +15,7 @@ export {
   setFileStr,
   setProfileConfig,
   addProfileItem,
+  refreshExistingProfileItem,
   removeProfileItem,
   createProfile,
   getProfileStr,

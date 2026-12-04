@@ -321,15 +321,14 @@ const EditTunnelsModal: React.FC<Props> = (props) => {
   return (
     <Modal
       backdrop="blur"
-      classNames={{ backdrop: 'top-[48px]' }}
-      size="5xl"
-      hideCloseButton
+      classNames={{ backdrop: 'top-[32px]' }}
+      size="md"
       isOpen={true}
       onOpenChange={onClose}
       scrollBehavior="inside"
     >
-      <ModalContent className="h-full w-[calc(100%-100px)]">
-        <ModalHeader className="flex pb-0 app-drag">
+      <ModalContent className="h-[78vh]">
+        <ModalHeader className="flex">
           <div className="flex justify-start">
             <div className="flex items-center">{t('profiles.editTunnels.title')}</div>
           </div>
@@ -436,11 +435,11 @@ const EditTunnelsModal: React.FC<Props> = (props) => {
                     {t('profiles.editTunnels.noTunnels')}
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-2">
+                  <div className="divide-y divide-divider/60">
                     {tunnels.map((tunnel, index) => (
                       <div
                         key={`${tunnel.network.join('/')}-${tunnel.address}-${tunnel.target}-${index}`}
-                        className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border border-divider rounded-lg px-4 py-3 ${editingIndex === index ? 'bg-primary-50 dark:bg-primary-900/20' : 'bg-content1/40'}`}
+                        className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-1 py-2.5 ${editingIndex === index ? 'border-l-2 border-primary pl-3' : ''}`}
                       >
                         <div className="min-w-0">
                           <div className="truncate text-sm font-semibold leading-5">

@@ -30,6 +30,8 @@ export interface TrafficUsageAggregate {
   download: number
   total: number
   count: number
+  firstSeen?: number
+  lastSeen?: number
 }
 
 export interface TrafficUsageTrendPoint {
@@ -38,10 +40,30 @@ export interface TrafficUsageTrendPoint {
   download: number
 }
 
+export interface TrafficUsageTimelineSpan {
+  startMs: number
+  endMs: number
+  upload: number
+  download: number
+}
+
+export interface TrafficUsageTimelineSession {
+  host: string
+  process: string
+  outbound: string
+  upload: number
+  download: number
+  total: number
+  count: number
+  lastSeen: number
+  spans: TrafficUsageTimelineSpan[]
+}
+
 export interface TrafficUsageOverview {
   rankings: TrafficUsageAggregate[]
   trend: TrafficUsageTrendPoint[]
   totals: Omit<TrafficUsageAggregate, 'label'>
+  sessions?: TrafficUsageTimelineSession[]
 }
 
 export interface TrafficUsageBreakdownQuery {

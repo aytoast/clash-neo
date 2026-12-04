@@ -13,6 +13,7 @@ import { createLogger } from '../utils/logger'
 import { mihomoWorkConfigPath } from '../utils/dirs'
 import { generateProfile, getRuntimeConfig } from './factory'
 import { syncControlDnsAfterApply } from './dnsOverrideGuard'
+import { confirmAppliedProfile } from './applied-profile'
 import { getMihomoIpcPath, hasCoreProcess, restartCore } from './manager'
 
 const mihomoApiLogger = createLogger('MihomoApi')
@@ -71,6 +72,8 @@ function disposeStreamSocket(ws: WebSocket): void {
   ws.onclose = null
   ws.onerror = null
   ws.removeAllListeners()
+  // Keep a no-op error handler because ws.terminate() on a CONNECTING socket emits 'error'.
+  ws.on('error', () => {})
 
   if (ws.readyState === WebSocket.OPEN) {
     ws.close()
@@ -452,7 +455,7 @@ export const mihomoHotReloadConfig = async (): Promise<void> => {
   // Smart 覆写脚本由应用配置生成，必须先同步再生成配置，
   // 否则界面上改动的 Smart 选项会沿用旧脚本，要等到下次重启内核才生效
   await manageSmartOverride()
-  const { profileId: current, dnsGuard } = await generateProfile()
+  const { profileId: current, dnsGuard, runtimeProfile, writeVersion } = await generateProfile()
   const appConfig = await getAppConfig()
   const { getProfileItem } = await import('../config/profile')
   const localActive = isLocalProfile(await getProfileItem(current))
@@ -461,7 +464,11 @@ export const mihomoHotReloadConfig = async (): Promise<void> => {
   mihomoApiLogger.info(`hot reload config path: ${configPath}`)
   const instance = await getAxios()
   try {
-    await instance.put('/configs?force=true', { path: configPath })
+    await confirmAppliedProfile(
+      runtimeProfile,
+      () => instance.put('/configs?force=true', { path: configPath }),
+      writeVersion
+    )
   } catch (error) {
     if (hasCoreProcess()) throw error
     mihomoApiLogger.warn('Core exited before hot reload completed, restarting core', error)
@@ -676,34 +683,15 @@ const mihomoConnections = async (): Promise<void> => {
   }
 }
 
-export async function SysProxyStatus(): Promise<boolean> {
-  const appConfig = await getAppConfig()
-  // 配置缺失/损坏时 sysProxy 可能为 undefined，直接取 .enable 会抛错并连带
-  // 把托盘图标状态刷新整条链路打断（TunStatus 已经是可选链写法）。
-  return appConfig?.sysProxy?.enable === true
-}
-
 export const TunStatus = async (): Promise<boolean> => {
   const config = await getControledMihomoConfig()
   return config?.tun?.enable === true
 }
 
-export function calculateTrayIconStatus(
-  sysProxyEnabled: boolean,
-  tunEnabled: boolean
-): 'white' | 'blue' | 'green' | 'red' {
-  if (sysProxyEnabled && tunEnabled) {
-    return 'red' // 系统代理 + TUN 同时启用（警告状态）
-  } else if (sysProxyEnabled) {
-    return 'blue' // 仅系统代理启用
-  } else if (tunEnabled) {
-    return 'green' // 仅 TUN 启用
-  } else {
-    return 'white' // 全关
-  }
+export function calculateTrayIconStatus(tunEnabled: boolean): 'white' | 'green' {
+  return tunEnabled ? 'green' : 'white'
 }
 
-export async function getTrayIconStatus(): Promise<'white' | 'blue' | 'green' | 'red'> {
-  const [sysProxyEnabled, tunEnabled] = await Promise.all([SysProxyStatus(), TunStatus()])
-  return calculateTrayIconStatus(sysProxyEnabled, tunEnabled)
+export async function getTrayIconStatus(): Promise<'white' | 'green'> {
+  return calculateTrayIconStatus(await TunStatus())
 }

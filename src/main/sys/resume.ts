@@ -1,11 +1,10 @@
 import os from 'os'
 import { net, powerMonitor } from 'electron'
-import { getAppConfig, getControledMihomoConfig } from '../config'
+import { getControledMihomoConfig } from '../config'
 import { hasCoreProcess, restartCore } from '../core/manager'
 import { mihomoHotReloadConfig, mihomoVersion, patchMihomoConfig } from '../core/mihomoApi'
 import { getDefaultMihomoTunDevice } from '../../shared/appConfig'
 import { createLogger } from '../utils/logger'
-import { triggerSysProxy } from './sysproxy'
 
 const resumeLogger = createLogger('Resume')
 
@@ -73,12 +72,6 @@ export async function recoverAfterResume(): Promise<void> {
     } else {
       resumeLogger.warn('Core is unreachable after resume, restarting it')
       await restartCore()
-    }
-
-    const { sysProxy } = await getAppConfig()
-    if (sysProxy?.enable) {
-      // 幂等；网络还没回来时 triggerSysProxy 自己会排队重试
-      await triggerSysProxy(true)
     }
   } catch (error) {
     resumeLogger.warn('Failed to recover after system resume', error)

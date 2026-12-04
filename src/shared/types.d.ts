@@ -1,9 +1,7 @@
 type OutboundMode = 'rule' | 'global' | 'direct'
 type LogLevel = 'info' | 'debug' | 'warning' | 'error' | 'silent'
-type SysProxyMode = 'auto' | 'manual'
 type CardStatus = 'col-span-2' | 'col-span-1' | 'hidden'
 type SiderCardKey =
-  | 'sysproxy'
   | 'tun'
   | 'profile'
   | 'proxy'
@@ -245,14 +243,6 @@ interface IMihomoProxyProvider {
   vehicleType: string
 }
 
-interface ISysProxyConfig {
-  enable: boolean
-  host?: string
-  mode?: SysProxyMode
-  bypass?: string[]
-  pacScript?: string
-}
-
 interface INetworkLatencyTarget {
   name: string
   url: string
@@ -260,7 +250,6 @@ interface INetworkLatencyTarget {
 
 interface ICustomTrayIcons {
   off?: string
-  sysProxy?: string
   tun?: string
 }
 
@@ -329,7 +318,6 @@ interface IAppConfig {
   ruleCardStatus?: CardStatus
   sniffCardStatus?: CardStatus
   substoreCardStatus?: CardStatus
-  sysproxyCardStatus?: CardStatus
   tunCardStatus?: CardStatus
   usageCardStatus?: CardStatus
   githubToken?: string
@@ -371,7 +359,6 @@ interface IAppConfig {
   silentStart: boolean
   autoCloseConnection: boolean
   autoCloseConnectionOnlyGroup?: boolean
-  sysProxy: ISysProxyConfig
   maxLogDays: number
   maxLogFileSize: number
   disableAppLog?: boolean
@@ -408,11 +395,9 @@ interface IAppConfig {
   nameserverPolicy: { [key: string]: string | string[] }
   showWindowShortcut?: string
   showFloatingWindowShortcut?: string
-  triggerSysProxyShortcut?: string
   triggerTunShortcut?: string
   ruleModeShortcut?: string
   globalModeShortcut?: string
-  directModeShortcut?: string
   restartAppShortcut?: string
   quitWithoutCoreShortcut?: string
   copyEnvShortcut?: string
@@ -431,6 +416,7 @@ interface IAppConfig {
   testProfileOnStart?: boolean
   useHotReloadProfile?: boolean
   hotReloadProfileAutoCloseConnection?: boolean
+  disableRoutingRules?: boolean
 }
 
 interface IMihomoTunConfig {
@@ -602,6 +588,13 @@ interface IProfileItem {
   name: string
   url?: string // remote
   file?: string // local
+  sourcePath?: string // original local file, when linked
+  sourceBase?: boolean // source supplies the active base configuration
+  sourceHash?: string // last successfully imported contents
+  sourceNodeKey?: string // private key for stable source node identities
+  sourceNodeNames?: Record<string, string> // stable names for node-only source snapshots
+  sourceNodeSticky?: string[] // identities whose names must survive collision resolution
+  sourceNodeDeduplicate?: boolean // safely collapse aliases in new node-only sources
   interval?: number | string
   home?: string
   customHome?: string

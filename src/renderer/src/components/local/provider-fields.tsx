@@ -28,6 +28,10 @@ const ProviderTypeSelect: React.FC<{
       selectionMode="multiple"
       selectedKeys={selected}
       isDisabled={disabled}
+      classNames={{
+        trigger: 'bg-content1 border border-divider shadow-none',
+        value: 'text-xs'
+      }}
       onSelectionChange={(keys) =>
         onChange(
           (keys === 'all' ? items.map((item) => item.value) : Array.from(keys)).join('|') ||
@@ -48,14 +52,14 @@ export const ProviderFields: React.FC<{
   disabled?: boolean
   onChange: (key: string, value: unknown) => void
 }> = ({ fields, values, disabled, onChange }) => (
-  <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
+  <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
     {fields.map((field) => (
       <div
         key={field.key}
         className={field.kind === 'list' || field.key === 'url' ? 'sm:col-span-2' : ''}
       >
-        <div className="mb-1.5 flex h-5 items-center justify-between gap-1">
-          <span className="text-sm text-foreground-600" title={field.label}>
+        <div className="mb-1 flex min-h-5 items-center justify-between gap-1">
+          <span className="text-xs font-medium text-default-600" title={field.label}>
             {field.label}
           </span>
           {field.kind !== 'bool' && values[field.key] !== undefined && (
@@ -63,7 +67,7 @@ export const ProviderFields: React.FC<{
               size="sm"
               variant="light"
               isIconOnly
-              className="h-5 min-h-0 w-5 min-w-0 text-foreground-400"
+              className="h-5 min-h-0 w-5 min-w-0 text-default-400"
               aria-label={`清除${field.label}`}
               isDisabled={disabled}
               onPress={() => onChange(field.key, undefined)}
@@ -79,6 +83,10 @@ export const ProviderFields: React.FC<{
               aria-label={field.label}
               minRows={2}
               className="font-mono"
+              classNames={{
+                input: 'text-xs',
+                inputWrapper: 'bg-content1 border border-divider shadow-none'
+              }}
               isDisabled={disabled}
               value={
                 Array.isArray(values[field.key]) ? (values[field.key] as unknown[]).join('\n') : ''
@@ -103,6 +111,10 @@ export const ProviderFields: React.FC<{
               className="w-full"
               aria-label={field.label}
               isDisabled={disabled}
+              classNames={{
+                trigger: 'bg-content1 border border-divider shadow-none',
+                value: 'text-xs'
+              }}
               selectedKeys={[values[field.key] === undefined ? 'unset' : String(values[field.key])]}
               disallowEmptySelection
               onSelectionChange={(keys) => {
@@ -115,7 +127,7 @@ export const ProviderFields: React.FC<{
               <SelectItem key="false">禁用</SelectItem>
             </Select>
           ) : (
-            <div className="*:w-full!">
+            <div className="*:w-full! [&_div[data-slot='input-wrapper']]:bg-content1 [&_div[data-slot='input-wrapper']]:border [&_div[data-slot='input-wrapper']]:border-divider [&_div[data-slot='input-wrapper']]:shadow-none [&_button]:bg-content1 [&_button]:border [&_button]:border-divider [&_button]:shadow-none">
               <NodeFieldEditor
                 field={field}
                 value={values[field.key]}
@@ -140,15 +152,20 @@ export const ProviderHeaders: React.FC<{
   disabled?: boolean
   onChange: (rows: HeaderRow[]) => void
 }> = ({ rows, disabled, onChange }) => (
-  <div className="flex flex-col gap-3">
+  <div className="divide-y divide-divider/60">
     {rows.map((row, index) => (
-      <div key={index} className="flex items-start gap-3 rounded-xl bg-content2/50 p-3">
+      <div key={index} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
         <Input
           size="sm"
           label="名称"
           labelPlacement="outside"
           placeholder="X-Custom-Header"
           className="min-w-0 flex-1"
+          classNames={{
+            label: 'text-xs font-medium text-default-600',
+            input: 'text-xs',
+            inputWrapper: 'bg-background border border-divider shadow-none'
+          }}
           value={row.name}
           isDisabled={disabled}
           onValueChange={(name) =>

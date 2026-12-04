@@ -148,8 +148,8 @@ const NodeModal: React.FC<Props> = ({ name, onClose, onSaved }) => {
         isDismissable={!saving}
         isKeyboardDismissDisabled={saving}
         classNames={{
-          backdrop: 'top-[48px]',
-          wrapper: 'top-[48px] h-[calc(100dvh-48px)]',
+          backdrop: 'top-[32px]',
+          wrapper: 'top-[32px] h-[calc(100dvh-32px)]',
           base: 'max-h-[calc(100dvh-112px)]'
         }}
         onClose={onClose}
@@ -221,7 +221,7 @@ const NodeModal: React.FC<Props> = ({ name, onClose, onSaved }) => {
                 <SettingItem
                   title="添加字段"
                   actions={
-                    <span className="ml-2 hidden text-[10px] text-foreground-500 sm:inline">
+                    <span className="ml-2 hidden text-2xs text-foreground-500 sm:inline">
                       未添加的字段不会写入配置
                     </span>
                   }

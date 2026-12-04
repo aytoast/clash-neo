@@ -21,7 +21,6 @@ export function normalizeYamlMaxAliasCount(value: unknown): number {
 }
 
 export const DEFAULT_SIDER_ORDER: SiderCardKey[] = [
-  'sysproxy',
   'tun',
   'profile',
   'proxy',
@@ -36,6 +35,26 @@ export const DEFAULT_SIDER_ORDER: SiderCardKey[] = [
   'substore',
   'network',
   'usage'
+]
+
+export const CAPTIVE_PORTAL_DOMAINS: string[] = [
+  'captive.apple.com',
+  'connectivitycheck.gstatic.com',
+  'www.gstatic.com',
+  'clients3.google.com',
+  'www.msftconnecttest.com',
+  'msftconnecttest.com',
+  'msftncsi.com',
+  'detectportal.firefox.com',
+  'nmcheck.gnome.org',
+  'networkcheck.kde.org',
+  'wifi.vivo.com.cn',
+  'connectivitycheck.platform.hicloud.com',
+  'router.asus.com',
+  'tplinkwifi.net',
+  'miwifi.com',
+  '+.lan',
+  '+.local'
 ]
 
 export const DEFAULT_NETWORK_INFO_CARD_ORDER: NetworkInfoCardKey[] = ['ip', 'topology', 'latency']
@@ -83,14 +102,24 @@ export const DEFAULT_MIHOMO_DNS_CONFIG: IMihomoDNSConfig = {
   ipv6: false,
   'enhanced-mode': 'fake-ip',
   'fake-ip-range': '198.18.0.1/16',
-  'fake-ip-filter': ['*', '+.lan', '+.local', 'time.*.com', 'ntp.*.com', '+.market.xiaomi.com'],
+  'fake-ip-filter': Array.from(
+    new Set([
+      '*',
+      '+.lan',
+      '+.local',
+      'time.*.com',
+      'ntp.*.com',
+      '+.market.xiaomi.com',
+      ...CAPTIVE_PORTAL_DOMAINS
+    ])
+  ),
   'use-hosts': false,
   'use-system-hosts': false,
   'respect-rules': false,
   'default-nameserver': ['tls://223.5.5.5'],
   nameserver: ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'],
   'proxy-server-nameserver': ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'],
-  'direct-nameserver': [],
+  'direct-nameserver': ['system'],
   fallback: [],
   'fallback-filter': {
     geoip: true,

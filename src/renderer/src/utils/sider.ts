@@ -3,7 +3,6 @@ import { DEFAULT_SIDER_ORDER } from '../../../shared/appConfig'
 export const SIDER_CARD_KEYS: SiderCardKey[] = DEFAULT_SIDER_ORDER
 
 export const SIDER_CARD_ROUTES: Record<SiderCardKey, string> = {
-  sysproxy: '/sysproxy',
   tun: '/tun',
   profile: '/profiles',
   proxy: '/proxies',
@@ -35,6 +34,30 @@ export function getSiderCardRoute(card?: string): string {
   return SIDER_CARD_ROUTES[card as SiderCardKey]
 }
 
-export function getSiderCardByPath(pathname: string): SiderCardKey | undefined {
+export function getSiderCardByPath(pathname: string, search = ''): SiderCardKey | undefined {
+  const tab = new URLSearchParams(search).get('tab')
+  if (pathname === '/proxies' || pathname === '/proxies/nodes' || pathname === '/nodes') {
+    if (tab === 'subscriptions') return 'profile'
+    if (tab === 'substore') return 'substore'
+    return 'proxy'
+  }
+  if (pathname === '/routing') {
+    if (tab === 'overrides') return 'override'
+    if (tab === 'resources') return 'resource'
+    return 'rule'
+  }
+  if (pathname === '/settings') {
+    const tabs: Record<string, SiderCardKey> = {
+      kernel: 'mihomo',
+      tun: 'tun',
+      dns: 'dns',
+      sniffer: 'sniff'
+    }
+    return tab ? tabs[tab] : undefined
+  }
   return SIDER_CARD_KEYS.find((key) => SIDER_CARD_ROUTES[key] === pathname)
+}
+
+export function getInitialSiderRoute(remember: boolean, lastCard?: string): string {
+  return remember ? getSiderCardRoute(lastCard) : '/dashboard'
 }

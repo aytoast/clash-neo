@@ -9,17 +9,12 @@ import {
   getAppConfig,
   getControledMihomoConfig,
   getProfileConfig,
-  patchAppConfig,
   patchControledMihomoConfig
 } from '../config'
 import { DEFAULT_MIHOMO_PORTS } from '../../shared/appConfig'
 import icoIcon from '../../../resources/icon.ico?asset'
-import icoIconBlue from '../../../resources/icon_blue.ico?asset'
-import icoIconRed from '../../../resources/icon_red.ico?asset'
 import icoIconGreen from '../../../resources/icon_green.ico?asset'
 import pngIcon from '../../../resources/icon.png?asset'
-import pngIconBlue from '../../../resources/icon_blue.png?asset'
-import pngIconRed from '../../../resources/icon_red.png?asset'
 import pngIconGreen from '../../../resources/icon_green.png?asset'
 import templateIcon from '../../../resources/iconTemplate.png?asset'
 import {
@@ -27,13 +22,13 @@ import {
   mihomoCloseAllConnections,
   mihomoGroupDelay,
   mihomoGroups,
-  patchMihomoConfig,
   getTrayIconStatus,
   calculateTrayIconStatus
 } from '../core/mihomoApi'
+import { setRoutingRulesDisabled } from '../core/routingRules'
+import { confirmLocalSwitchDns, localSwitchNeedsDnsConfirm } from '../core/dnsOverrideGuard'
 import { mainWindow, showMainWindow, triggerMainWindow } from '../window'
 import { dataDir, logDir, mihomoCoreDir, mihomoWorkDir } from '../utils/dirs'
-import { triggerSysProxy } from '../sys/sysproxy'
 import {
   quitWithoutCore,
   checkMihomoCorePermissions,
@@ -48,7 +43,7 @@ export let tray: Tray | null = null
 let trayMenu: Menu | null = null
 // macOS 流量显示状态，避免异步读取配置导致的时序问题
 let macTrafficIconEnabled = false
-type TrayIconStatus = 'white' | 'blue' | 'green' | 'red'
+type TrayIconStatus = 'white' | 'green'
 type TrayImage = Electron.NativeImage | string
 type CustomTrayIconKey = keyof ICustomTrayIcons
 const customTrayIconSize = 16
@@ -66,22 +61,18 @@ export const buildContextMenu = async (): Promise<Menu> => {
     t('tray.showFloatingWindow')
   )
 
-  const { mode, tun } = await getControledMihomoConfig()
+  const { tun } = await getControledMihomoConfig()
   const {
-    sysProxy,
     envType = process.platform === 'win32' ? ['powershell'] : ['bash'],
     autoCloseConnection,
     autoCloseConnectionOnlyGroup = false,
+    disableRoutingRules = false,
     proxyInTray = true,
     showCurrentProxyInTray = false,
     trayProxyGroupStyle = 'default',
-    triggerSysProxyShortcut = '',
     showFloatingWindowShortcut = '',
     showWindowShortcut = '',
     triggerTunShortcut = '',
-    ruleModeShortcut = '',
-    globalModeShortcut = '',
-    directModeShortcut = '',
     quitWithoutCoreShortcut = '',
     restartAppShortcut = ''
   } = await getAppConfig()
@@ -184,71 +175,21 @@ export const buildContextMenu = async (): Promise<Menu> => {
       }
     },
     {
-      id: 'rule',
-      label: t('tray.ruleMode'),
-      accelerator: ruleModeShortcut,
-      type: 'radio',
-      checked: mode === 'rule',
-      click: async (): Promise<void> => {
-        await patchControledMihomoConfig({ mode: 'rule' })
-        await patchMihomoConfig({ mode: 'rule' })
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        mainWindow?.webContents.send('groupsUpdated')
-        ipcMain.emit('updateTrayMenu')
-        await updateTrayIcon()
-      }
-    },
-    {
-      id: 'global',
-      label: t('tray.globalMode'),
-      accelerator: globalModeShortcut,
-      type: 'radio',
-      checked: mode === 'global',
-      click: async (): Promise<void> => {
-        await patchControledMihomoConfig({ mode: 'global' })
-        await patchMihomoConfig({ mode: 'global' })
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        mainWindow?.webContents.send('groupsUpdated')
-        ipcMain.emit('updateTrayMenu')
-        await updateTrayIcon()
-      }
-    },
-    {
-      id: 'direct',
-      label: t('tray.directMode'),
-      accelerator: directModeShortcut,
-      type: 'radio',
-      checked: mode === 'direct',
-      click: async (): Promise<void> => {
-        await patchControledMihomoConfig({ mode: 'direct' })
-        await patchMihomoConfig({ mode: 'direct' })
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        mainWindow?.webContents.send('groupsUpdated')
-        ipcMain.emit('updateTrayMenu')
-        await updateTrayIcon()
-      }
-    },
-    { type: 'separator' },
-    {
+      id: 'routing-rules',
+      label: t('tray.routingRules'),
       type: 'checkbox',
-      label: t('tray.systemProxy'),
-      accelerator: triggerSysProxyShortcut,
-      checked: sysProxy.enable,
+      checked: !disableRoutingRules,
       click: async (item): Promise<void> => {
-        const enable = item.checked
         try {
-          await triggerSysProxy(enable)
-          await patchAppConfig({ sysProxy: { enable } })
-          mainWindow?.webContents.send('appConfigUpdated')
-          floatingWindow?.webContents.send('appConfigUpdated')
-        } catch {
-          // ignore
-        } finally {
+          await setRoutingRulesDisabled(!item.checked)
+        } catch (error) {
+          await trayLogger.error('Failed to toggle routing rules from tray', error)
+          item.checked = !item.checked
           ipcMain.emit('updateTrayMenu')
-          await updateTrayIcon()
         }
       }
     },
+    { type: 'separator' },
     {
       type: 'checkbox',
       label: t('tray.tun'),
@@ -317,6 +258,11 @@ export const buildContextMenu = async (): Promise<Menu> => {
           checked: item.id === current,
           click: async (): Promise<void> => {
             if (item.id === current) return
+            if ((await localSwitchNeedsDnsConfirm(item.id)) && !(await confirmLocalSwitchDns())) {
+              // 取消后把单选项复位到当前订阅。
+              ipcMain.emit('updateTrayMenu')
+              return
+            }
             await changeCurrentProfile(item.id)
             mainWindow?.webContents.send('profileConfigUpdated')
             ipcMain.emit('updateTrayMenu')
@@ -437,14 +383,14 @@ export async function createTray(): Promise<void> {
       const customIcon = createCustomTrayImageForStatus(appConfig, status)
       if (customIcon) {
         tray?.setImage(customIcon)
-        await updateTrayToolTip(undefined, undefined, true)
+        await updateTrayToolTip(undefined, true)
         return
       }
       const image = nativeImage.createFromDataURL(png).resize({ height: 16 })
       // 带状态色的图不能当 template image，否则 macOS 只取 alpha 通道，颜色会被丢掉（#1143）
       image.setTemplateImage(!colored)
       tray?.setImage(image)
-      await updateTrayToolTip(undefined, undefined, false)
+      await updateTrayToolTip(undefined, false)
     })
     // macOS 默认行为：左键显示窗口，右键显示菜单
     tray?.addListener('click', async () => {
@@ -506,9 +452,7 @@ export async function copyEnv(
   type: 'bash' | 'cmd' | 'powershell' | 'fish' | 'nushell'
 ): Promise<void> {
   const { 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed } = await getControledMihomoConfig()
-  const { sysProxy } = await getAppConfig()
-  const { host } = sysProxy
-  const proxyUrl = `http://${host || '127.0.0.1'}:${mixedPort}`
+  const proxyUrl = `http://127.0.0.1:${mixedPort}`
 
   let text: string
   switch (type) {
@@ -600,16 +544,12 @@ const getIconPaths = (): Record<TrayIconStatus, string> => {
   if (process.platform === 'win32') {
     return {
       white: icoIcon,
-      blue: icoIconBlue,
-      green: icoIconGreen,
-      red: icoIconRed
+      green: icoIconGreen
     }
   } else {
     return {
       white: pngIcon,
-      blue: pngIconBlue,
-      green: pngIconGreen,
-      red: pngIconRed
+      green: pngIconGreen
     }
   }
 }
@@ -743,17 +683,7 @@ function hasCustomTrayIcons(customTrayIcons?: ICustomTrayIcons): boolean {
 }
 
 function getCustomTrayIconKey(status: TrayIconStatus): CustomTrayIconKey {
-  switch (status) {
-    case 'blue':
-      return 'sysProxy'
-    case 'green':
-      return 'tun'
-    case 'red':
-      return 'tun'
-    case 'white':
-    default:
-      return 'off'
-  }
+  return status === 'green' ? 'tun' : 'off'
 }
 
 function getCustomTrayIconForStatus(
@@ -765,10 +695,6 @@ function getCustomTrayIconForStatus(
 
   if (customTrayIcons[iconKey]) return customTrayIcons[iconKey]
 
-  if (status === 'red') {
-    return customTrayIcons.sysProxy || customTrayIcon
-  }
-
   return customTrayIcon
 }
 
@@ -779,29 +705,18 @@ function createCustomTrayImageForStatus(
   return createCustomTrayImage(getCustomTrayIconForStatus(appConfig, status) || '')
 }
 
-async function updateTrayToolTip(
-  sysProxyEnabled?: boolean,
-  tunEnabled?: boolean,
-  customIconEnabled?: boolean
-): Promise<void> {
+async function updateTrayToolTip(tunEnabled?: boolean, customIconEnabled?: boolean): Promise<void> {
   if (!tray) return
 
-  const [{ mode, tun }, appConfig] = await Promise.all([getControledMihomoConfig(), getAppConfig()])
-  const sysProxy = sysProxyEnabled ?? appConfig.sysProxy.enable
+  const [{ tun }, appConfig] = await Promise.all([getControledMihomoConfig(), getAppConfig()])
   const tunStatus = tunEnabled ?? tun?.enable === true
+  const rulesEnabled = appConfig.disableRoutingRules !== true
   const isCustomIcon =
     customIconEnabled ??
     Boolean(appConfig.customTrayIcon || hasCustomTrayIcons(appConfig.customTrayIcons))
 
-  const modeLabel =
-    mode === 'global'
-      ? t('tray.globalMode')
-      : mode === 'direct'
-        ? t('tray.directMode')
-        : t('tray.ruleMode')
   const status = [
-    `${t('tray.tooltip.mode')}: ${modeLabel}`,
-    `${t('tray.systemProxy')}: ${sysProxy ? t('tray.tooltip.enabled') : t('tray.tooltip.disabled')}`,
+    `${t('tray.routingRules')}: ${rulesEnabled ? t('tray.tooltip.enabled') : t('tray.tooltip.disabled')}`,
     `${t('tray.tun')}: ${tunStatus ? t('tray.tooltip.enabled') : t('tray.tooltip.disabled')}`
   ]
 
@@ -809,7 +724,7 @@ async function updateTrayToolTip(
     status.push(t('tray.tooltip.customIcon'))
   }
 
-  tray.setToolTip(['Clash Party', ...status].join('\n'))
+  tray.setToolTip(['Clash Neo', ...status].join('\n'))
 }
 
 function setTrayImage(iconPath: string): void {
@@ -825,10 +740,10 @@ function setTrayImage(iconPath: string): void {
   }
 }
 
-export function updateTrayIconImmediate(sysProxyEnabled: boolean, tunEnabled: boolean): void {
+export function updateTrayIconImmediate(tunEnabled: boolean): void {
   if (!tray) return
 
-  const status = calculateTrayIconStatus(sysProxyEnabled, tunEnabled)
+  const status = calculateTrayIconStatus(tunEnabled)
   const iconPaths = getIconPaths()
 
   getAppConfig().then(async (appConfig) => {
@@ -838,17 +753,17 @@ export function updateTrayIconImmediate(sysProxyEnabled: boolean, tunEnabled: bo
       const customIcon = createCustomTrayImageForStatus(appConfig, status)
       if (customIcon) {
         tray.setImage(customIcon)
-        await updateTrayToolTip(sysProxyEnabled, tunEnabled, true)
+        await updateTrayToolTip(tunEnabled, true)
         return
       }
       // macOS 流量显示开启时，由 trayIconUpdate 负责图标更新
       if (process.platform === 'darwin' && macTrafficIconEnabled) {
-        await updateTrayToolTip(sysProxyEnabled, tunEnabled, false)
+        await updateTrayToolTip(tunEnabled, false)
         return
       }
       const iconPath = disableTrayIconColor ? iconPaths.white : iconPaths[status]
       setTrayImage(iconPath)
-      await updateTrayToolTip(sysProxyEnabled, tunEnabled, false)
+      await updateTrayToolTip(tunEnabled, false)
     } catch {
       // Failed to update tray icon
     }
@@ -867,17 +782,17 @@ export async function updateTrayIcon(): Promise<void> {
     const customIcon = createCustomTrayImageForStatus(appConfig, status)
     if (customIcon) {
       tray.setImage(customIcon)
-      await updateTrayToolTip(undefined, undefined, true)
+      await updateTrayToolTip(undefined, true)
       return
     }
     // macOS 流量显示开启时，由 trayIconUpdate 负责图标更新
     if (process.platform === 'darwin' && macTrafficIconEnabled) {
-      await updateTrayToolTip(undefined, undefined, false)
+      await updateTrayToolTip(undefined, false)
       return
     }
     const iconPath = disableTrayIconColor ? iconPaths.white : iconPaths[status]
     setTrayImage(iconPath)
-    await updateTrayToolTip(undefined, undefined, false)
+    await updateTrayToolTip(undefined, false)
   } catch {
     // Failed to update tray icon
   }

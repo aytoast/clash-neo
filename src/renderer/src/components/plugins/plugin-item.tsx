@@ -1,4 +1,6 @@
-import { Card, CardBody, Chip, Button, Select, SelectItem, Tooltip } from '@heroui/react'
+import { Card, CardBody, Button, Select, SelectItem } from '@heroui/react'
+import { Badge } from '@renderer/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@renderer/components/base/toast'
@@ -10,6 +12,7 @@ import { useAppConfig } from '@renderer/hooks/use-app-config'
 interface Props {
   item: IPluginItem
   onChanged: () => void
+  flat?: boolean
 }
 
 const statusColor: Record<IPluginStatus, 'success' | 'warning' | 'primary'> = {
@@ -28,7 +31,7 @@ function effectiveRouteMode(item: IPluginItem, globalUseProxy: boolean): IPlugin
   return globalUseProxy ? 'proxy' : 'auto'
 }
 
-const PluginItem: React.FC<Props> = ({ item, onChanged }) => {
+const PluginItem: React.FC<Props> = ({ item, onChanged, flat = false }) => {
   const { t } = useTranslation()
   const { appConfig } = useAppConfig()
   const routeMode = effectiveRouteMode(item, appConfig?.pluginUseProxy ?? false)
@@ -64,57 +67,57 @@ const PluginItem: React.FC<Props> = ({ item, onChanged }) => {
   const needsLogin = item.status === 'needs-login'
   const needsReauth = item.status === 'needs-reauth'
 
-  return (
-    <Card className="overflow-hidden">
-      <CardBody className="flex flex-col gap-2 overflow-x-hidden">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 text-primary min-w-0">
-            <TbPuzzle className="text-lg shrink-0" />
-            <span className="font-bold text-foreground truncate">{item.name}</span>
-          </div>
-          <Chip size="sm" color={statusColor[item.status]} className="shrink-0">
-            {t(`plugins.status.${item.status}`)}
-          </Chip>
+  const content = (
+    <>
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 text-primary min-w-0">
+          <TbPuzzle className="text-lg shrink-0" />
+          <span className="font-semibold text-foreground truncate">{item.name}</span>
         </div>
-        <span className="text-xs text-foreground-500 truncate" title={item.loginUrl}>
-          {item.loginUrl}
-        </span>
+        <Badge variant={statusColor[item.status]} className="shrink-0">
+          {t(`plugins.status.${item.status}`)}
+        </Badge>
+      </div>
+      <span className="text-xs text-foreground-500 truncate" title={item.loginUrl}>
+        {item.loginUrl}
+      </span>
 
-        {needsLogin && <div className="text-xs text-primary">{t('plugins.needsLoginTip')}</div>}
-        {needsReauth && <div className="text-xs text-warning">{t('plugins.reauthTip')}</div>}
-        {item.lastUpdateErrorReason && (
-          <div className="text-xs text-warning">
-            {t(`plugins.errorReason.${item.lastUpdateErrorReason}`)}
-          </div>
-        )}
-        {item.lastProviderMessage && (
-          <div className="text-xs text-warning whitespace-pre-line wrap-break-word">
-            {t('plugins.providerMessage')}: {item.lastProviderMessage}
-          </div>
-        )}
-        {item.description && (
-          <div className="text-xs text-foreground-500 whitespace-pre-line wrap-break-word">
-            {item.description}
-          </div>
-        )}
+      {needsLogin && <div className="text-xs text-primary">{t('plugins.needsLoginTip')}</div>}
+      {needsReauth && <div className="text-xs text-warning">{t('plugins.reauthTip')}</div>}
+      {item.lastUpdateErrorReason && (
+        <div className="text-xs text-warning">
+          {t(`plugins.errorReason.${item.lastUpdateErrorReason}`)}
+        </div>
+      )}
+      {item.lastProviderMessage && (
+        <div className="text-xs text-warning whitespace-pre-line wrap-break-word">
+          {t('plugins.providerMessage')}: {item.lastProviderMessage}
+        </div>
+      )}
+      {item.description && (
+        <div className="text-xs text-foreground-500 whitespace-pre-line wrap-break-word">
+          {item.description}
+        </div>
+      )}
 
-        <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
-          <div className="flex items-center gap-2">
-            {needsLogin && (
-              <Button size="sm" color="primary" isLoading={busy} onPress={doLogin}>
-                {t('plugins.login')}
-              </Button>
-            )}
-            {needsReauth && (
-              <Button size="sm" color="warning" isLoading={busy} onPress={doLogin}>
-                {t('plugins.relogin')}
-              </Button>
-            )}
-            <Button size="sm" variant="flat" color="danger" onPress={() => setShowRemove(true)}>
-              {t('plugins.remove')}
+      <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
+        <div className="flex items-center gap-2">
+          {needsLogin && (
+            <Button size="sm" color="primary" isLoading={busy} onPress={doLogin}>
+              {t('plugins.login')}
             </Button>
-          </div>
-          <Tooltip content={t('plugins.useProxyWarning')} placement="bottom">
+          )}
+          {needsReauth && (
+            <Button size="sm" color="warning" isLoading={busy} onPress={doLogin}>
+              {t('plugins.relogin')}
+            </Button>
+          )}
+          <Button size="sm" variant="flat" color="danger" onPress={() => setShowRemove(true)}>
+            {t('plugins.remove')}
+          </Button>
+        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
             <div className="flex items-center gap-2">
               <span className="text-xs text-foreground-500">{t('plugins.routeMode')}</span>
               <Select
@@ -133,10 +136,10 @@ const PluginItem: React.FC<Props> = ({ item, onChanged }) => {
                 ))}
               </Select>
             </div>
-          </Tooltip>
-        </div>
-      </CardBody>
-
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{t('plugins.useProxyWarning')}</TooltipContent>
+        </Tooltip>
+      </div>
       {showRemove && (
         <BaseConfirmModal
           isOpen={showRemove}
@@ -153,6 +156,20 @@ const PluginItem: React.FC<Props> = ({ item, onChanged }) => {
           }}
         />
       )}
+    </>
+  )
+
+  if (flat) {
+    return (
+      <div className="flex flex-col gap-2 border-b border-divider/60 py-2.5 last:border-b-0 overflow-x-hidden">
+        {content}
+      </div>
+    )
+  }
+
+  return (
+    <Card className="overflow-hidden">
+      <CardBody className="flex flex-col gap-2 overflow-x-hidden">{content}</CardBody>
     </Card>
   )
 }

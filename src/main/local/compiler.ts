@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from '../utils/yaml'
 import { parseLocalRule, ruleParts, ruleSetNames } from '../../shared/local-rules'
 export { ruleParts } from '../../shared/local-rules'
@@ -10,6 +11,8 @@ import {
   type LocalObject,
   type LocalPreview
 } from '../../shared/local-config'
+import { canonicalProxyDefinition } from './proxy-catalog'
+import { reconcileLocalRuntimeAliases } from './source-runtime-aliases'
 
 export type LocalSharedConfig = Partial<Pick<IMihomoConfig, LocalSharedConfigKey>>
 
@@ -21,6 +24,7 @@ export function compileLocalConfig(
   draft: LocalDraft,
   shared: LocalSharedConfig = {}
 ): LocalPreview {
+  draft = reconcileLocalRuntimeAliases(draft)
   const errors: string[] = []
   const config: LocalObject = structuredClone(draft.preserved || {})
   for (const key of Object.keys(LOCAL_MODULES)) {
@@ -101,8 +105,16 @@ export function compileLocalConfig(
         node['dialer-proxy'] = `${source.prefix}${node['dialer-proxy']}`
       }
     }
-    if (source.mode === 'extract') proxies.push(...nodes)
-    else {
+    if (source.mode === 'extract') {
+      for (const node of nodes) {
+        if (
+          !proxies.some((existing) =>
+            isDeepStrictEqual(canonicalProxyDefinition(existing), canonicalProxyDefinition(node))
+          )
+        )
+          proxies.push(node)
+      }
+    } else {
       if (Object.hasOwn(providers, source.name)) errors.push(`代理集合名称重复: ${source.name}`)
       if (source.mode === 'http') {
         try {

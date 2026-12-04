@@ -1,19 +1,99 @@
-import { Button, Card, CardBody, Chip, Switch } from '@heroui/react'
-import { MdEdit } from 'react-icons/md'
+import { LuArrowRight, LuEllipsis } from 'react-icons/lu'
 import React, { useState, useEffect } from 'react'
-import { mihomoRulesDisable } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
-import DeleteResourceButton from '../local/delete-resource-button'
+import { mihomoRulesDisable } from '@renderer/utils/ipc'
+import { isReviewCurrentVersion } from '@renderer/review/version'
+import { Badge } from '../ui/badge'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '../ui/dropdown-menu'
+
+export type RuleOrigin = 'override' | 'source' | 'database' | 'fallback'
+
+export function getRuleOrigin(type: string, isLocalOverride = false): RuleOrigin {
+  if (isLocalOverride) return 'override'
+  const norm = type.replace(/[-_]/g, '').toUpperCase()
+  if (
+    norm === 'GEOIP' ||
+    norm === 'GEOSITE' ||
+    norm === 'MMDB' ||
+    norm === 'IPASN' ||
+    norm === 'SRCGEOIP' ||
+    norm === 'SRCIPASN'
+  ) {
+    return 'database'
+  }
+  if (norm === 'MATCH') return 'fallback'
+  return 'source'
+}
+
+export function getDatabaseOriginLabelKey(type: string): { key: string; fallback: string } {
+  const norm = type.replace(/[-_]/g, '').toUpperCase()
+  if (norm === 'GEOSITE') return { key: 'rules.origin.geositeDb', fallback: 'GeoSite DB' }
+  if (norm === 'MMDB') return { key: 'rules.origin.mmdbDb', fallback: 'MMDB' }
+  if (norm === 'IPASN' || norm === 'SRCIPASN') {
+    return { key: 'rules.origin.asnDb', fallback: 'ASN DB' }
+  }
+  if (norm === 'GEOIP' || norm === 'SRCGEOIP') {
+    return { key: 'rules.origin.geoipDb', fallback: 'GeoIP DB' }
+  }
+  return { key: 'rules.origin.database', fallback: 'Database' }
+}
+
+export function getDatabaseOriginLabel(type: string): string {
+  return getDatabaseOriginLabelKey(type).fallback
+}
+
+const ORIGIN_STYLES: Record<RuleOrigin, { key: string; fallback: string; className: string }> = {
+  override: {
+    key: 'rules.origin.override',
+    fallback: 'Override',
+    className: 'font-semibold text-amber-700 dark:text-amber-400'
+  },
+  source: {
+    key: 'rules.origin.source',
+    fallback: 'Source',
+    className: 'text-default-500'
+  },
+  database: {
+    key: 'rules.origin.database',
+    fallback: 'Database',
+    className: 'text-default-500'
+  },
+  fallback: {
+    key: 'rules.origin.fallback',
+    fallback: 'Fallback',
+    className: 'text-default-500'
+  }
+}
 
 interface RuleItemProps extends IMihomoRulesDetail {
   index: number
+  isOverride?: boolean
+  originLabel?: string
+  bordered?: boolean
   onEdit?: () => void
   onDelete?: () => Promise<void>
 }
 
 const RuleItem: React.FC<RuleItemProps> = (props) => {
+  const {
+    type,
+    payload,
+    proxy,
+    index: listIndex,
+    extra,
+    onEdit,
+    onDelete,
+    isOverride,
+    originLabel,
+    bordered = true
+  } = props
   const { t } = useTranslation()
-  const { type, payload, proxy, index: listIndex, extra, onEdit, onDelete } = props
   const ruleIndex = props.index ?? listIndex
 
   const [isEnabled, setIsEnabled] = useState(!extra?.disabled)
@@ -32,99 +112,176 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
     }
   }
 
-  const formatRelativeTime = (timestamp: string): string => {
-    const time = new Date(timestamp).getTime()
-    if (time === 0) return t('rules.hitAt.never')
-    const now = Date.now()
-    const diff = Math.floor((now - time) / 1000)
-    if (diff < 60) return t('rules.hitAt.seconds')
-    if (diff < 3600) return t('rules.hitAt.minutes', { count: Math.floor(diff / 60) })
-    if (diff < 86400) return t('rules.hitAt.hours', { count: Math.floor(diff / 3600) })
-    return t('rules.hitAt.days', { count: Math.floor(diff / 86400) })
+  const origin = getRuleOrigin(type, Boolean(isOverride))
+  const originStyle = ORIGIN_STYLES[origin]
+  const dbLabel = getDatabaseOriginLabelKey(type)
+  const resolvedOriginLabel =
+    origin === 'database'
+      ? t(dbLabel.key, dbLabel.fallback)
+      : origin === 'override'
+        ? t(originStyle.key, originStyle.fallback)
+        : origin === 'fallback'
+          ? originLabel
+            ? t('rules.origin.fallbackWithSource', {
+                source: originLabel,
+                defaultValue: `Fallback · ${originLabel}`
+              })
+            : t(originStyle.key, originStyle.fallback)
+          : originLabel || t(originStyle.key, originStyle.fallback)
+  const displayPayload = payload || '*'
+  const upperProxy = proxy.toUpperCase()
+  const targetBadgeVariant =
+    upperProxy === 'DIRECT'
+      ? 'success'
+      : upperProxy === 'REJECT' || upperProxy === 'REJECT-DROP'
+        ? 'destructive'
+        : 'secondary'
+
+  const hasMenuActions = Boolean(extra || onEdit || onDelete)
+  const actionsMenu = hasMenuActions ? (
+    <div
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            title={t('rules.item.actions', 'Rule actions')}
+            aria-label={t('rules.item.actionsFor', {
+              payload: displayPayload,
+              defaultValue: `Rule actions for ${displayPayload}`
+            })}
+            className="page-icon-button-quiet"
+          >
+            <LuEllipsis className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {extra && (
+            <DropdownMenuItem onSelect={() => void handleToggle(!isEnabled)}>
+              {isEnabled ? t('rules.item.disable', 'Disable') : t('rules.item.enable', 'Enable')}
+            </DropdownMenuItem>
+          )}
+          {onEdit && (
+            <DropdownMenuItem onSelect={() => onEdit()}>
+              {t('rules.item.edit', 'Edit')}
+            </DropdownMenuItem>
+          )}
+          {onDelete && (
+            <>
+              {(extra || onEdit) && <DropdownMenuSeparator />}
+              <DropdownMenuItem variant="destructive" onSelect={() => void onDelete()}>
+                {t('common.delete', 'Delete')}
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  ) : null
+
+  if (isReviewCurrentVersion()) {
+    return (
+      <div className="page-frame page-gutter pb-2">
+        <div
+          className={`flex flex-col gap-1.5 rounded-2xl bg-content1 p-3 transition-opacity duration-150 ${
+            !isEnabled ? 'opacity-50' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span
+              title={displayPayload}
+              className="text-sm font-medium text-foreground flex-1 min-w-0 truncate select-text"
+            >
+              {displayPayload}
+            </span>
+            {actionsMenu}
+          </div>
+          <div className="row-secondary flex items-center gap-2 min-w-0 whitespace-nowrap">
+            <span className="font-mono shrink-0">{type}</span>
+            <span className="shrink-0">·</span>
+            <span
+              title={resolvedOriginLabel}
+              className={`truncate min-w-0 ${originStyle.className}`}
+            >
+              {resolvedOriginLabel}
+            </span>
+            <span className="shrink-0">·</span>
+            <span className="truncate min-w-0 max-w-[120px]" title={proxy}>
+              → {proxy}
+            </span>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (
-    <div className={`w-full px-2 pb-2 ${listIndex === 0 ? 'pt-2' : ''}`}>
-      <Card
-        as="div"
-        fullWidth
-        isPressable={!!onEdit}
-        onPress={onEdit}
-        className={!onEdit && !isEnabled ? 'opacity-50' : ''}
-      >
-        <CardBody className="py-3 px-4">
-          <div className="flex justify-between items-center gap-4">
-            {/* 左侧：规则信息 */}
-            <div className="flex-1 min-w-0 flex items-center gap-3">
-              {/* 规则内容 */}
-              <div className="flex-1 min-w-0">
-                <div title={payload} className="text-sm font-medium truncate mb-1.5">
-                  {payload}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Chip size="sm" radius="sm" variant="bordered" className="text-xs">
-                    {type}
-                  </Chip>
-                  <Chip size="sm" radius="sm" variant="bordered" className="text-xs">
-                    {proxy}
-                  </Chip>
-                </div>
-              </div>
-            </div>
+    <div
+      role={onEdit ? 'button' : undefined}
+      tabIndex={onEdit ? 0 : undefined}
+      onClick={onEdit}
+      onKeyDown={
+        onEdit
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onEdit()
+              }
+            }
+          : undefined
+      }
+      className={`w-[calc(100%-2rem)] mx-4 my-1.5 rounded-xl ${bordered ? 'border border-divider/55' : ''} bg-content1 px-3 py-3 flex flex-col gap-1 transition-[background-color,opacity] duration-150 ease-[var(--ease-out)] hover:bg-content2/45 ${onEdit ? 'cursor-pointer' : ''} ${!isEnabled ? 'opacity-50' : ''}`}
+    >
+      {/* Line 1: Payload + Destination Tag + Three-dot Actions Menu */}
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <span
+          title={displayPayload}
+          className="text-sm font-medium text-foreground flex-1 min-w-0 truncate select-text"
+        >
+          {displayPayload}
+        </span>
 
-            {onEdit && (
-              <div
-                onPointerDown={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <Button
-                  size="sm"
-                  isIconOnly
-                  variant="light"
-                  title="编辑规则"
-                  aria-label={`编辑规则 ${listIndex + 1}`}
-                  onPress={onEdit}
-                >
-                  <MdEdit className="text-lg text-foreground-500" />
-                </Button>
-              </div>
-            )}
-            {onDelete && (
-              <DeleteResourceButton label={`规则 ${listIndex + 1}`} onDelete={onDelete} />
-            )}
-            {!onEdit &&
-              extra &&
-              (() => {
-                const total = extra.hitCount + extra.missCount
-                const rate = total > 0 ? (extra.hitCount / total) * 100 : 0
-                return (
-                  <>
-                    <div className="flex items-center gap-3 text-xs shrink-0">
-                      <span className="text-foreground-500 whitespace-nowrap">
-                        {formatRelativeTime(extra.hitAt || extra.missAt)}
-                      </span>
-                      <span className="text-foreground-600 font-medium whitespace-nowrap">
-                        {extra.hitCount}/{total}
-                      </span>
-                      <Chip size="sm" variant="flat" color="primary" className="text-xs">
-                        {rate.toFixed(1)}%
-                      </Chip>
-                    </div>
-                    <Switch
-                      size="sm"
-                      isSelected={isEnabled}
-                      onValueChange={handleToggle}
-                      aria-label="Toggle rule"
-                    />
-                  </>
-                )
-              })()}
-          </div>
-        </CardBody>
-      </Card>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Badge size="sm" variant={targetBadgeVariant} className="max-w-[110px]" title={proxy}>
+            <LuArrowRight className="size-3 shrink-0 opacity-70" />
+            <span className="truncate">{proxy}</span>
+          </Badge>
+
+          {actionsMenu}
+        </div>
+      </div>
+
+      {/* Line 2: Quieter Secondary Metadata */}
+      <div className="flex items-center justify-between gap-2 min-w-0 whitespace-nowrap text-xs text-default-600">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono shrink-0">{type}</span>
+          <span aria-hidden="true" className="shrink-0">
+            ·
+          </span>
+          <span title={resolvedOriginLabel} className={`truncate min-w-0 ${originStyle.className}`}>
+            {resolvedOriginLabel}
+          </span>
+        </div>
+
+        {extra && extra.hitCount > 0 && (
+          <span className="shrink-0 font-mono text-default-500 tabular-nums">
+            {extra.hitCount === 1
+              ? t('rules.item.hit', {
+                  count: extra.hitCount,
+                  defaultValue: `${extra.hitCount.toLocaleString()} hit`
+                })
+              : t('rules.item.hits', {
+                  count: extra.hitCount,
+                  defaultValue: `${extra.hitCount.toLocaleString()} hits`
+                })}
+          </span>
+        )}
+      </div>
     </div>
   )
 }
 
-export default RuleItem
+export default React.memo(RuleItem)

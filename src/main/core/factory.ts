@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile, stat } from 'fs/promises'
 import vm from 'vm'
-import { existsSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 import path from 'path'
 import { isIP } from 'net'
 import {
@@ -14,6 +14,7 @@ import {
   getAppConfig
 } from '../config'
 import {
+  dataDir,
   mihomoProfileWorkDir,
   mihomoWorkConfigPath,
   mihomoWorkDir,
@@ -24,11 +25,18 @@ import { parse, stringify } from '../utils/yaml'
 import { deepMerge } from '../utils/merge'
 import { createLogger } from '../utils/logger'
 import { decryptAgeContent } from '../utils/age'
-import { DEFAULT_CONTROL_DNS, DEFAULT_CONTROL_SNIFF } from '../../shared/appConfig'
+import {
+  CAPTIVE_PORTAL_DOMAINS,
+  DEFAULT_CONTROL_DNS,
+  DEFAULT_CONTROL_SNIFF
+} from '../../shared/appConfig'
 import { atomicWriteFile } from '../utils/safeFile'
 import { compileLocalRuntime } from '../local/service'
 import { isLocalProfile } from '../../shared/local-config'
+import { inferCountryFromName } from '../../shared/proxy-tags'
+import { profileWritten } from './applied-profile'
 import { evaluateDnsOverrideGuard, type DnsOverrideGuardResult } from './dnsOverrideGuard'
+import { selectPrimaryProxyTarget } from './routingRules'
 
 const factoryLogger = createLogger('Factory')
 const SMART_OVERRIDE_ID = 'smart-core-override'
@@ -50,6 +58,8 @@ interface GenerateProfileOptions {
 
 export interface GenerateProfileResult {
   profileId: string | undefined
+  runtimeProfile: Record<string, unknown>
+  writeVersion: number
   // 随本次配置成功应用后同步。
   dnsGuard: DnsOverrideGuardResult
 }
@@ -133,6 +143,43 @@ function ensureSmartProxyServerTunExclude(profile: IMihomoConfig, enabled: boole
   return added
 }
 
+function ensureCaptivePortalSafeDns(profile: IMihomoConfig): void {
+  if (profile.tun?.enable !== true || profile.dns?.enable !== true) return
+
+  const dns = profile.dns as unknown as Record<string, unknown>
+  const existingFilter = Array.isArray(dns['fake-ip-filter'])
+    ? (dns['fake-ip-filter'] as unknown[]).filter((x): x is string => typeof x === 'string')
+    : []
+  const filterSet = new Set(existingFilter.map((entry) => entry.trim().toLowerCase()))
+  const nextFilter = [...existingFilter]
+  for (const domain of CAPTIVE_PORTAL_DOMAINS) {
+    if (!filterSet.has(domain.toLowerCase())) {
+      nextFilter.push(domain)
+      filterSet.add(domain.toLowerCase())
+    }
+  }
+  dns['fake-ip-filter'] = nextFilter
+
+  const existingDirectDns = Array.isArray(dns['direct-nameserver'])
+    ? (dns['direct-nameserver'] as unknown[]).filter((x): x is string => typeof x === 'string')
+    : []
+  if (existingDirectDns.length === 0) {
+    dns['direct-nameserver'] = ['system']
+  }
+
+  const rawPolicy = dns['nameserver-policy']
+  const nextPolicy: Record<string, unknown> =
+    rawPolicy && typeof rawPolicy === 'object' && !Array.isArray(rawPolicy)
+      ? { ...(rawPolicy as Record<string, unknown>) }
+      : {}
+  for (const domain of CAPTIVE_PORTAL_DOMAINS) {
+    if (!(domain in nextPolicy)) {
+      nextPolicy[domain] = 'system'
+    }
+  }
+  dns['nameserver-policy'] = nextPolicy
+}
+
 export async function generateProfile(
   pendingControledMihomoConfig?: Partial<IMihomoConfig>,
   options: GenerateProfileOptions = {}
@@ -204,7 +251,29 @@ export async function generateProfile(
     delete controledMihomoConfig?.dns?.['nameserver-policy']
   }
 
-  const profile = deepMerge(currentProfile, controledMihomoConfig)
+  let profile = deepMerge(currentProfile, controledMihomoConfig)
+  if (!local && options.profileId === undefined && options.baseProfile === undefined) {
+    let hasSources = false
+    try {
+      const { getLocalState } = await import('../local/store')
+      hasSources = (await getLocalState()).published.sources.length > 0
+    } catch (error) {
+      factoryLogger.warn('Could not read linked proxy sources', error)
+    }
+    if (hasSources) {
+      const { applyLinkedSourcesToProfile } = await import('../local/runtime-source-adapter')
+      const merged = await applyLinkedSourcesToProfile(
+        profile as unknown as Record<string, unknown>
+      )
+      if (!merged.usable)
+        throw new Error('Source processing is incomplete; the previous configuration was retained')
+      if (merged.incomplete) factoryLogger.warn('Using the last available proxy source snapshots')
+      profile = merged.profile as unknown as IMihomoConfig
+    }
+  }
+  if (!local) {
+    ensureLocationProxyGroups(profile)
+  }
   // 关闭 DNS 覆写时，如果最终配置没有启用的 DNS 配置，清空 dns-hijack 避免请求被劫持但无法处理
   if (!controlDns && profile.tun && !profile.dns?.enable) {
     profile.tun = { ...profile.tun, 'dns-hijack': [] }
@@ -214,6 +283,7 @@ export async function generateProfile(
     profile,
     overrideIds.smart.length > 0
   )
+  ensureCaptivePortalSafeDns(profile)
   if (addedProxyServerRouteExcludes.length > 0) {
     factoryLogger.info(
       'Added Smart Override proxy server TUN route excludes',
@@ -235,6 +305,11 @@ export async function generateProfile(
     delete partialProfile['external-ui']
     delete partialProfile['external-ui-url']
   }
+  if (appConfig.disableRoutingRules === true) {
+    const target = selectPrimaryProxyTarget(profile as unknown as Record<string, unknown>)
+    profile.mode = 'rule'
+    profile.rules = [`MATCH,${target}`] as unknown as []
+  }
   const nextRuntimeConfigStr = stringify(profile)
   const coreProfile = { ...profile }
   // 日志解析启动检测需要基础日志；预览和 Gist 保留用户的实际配置。
@@ -250,11 +325,17 @@ export async function generateProfile(
       (diffWorkDir ? mihomoWorkConfigPath(profileId) : mihomoWorkConfigPath('work')),
     coreConfigStr
   )
+  const writeVersion = profileWritten()
   if (options.updateRuntimeConfig !== false) {
     runtimeConfig = profile
     runtimeConfigStr = nextRuntimeConfigStr
   }
-  return { profileId, dnsGuard }
+  return {
+    profileId,
+    dnsGuard,
+    runtimeProfile: structuredClone(profile) as unknown as Record<string, unknown>,
+    writeVersion
+  }
 }
 
 async function applyRuleOverride(
@@ -439,6 +520,145 @@ function runOverrideScript(
 
 export async function getRuntimeConfigStr(): Promise<string> {
   return runtimeConfigStr
+}
+
+const REGION_PRIORITY = [
+  'HK',
+  'TW',
+  'JP',
+  'SG',
+  'US',
+  'KR',
+  'GB',
+  'DE',
+  'FR',
+  'CA',
+  'AU',
+  'NL',
+  'IN',
+  'RU'
+]
+const INFO_NODE_RE = /剩余流量|距离下次重置|套餐到期|官网|到期时间|Traffic|Expire/i
+const BUILTIN_RULE_TARGETS = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'])
+
+/** Read persisted exit-IP country mappings from proxy catalog and health probe caches. */
+function loadMeasuredExitCountries(): Map<string, string> {
+  const result = new Map<string, string>()
+  try {
+    const dir = dataDir()
+    const catalogPath = path.join(dir, 'proxy-catalog.json')
+    if (existsSync(catalogPath)) {
+      const parsed = JSON.parse(readFileSync(catalogPath, 'utf8')) as {
+        names?: Record<string, string>
+        locations?: Record<string, { country?: string }>
+      }
+      const names = parsed?.names ?? {}
+      const locations = parsed?.locations ?? {}
+      for (const [id, loc] of Object.entries(locations)) {
+        const name = names[id]
+        const country = typeof loc?.country === 'string' ? loc.country.trim().toUpperCase() : ''
+        if (name && /^[A-Z]{2}$/.test(country)) {
+          result.set(name, country)
+        }
+      }
+    }
+    const healthPath = path.join(dir, 'proxy-health.json')
+    if (existsSync(healthPath)) {
+      const parsed = JSON.parse(readFileSync(healthPath, 'utf8')) as Record<
+        string,
+        { country?: string }
+      >
+      for (const [name, info] of Object.entries(parsed || {})) {
+        const country = typeof info?.country === 'string' ? info.country.trim().toUpperCase() : ''
+        if (name && /^[A-Z]{2}$/.test(country)) {
+          result.set(name, country)
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed or missing caches and fall back to name hints below.
+  }
+  return result
+}
+
+/** Group raw profile proxies by measured exit-IP country (falling back to name hints when untested). */
+function ensureLocationProxyGroups(profile: IMihomoConfig): void {
+  const profileObj = profile as unknown as Record<string, unknown>
+  const proxies = Array.isArray(profileObj.proxies)
+    ? (profileObj.proxies as Array<Record<string, unknown>>)
+    : []
+  if (proxies.length === 0) return
+
+  const measuredCountries = loadMeasuredExitCountries()
+  const buckets = new Map<string, string[]>()
+  const allNames: string[] = []
+  for (const proxy of proxies) {
+    if (!proxy || typeof proxy.name !== 'string' || INFO_NODE_RE.test(proxy.name)) continue
+    allNames.push(proxy.name)
+    const region = measuredCountries.get(proxy.name) ?? inferCountryFromName(proxy.name) ?? 'Other'
+    const list = buckets.get(region)
+    if (list) list.push(proxy.name)
+    else buckets.set(region, [proxy.name])
+  }
+  if (allNames.length === 0) return
+
+  const orderedRegions = Array.from(buckets.keys()).sort((a, b) => {
+    if (a === 'Other') return 1
+    if (b === 'Other') return -1
+    const ia = REGION_PRIORITY.indexOf(a)
+    const ib = REGION_PRIORITY.indexOf(b)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return a.localeCompare(b)
+  })
+
+  const regionGroups = orderedRegions.map((region) => ({
+    name: region,
+    type: 'url-test',
+    url: 'https://www.gstatic.com/generate_204',
+    interval: 300,
+    tolerance: 10,
+    proxies: buckets.get(region) ?? []
+  }))
+
+  const regionNames = regionGroups.map((g) => g.name)
+  profileObj['proxy-groups'] = [
+    {
+      name: 'Proxy',
+      type: 'select',
+      proxies: ['Auto', ...regionNames, 'DIRECT']
+    },
+    {
+      name: 'Auto',
+      type: 'url-test',
+      url: 'https://www.gstatic.com/generate_204',
+      interval: 300,
+      tolerance: 10,
+      proxies: allNames
+    },
+    ...regionGroups
+  ]
+
+  const validTargets = new Set(['Proxy', 'Auto', ...regionNames, ...allNames])
+  if (Array.isArray(profileObj.rules)) {
+    profileObj.rules = (profileObj.rules as unknown[]).map((rule) => {
+      if (typeof rule !== 'string') return rule
+      const parts = rule.split(',')
+      if (parts.length < 2) return rule
+      const last = parts[parts.length - 1].trim()
+      const idx =
+        parts.length >= 4 && (last === 'no-resolve' || last === 'src')
+          ? parts.length - 2
+          : parts.length - 1
+      const target = parts[idx].trim()
+      if (BUILTIN_RULE_TARGETS.has(target.toUpperCase()) || validTargets.has(target)) {
+        return rule
+      }
+      parts[idx] = /auto|自动/i.test(target) ? 'Auto' : 'Proxy'
+      return parts.join(',')
+    })
+  }
 }
 
 export async function getRuntimeConfig(): Promise<IMihomoConfig> {

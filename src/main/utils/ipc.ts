@@ -1,8 +1,9 @@
 import path from 'path'
 import v8 from 'v8'
 import { readFile } from 'fs/promises'
-import { app, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import i18next from 'i18next'
+import { canEditProfileFile } from '../../shared/local-config'
 import {
   mihomoChangeProxy,
   mihomoCloseAllConnections,
@@ -79,12 +80,10 @@ import {
   showTunPermissionDialog,
   showErrorDialog
 } from '../core/manager'
-import { triggerSysProxy } from '../sys/sysproxy'
 import { checkUpdate, downloadAndInstallUpdate } from '../resolve/autoUpdater'
 import {
   getFilePath,
   openFile,
-  openUWPTool,
   readImageFileDataURL,
   readTextFile,
   resetAppConfig,
@@ -92,7 +91,12 @@ import {
   setupFirewall
 } from '../sys/misc'
 import { getRuntimeConfig, getRuntimeConfigStr } from '../core/factory'
-import { setControlDns, takeDnsOverrideAutoDisabledNotice } from '../core/dnsOverrideGuard'
+import { setRoutingRulesDisabled } from '../core/routingRules'
+import {
+  localSwitchNeedsDnsConfirm,
+  setControlDns,
+  takeDnsOverrideAutoDisabledNotice
+} from '../core/dnsOverrideGuard'
 import { getSmartModelStatus, downloadSmartModel } from '../core/smartModel'
 import {
   listWebdavBackups,
@@ -122,7 +126,13 @@ import {
   resolveThemes,
   writeTheme
 } from '../resolve/theme'
-import { subStoreCollections, subStoreSubs } from '../core/subStoreApi'
+import {
+  convertSubStoreContent,
+  exportSubStoreFile,
+  subStoreCollections,
+  subStoreFiles,
+  subStoreSubs
+} from '../core/subStoreApi'
 import { exportGistAgeSecretKey, generateGistAgeKeyPair, getGistUrl } from '../resolve/gistApi'
 import { startMonitor } from '../resolve/trafficMonitor'
 import { closeFloatingWindow, showContextMenu, showFloatingWindow } from '../resolve/floatingWindow'
@@ -163,13 +173,32 @@ import {
   refreshLocalSource,
   removeLocalSource
 } from '../local/service'
+import { convertSourceContent } from '../local/source-conversion'
+import { exportUnifiedProxies } from '../local/unified-export'
+import { exportCurrentConfiguration } from '../local/export-current-configuration'
+import { getUnifiedProxyCatalog } from '../local/source-catalog'
+import { refreshProxyLocations } from '../local/proxy-location-service'
+import { getProxyHealth, probeProxyHealth } from '../local/proxy-health-service'
+import { startAgentControlServer } from '../core/agentControl'
+import { createConfigFileHotReloader } from '../core/configHotReload'
 import { getImageDataURL } from './image'
 import { get as httpGet } from './chromeRequest'
 import { getAppInfo } from './app-info'
-import { logDir, rulePath } from './dirs'
+import {
+  appConfigPath,
+  controledMihomoConfigPath,
+  dataDir,
+  logDir,
+  overrideConfigPath,
+  profileConfigPath,
+  rulePath
+} from './dirs'
 import { installMihomoCore, getGitHubTags, clearVersionCache } from './github'
 import { atomicWriteFile } from './safeFile'
 import { startSubStoreServices } from './init'
+import { createPreviewHandlers } from './preview-handlers'
+import { startPreviewBridge } from './preview-launch'
+import { createLogger } from './logger'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AsyncFn = (...args: any[]) => Promise<any>
@@ -297,14 +326,22 @@ const asyncHandlers: Record<string, AsyncFn> = {
   patchControledMihomoConfig,
   setControlDns,
   takeDnsOverrideAutoDisabledNotice,
+  setRoutingRulesDisabled,
   // Profile
+  localSwitchNeedsDnsConfirm,
   getProfileConfig,
   setProfileConfig,
   getCurrentProfileItem,
   getProfileItem,
   getProfileStr,
   getProfileImportInfo,
-  setProfileStr,
+  setProfileStr: async (id: string, content: string): Promise<void> => {
+    const item = await getProfileItem(id)
+    if (!canEditProfileFile(item)) {
+      throw new Error('Remote source profile cannot be edited')
+    }
+    await setProfileStr(id, content)
+  },
   addProfileItem,
   removeProfileItem,
   updateProfileItem,
@@ -346,6 +383,13 @@ const asyncHandlers: Record<string, AsyncFn> = {
   previewLocalConfig,
   publishLocalConfig,
   exportLocalConfig,
+  exportUnifiedProxies,
+  exportCurrentConfiguration,
+  convertSourceContent,
+  getUnifiedProxyCatalog,
+  refreshProxyLocations,
+  getProxyHealth,
+  probeProxyHealth,
   refreshLocalSource,
   removeLocalSource,
   readTextFile,
@@ -357,7 +401,6 @@ const asyncHandlers: Record<string, AsyncFn> = {
   startMonitor,
   quitWithoutCore,
   // System
-  triggerSysProxy,
   checkTunPermissions,
   grantTunPermissions,
   manualGrantCorePermition,
@@ -368,7 +411,6 @@ const asyncHandlers: Record<string, AsyncFn> = {
   checkHighPrivilegeCore,
   showTunPermissionDialog,
   showErrorDialog,
-  openUWPTool,
   setupFirewall,
   copyEnv,
   // Update
@@ -394,6 +436,9 @@ const asyncHandlers: Record<string, AsyncFn> = {
   downloadSubStore,
   subStoreSubs,
   subStoreCollections,
+  subStoreFiles,
+  exportSubStoreFile,
+  convertSubStoreContent,
   // Theme
   resolveThemes,
   fetchThemes,
@@ -446,6 +491,17 @@ const syncHandlers: Record<string, SyncFn> = {
   showMainWindow,
   closeMainWindow,
   triggerMainWindow,
+  windowMinimize: () => mainWindow?.minimize(),
+  windowMaximize: () => {
+    if (!mainWindow) return
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize()
+    } else {
+      mainWindow.maximize()
+    }
+  },
+  windowClose: () => mainWindow?.close(),
+  windowIsMaximized: () => mainWindow?.isMaximized() ?? false,
   setAlwaysOnTop: (alwaysOnTop: boolean) => mainWindow?.setAlwaysOnTop(alwaysOnTop),
   isAlwaysOnTop: () => mainWindow?.isAlwaysOnTop(),
   openDevTools: () => mainWindow?.webContents.openDevTools(),
@@ -460,4 +516,134 @@ const syncHandlers: Record<string, SyncFn> = {
 export function registerIpcMainHandlers(): void {
   registerHandlers(asyncHandlers, true)
   registerHandlers(syncHandlers, false)
+}
+
+/** The preview connection is opt-in and reuses the normal application handlers. */
+export function startNativePreviewBridge(settings: NodeJS.ProcessEnv): void {
+  if (!settings.CLASH_NEO_PREVIEW_PIPE && !settings.CLASH_NEO_PREVIEW_TOKEN) return
+  const channels = [
+    'getAppConfig',
+    'getProfileConfig',
+    'getCurrentProfileItem',
+    'getProfileItem',
+    'updateProfileItem',
+    'removeProfileItem',
+    'changeCurrentProfile',
+    'localSwitchNeedsDnsConfirm',
+    'addProfileUpdater',
+    'getProfileImportInfo',
+    'getLocalConfig',
+    'previewLocalConfig',
+    'getUnifiedProxyCatalog',
+    'refreshProxyLocations',
+    'getProxyHealth',
+    'probeProxyHealth',
+    'exportCurrentConfiguration',
+    'exportUnifiedProxies',
+    'ensureSubStoreServices',
+    'subStoreSubs',
+    'subStoreCollections',
+    'subStoreFiles',
+    'exportSubStoreFile',
+    'convertSubStoreContent'
+  ]
+  const existing = Object.fromEntries(channels.map((channel) => [channel, asyncHandlers[channel]]))
+  const handlers = createPreviewHandlers({
+    chooseFile: () => getFilePath(['yml', 'yaml', 'json', 'txt']),
+    addProfileItem,
+    getProfileItem,
+    existing
+  })
+  const previewLogger = createLogger('Preview')
+  const server = startPreviewBridge(settings, handlers, (error) => {
+    void previewLogger.warn('Preview connection failed', error)
+  })
+  if (server) app.once('before-quit', () => server.close())
+}
+
+function broadcastUiSync(events: readonly string[]): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue
+    for (const event of events) {
+      win.webContents.send(event)
+    }
+  }
+}
+
+/** Expose local authenticated agent control and YAML file hot-reload in built and dev runs. */
+export async function startAgentHotControl(): Promise<void> {
+  if (process.env.CLASH_NEO_DISABLE_AGENT_CONTROL === '1') return
+  const appConfig = await getAppConfig().catch(() => undefined)
+  if ((appConfig as { disableAgentControl?: boolean } | undefined)?.disableAgentControl === true) {
+    return
+  }
+
+  const controlLogger = createLogger('AgentControl')
+  const control = await startAgentControlServer({
+    version: app.getVersion(),
+    dataDir: dataDir(),
+    broadcastUiSync,
+    handlers: {
+      ...asyncHandlers,
+      resetAppConfig
+    },
+    onError: (error) => {
+      void controlLogger.warn('Agent control server error', error)
+    }
+  })
+
+  const hotReloader = createConfigFileHotReloader(
+    [
+      {
+        id: 'app',
+        filePath: appConfigPath(),
+        onChange: async () => {
+          await getAppConfig(true)
+          broadcastUiSync(['appConfigUpdated', 'controledMihomoConfigUpdated'])
+        }
+      },
+      {
+        id: 'mihomo',
+        filePath: controledMihomoConfigPath(),
+        onChange: async () => {
+          await getControledMihomoConfig(true)
+          await mihomoHotReloadConfig().catch(() => {})
+          broadcastUiSync(['controledMihomoConfigUpdated', 'groupsUpdated', 'rulesUpdated'])
+        }
+      },
+      {
+        id: 'profile',
+        filePath: profileConfigPath(),
+        onChange: async () => {
+          await getProfileConfig(true)
+          await mihomoHotReloadConfig().catch(() => {})
+          broadcastUiSync([
+            'profileConfigUpdated',
+            'groupsUpdated',
+            'rulesUpdated',
+            'proxyCatalogUpdated'
+          ])
+        }
+      },
+      {
+        id: 'override',
+        filePath: overrideConfigPath(),
+        onChange: async () => {
+          await getOverrideConfig(true)
+          await mihomoHotReloadConfig().catch(() => {})
+          broadcastUiSync(['overrideConfigUpdated', 'groupsUpdated', 'rulesUpdated'])
+        }
+      }
+    ],
+    {
+      onError: (id, error) => {
+        void controlLogger.warn(`Hot reload watcher error (${id})`, error)
+      }
+    }
+  )
+
+  app.once('before-quit', () => {
+    hotReloader.close()
+    void control.close().catch(() => {})
+  })
 }

@@ -39,8 +39,10 @@ const validInvokeChannels = [
   'patchControledMihomoConfig',
   'setControlDns',
   'takeDnsOverrideAutoDisabledNotice',
+  'setRoutingRulesDisabled',
   'resetAppConfig',
   // Profile
+  'localSwitchNeedsDnsConfirm',
   'getProfileConfig',
   'setProfileConfig',
   'getCurrentProfileItem',
@@ -89,6 +91,11 @@ const validInvokeChannels = [
   'previewLocalConfig',
   'publishLocalConfig',
   'exportLocalConfig',
+  'exportUnifiedProxies',
+  'exportCurrentConfiguration',
+  'convertSourceContent',
+  'getUnifiedProxyCatalog',
+  'refreshProxyLocations',
   'refreshLocalSource',
   'removeLocalSource',
   'getFilePath',
@@ -103,7 +110,6 @@ const validInvokeChannels = [
   'startMonitor',
   'quitWithoutCore',
   // System
-  'triggerSysProxy',
   'checkTunPermissions',
   'grantTunPermissions',
   'manualGrantCorePermition',
@@ -114,7 +120,6 @@ const validInvokeChannels = [
   'checkHighPrivilegeCore',
   'showTunPermissionDialog',
   'showErrorDialog',
-  'openUWPTool',
   'setupFirewall',
   'getInterfaces',
   'setNativeTheme',
@@ -146,6 +151,9 @@ const validInvokeChannels = [
   'subStoreFrontendPort',
   'subStoreSubs',
   'subStoreCollections',
+  'subStoreFiles',
+  'exportSubStoreFile',
+  'convertSubStoreContent',
   // Theme
   'resolveThemes',
   'fetchThemes',
@@ -163,6 +171,10 @@ const validInvokeChannels = [
   'showMainWindow',
   'closeMainWindow',
   'triggerMainWindow',
+  'windowMinimize',
+  'windowMaximize',
+  'windowClose',
+  'windowIsMaximized',
   'showFloatingWindow',
   'closeFloatingWindow',
   'showContextMenu',
@@ -206,10 +218,13 @@ const validListenChannels = [
   'groupsUpdated',
   'rulesUpdated',
   'localConfigUpdated',
+  'proxyCatalogUpdated',
   'updateDownloadProgress',
   'pluginConfigUpdated',
   'openPluginFile',
-  'dnsOverrideAutoDisabled'
+  'dnsOverrideAutoDisabled',
+  'windowFocused',
+  'windowMaximizedState'
 ] as const
 
 // 允许的 send channels 白名单

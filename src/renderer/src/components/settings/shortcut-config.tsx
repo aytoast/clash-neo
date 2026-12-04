@@ -1,7 +1,9 @@
-import { Button, Input } from '@heroui/react'
 import { toast } from '@renderer/components/base/toast'
+import { Button } from '@renderer/components/ui/button'
+import { Input } from '@renderer/components/ui/input'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import React, { KeyboardEvent, useState } from 'react'
+import { LuX } from 'react-icons/lu'
 import { platform } from '@renderer/utils/init'
 import { registerShortcut } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
@@ -47,11 +49,7 @@ const ShortcutConfig: React.FC = () => {
   const {
     showWindowShortcut = '',
     showFloatingWindowShortcut = '',
-    triggerSysProxyShortcut = '',
     triggerTunShortcut = '',
-    ruleModeShortcut = '',
-    globalModeShortcut = '',
-    directModeShortcut = '',
     quitWithoutCoreShortcut = '',
     restartAppShortcut = '',
     copyEnvShortcut = ''
@@ -60,94 +58,46 @@ const ShortcutConfig: React.FC = () => {
   return (
     <SettingCard title={t('shortcuts.title')}>
       <SettingItem title={t('shortcuts.toggleWindow')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={showWindowShortcut}
-            patchAppConfig={patchAppConfig}
-            action="showWindowShortcut"
-          />
-        </div>
+        <ShortcutInput
+          value={showWindowShortcut}
+          patchAppConfig={patchAppConfig}
+          action="showWindowShortcut"
+        />
       </SettingItem>
       <SettingItem title={t('shortcuts.toggleFloatingWindow')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={showFloatingWindowShortcut}
-            patchAppConfig={patchAppConfig}
-            action="showFloatingWindowShortcut"
-          />
-        </div>
-      </SettingItem>
-      <SettingItem title={t('shortcuts.toggleSystemProxy')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={triggerSysProxyShortcut}
-            patchAppConfig={patchAppConfig}
-            action="triggerSysProxyShortcut"
-          />
-        </div>
+        <ShortcutInput
+          value={showFloatingWindowShortcut}
+          patchAppConfig={patchAppConfig}
+          action="showFloatingWindowShortcut"
+        />
       </SettingItem>
       <SettingItem title={t('shortcuts.toggleTun')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={triggerTunShortcut}
-            patchAppConfig={patchAppConfig}
-            action="triggerTunShortcut"
-          />
-        </div>
-      </SettingItem>
-      <SettingItem title={t('shortcuts.toggleRuleMode')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={ruleModeShortcut}
-            patchAppConfig={patchAppConfig}
-            action="ruleModeShortcut"
-          />
-        </div>
-      </SettingItem>
-      <SettingItem title={t('shortcuts.toggleGlobalMode')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={globalModeShortcut}
-            patchAppConfig={patchAppConfig}
-            action="globalModeShortcut"
-          />
-        </div>
-      </SettingItem>
-      <SettingItem title={t('shortcuts.toggleDirectMode')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={directModeShortcut}
-            patchAppConfig={patchAppConfig}
-            action="directModeShortcut"
-          />
-        </div>
+        <ShortcutInput
+          value={triggerTunShortcut}
+          patchAppConfig={patchAppConfig}
+          action="triggerTunShortcut"
+        />
       </SettingItem>
       <SettingItem title={t('shortcuts.toggleLightMode')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={quitWithoutCoreShortcut}
-            patchAppConfig={patchAppConfig}
-            action="quitWithoutCoreShortcut"
-          />
-        </div>
+        <ShortcutInput
+          value={quitWithoutCoreShortcut}
+          patchAppConfig={patchAppConfig}
+          action="quitWithoutCoreShortcut"
+        />
       </SettingItem>
       <SettingItem title={t('shortcuts.restartApp')} divider>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={restartAppShortcut}
-            patchAppConfig={patchAppConfig}
-            action="restartAppShortcut"
-          />
-        </div>
+        <ShortcutInput
+          value={restartAppShortcut}
+          patchAppConfig={patchAppConfig}
+          action="restartAppShortcut"
+        />
       </SettingItem>
       <SettingItem title={t('shortcuts.copyEnv')}>
-        <div className="flex justify-end w-[60%]">
-          <ShortcutInput
-            value={copyEnvShortcut}
-            patchAppConfig={patchAppConfig}
-            action="copyEnvShortcut"
-          />
-        </div>
+        <ShortcutInput
+          value={copyEnvShortcut}
+          patchAppConfig={patchAppConfig}
+          action="copyEnvShortcut"
+        />
       </SettingItem>
     </SettingCard>
   )
@@ -163,7 +113,7 @@ const ShortcutInput: React.FC<{
   const [inputValue, setInputValue] = useState(value)
 
   const parseShortcut = (
-    event: KeyboardEvent,
+    event: KeyboardEvent<HTMLInputElement>,
     setKey: { (value: React.SetStateAction<string>): void; (arg0: string): void }
   ): void => {
     event.preventDefault()
@@ -216,13 +166,11 @@ const ShortcutInput: React.FC<{
     }
   }
   return (
-    <>
+    <div className="flex items-center justify-end gap-2">
       {inputValue !== value && (
         <Button
-          color="primary"
-          className="mr-2"
           size="sm"
-          onPress={async () => {
+          onClick={async () => {
             try {
               if (await registerShortcut(value, inputValue, action)) {
                 await patchAppConfig({ [action]: inputValue })
@@ -238,17 +186,29 @@ const ShortcutInput: React.FC<{
           {t('common.confirm')}
         </Button>
       )}
-      <Input
-        placeholder={t('shortcuts.input.placeholder')}
-        onKeyDown={(e: KeyboardEvent): void => {
-          parseShortcut(e, setInputValue)
-        }}
-        size="sm"
-        onClear={() => setInputValue('')}
-        value={inputValue}
-        className="w-[calc(100%-72px)] pr-0"
-      />
-    </>
+      <div className="relative w-[155px] max-w-full">
+        <Input
+          readOnly
+          placeholder={t('shortcuts.input.placeholder')}
+          onKeyDown={(e) => {
+            parseShortcut(e, setInputValue)
+          }}
+          value={inputValue}
+          className={inputValue ? 'pr-7' : undefined}
+        />
+        {inputValue && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Clear shortcut"
+            className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            onClick={() => setInputValue('')}
+          >
+            <LuX className="size-3" />
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }
 

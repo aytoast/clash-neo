@@ -48,7 +48,7 @@ const NodeFields: React.FC<Props> = ({ type, values, added, disabled, onChange, 
   const actions = (field: LocalNodeField, path: string): React.ReactNode => (
     <>
       {field.hint && field.hint.length > 8 ? (
-        <span className="ml-2 hidden text-[10px] text-foreground-500 sm:inline">{field.hint}</span>
+        <span className="ml-2 hidden text-2xs text-foreground-500 sm:inline">{field.hint}</span>
       ) : null}
       {field.required ? null : removeButton(path, field.label)}
     </>

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { toast } from '@renderer/components/base/toast'
-import { Button, Input, Select, SelectItem, Switch, Tooltip } from '@heroui/react'
+import { Button, Input, Select, SelectItem, Switch } from '@heroui/react'
+import { SimpleTooltip } from '@renderer/components/ui/tooltip'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import debounce from '@renderer/utils/debounce'
@@ -19,12 +20,18 @@ import { DEFAULT_YAML_MAX_ALIAS_COUNT } from '../../../../shared/appConfig'
 import SettingItem from '../base/base-setting-item'
 import SettingCard from '../base/base-setting-card'
 
+export type MihomoConfigSection = 'all' | 'app' | 'traffic' | 'core' | 'data'
+
+interface MihomoConfigProps {
+  section?: MihomoConfigSection
+}
+
 interface SsidProfileEntry {
   ssid: string
   profileId: string
 }
 
-const MihomoConfig: React.FC = () => {
+const MihomoConfig: React.FC<MihomoConfigProps> = ({ section = 'all' }: MihomoConfigProps) => {
   const { t } = useTranslation()
   const { appConfig, patchAppConfig } = useAppConfig()
   const { profileConfig } = useProfileConfig()
@@ -132,559 +139,595 @@ const MihomoConfig: React.FC = () => {
       ([ssid, profileId]) => ssidProfileMap[ssid] !== profileId
     )
   }
+  const showData = section === 'all' || section === 'data'
+  const showTraffic = section === 'all' || section === 'traffic'
+  const showApp = section === 'all' || section === 'app'
+  const showCore = section === 'all' || section === 'core'
+
   return (
-    <SettingCard>
-      <SettingItem title={t('mihomo.userAgent')} divider>
-        <Input
-          size="sm"
-          className="w-[60%]"
-          value={ua}
-          placeholder={t('mihomo.userAgentPlaceholder', { version })}
-          onValueChange={(v) => {
-            setUa(v)
-            setUaDebounce(v)
-          }}
-        ></Input>
-      </SettingItem>
-      <SettingItem title={t('settings.subscriptionTimeout')} divider>
-        <div className="flex items-center gap-2">
-          <Input
-            size="sm"
-            className="w-25"
-            type="number"
-            value={(subscriptionTimeout / 1000)?.toString()}
-            onValueChange={async (v: string) => {
-              // 清空输入框时 parseInt('') 是 NaN，NaN * 1000 仍是 NaN，
-              // 经 IPC 序列化后会以 null 落盘。onBlur 只在失焦时纠正，
-              // 中间这段时间配置里已经是坏值，所以这里直接不写。
-              const num = parseInt(v, 10)
-              if (!Number.isFinite(num)) return
-              await patchAppConfig({ subscriptionTimeout: num * 1000 })
-            }}
-            onBlur={async (e) => {
-              let num = parseInt(e.target.value)
-              if (isNaN(num)) num = 30
-              if (num < 30) num = 30
-              await patchAppConfig({ subscriptionTimeout: num * 1000 })
-            }}
-          />
-          <span className="text-default-500">{t('common.seconds')}</span>
-        </div>
-      </SettingItem>
-      <SettingItem
-        title={t('mihomo.yamlMaxAliasCount')}
-        actions={
-          <Tooltip content={t('mihomo.yamlMaxAliasCount.tooltip')}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Input
-          size="sm"
-          className="w-25"
-          type="number"
-          min={-1}
-          value={yamlMaxAliasCountInput}
-          aria-label={t('mihomo.yamlMaxAliasCount')}
-          onValueChange={setYamlMaxAliasCountInput}
-          onBlur={async () => {
-            const value = yamlMaxAliasCountInput.trim()
-            const next = Number(value)
-            if (!value || !Number.isInteger(next) || next < -1) {
-              setYamlMaxAliasCountInput(String(yamlMaxAliasCount))
-              return
-            }
-            if (
-              (next === -1 || next > DEFAULT_YAML_MAX_ALIAS_COUNT) &&
-              !window.confirm(t('mihomo.yamlMaxAliasCount.warning'))
-            ) {
-              setYamlMaxAliasCountInput(String(yamlMaxAliasCount))
-              return
-            }
-            await patchAppConfig({ yamlMaxAliasCount: next })
-          }}
-        />
-      </SettingItem>
-      <SettingItem title={t('mihomo.delayTest.url')} divider>
-        <Input
-          size="sm"
-          className="w-[60%]"
-          value={url}
-          placeholder={t('mihomo.delayTest.urlPlaceholder')}
-          onValueChange={(v) => {
-            setUrl(v)
-            setUrlDebounce(v)
-          }}
-        ></Input>
-      </SettingItem>
-      <SettingItem title={t('mihomo.delayTest.concurrency')} divider>
-        <Input
-          type="number"
-          size="sm"
-          className="w-[60%]"
-          value={delayTestConcurrency?.toString()}
-          placeholder={t('mihomo.delayTest.concurrencyPlaceholder')}
-          onValueChange={(v) => {
-            const num = parseInt(v, 10)
-            if (!Number.isFinite(num)) return
-            patchAppConfig({ delayTestConcurrency: num })
-          }}
-        />
-      </SettingItem>
-      <SettingItem title={t('mihomo.delayTest.timeout')} divider>
-        <Input
-          type="number"
-          size="sm"
-          className="w-[60%]"
-          value={delayTestTimeout?.toString()}
-          placeholder={t('mihomo.delayTest.timeoutPlaceholder')}
-          onValueChange={(v) => {
-            const num = parseInt(v, 10)
-            if (!Number.isFinite(num)) return
-            patchAppConfig({ delayTestTimeout: num })
-          }}
-        />
-      </SettingItem>
-      <SettingItem
-        title={t('mihomo.gist.title')}
-        actions={
-          <Button
-            title={t('mihomo.gist.copyUrl')}
-            isIconOnly
-            size="sm"
-            variant="light"
-            onPress={async () => {
-              try {
-                const url = await getGistUrl()
-                if (url !== '') {
-                  await navigator.clipboard.writeText(`${url}/raw/clash-party.yaml`)
-                }
-              } catch (e) {
-                toast.error(String(e))
-              }
-            }}
-          >
-            <BiCopy className="text-lg" />
-          </Button>
-        }
-        divider
-      >
-        <Input
-          type="password"
-          size="sm"
-          className="w-[60%]"
-          value={githubToken}
-          placeholder={t('mihomo.gist.token')}
-          onValueChange={(v) => {
-            patchAppConfig({ githubToken: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem
-        title={t('mihomo.gist.ageEncrypt')}
-        actions={
-          <Tooltip content={<div className="max-w-80">{t('mihomo.gist.ageEncryptTooltip')}</div>}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Switch
-          size="sm"
-          isSelected={gistAgeEncrypt}
-          onValueChange={(v) => {
-            patchAppConfig({ gistAgeEncrypt: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem title={t('mihomo.gist.ageRecipient')} divider>
-        <Input
-          size="sm"
-          className="w-[60%]"
-          value={gistAgeRecipient}
-          placeholder={t('mihomo.gist.ageRecipientPlaceholder')}
-          isDisabled={!gistAgeEncrypt}
-          onValueChange={(v) => {
-            patchAppConfig({ gistAgeRecipient: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem title={t('mihomo.gist.ageKeys')} divider>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="flat"
-            isLoading={isGeneratingGistAgeKey}
-            startContent={<BiKey className="text-base" />}
-            onPress={handleGenerateGistAgeKeyPair}
-          >
-            {t('mihomo.gist.generateKeyPair')}
-          </Button>
-          <Button
-            size="sm"
-            variant="flat"
-            isDisabled={!gistAgeSecretKey}
-            isLoading={isExportingGistAgeKey}
-            startContent={<BiDownload className="text-base" />}
-            onPress={handleExportGistAgeSecretKey}
-          >
-            {t('mihomo.gist.exportPrivateKey')}
-          </Button>
-          <Tooltip content={t('mihomo.gist.copyPrivateKey')}>
-            <Button
-              title={t('mihomo.gist.copyPrivateKey')}
-              isIconOnly
+    <>
+      {showData && (
+        <SettingCard title="Subscriptions & Parser">
+          <SettingItem title={t('mihomo.userAgent')} divider>
+            <Input
               size="sm"
-              variant="light"
-              isDisabled={!gistAgeSecretKey}
-              onPress={handleCopyGistAgeSecretKey}
-            >
-              <BiCopy className="text-lg" />
-            </Button>
-          </Tooltip>
-        </div>
-      </SettingItem>
-      <SettingItem title={t('mihomo.proxyColumns.title')} divider>
-        <Select
-          classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-          className="w-37.5"
-          size="sm"
-          selectedKeys={new Set([proxyCols])}
-          aria-label={t('mihomo.proxyColumns.title')}
-          disallowEmptySelection={true}
-          onSelectionChange={async (v) => {
-            await patchAppConfig({ proxyCols: v.currentKey as 'auto' | '1' | '2' | '3' | '4' })
-          }}
-        >
-          <SelectItem key="auto">{t('mihomo.proxyColumns.auto')}</SelectItem>
-          <SelectItem key="1">{t('mihomo.proxyColumns.one')}</SelectItem>
-          <SelectItem key="2">{t('mihomo.proxyColumns.two')}</SelectItem>
-          <SelectItem key="3">{t('mihomo.proxyColumns.three')}</SelectItem>
-          <SelectItem key="4">{t('mihomo.proxyColumns.four')}</SelectItem>
-        </Select>
-      </SettingItem>
-      {platform === 'win32' && (
-        <SettingItem title={t('mihomo.cpuPriority.title')} divider>
-          <Select
-            classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            className="w-37.5"
-            size="sm"
-            selectedKeys={new Set([mihomoCpuPriority])}
-            disallowEmptySelection={true}
-            onSelectionChange={async (v) => {
-              try {
-                await patchAppConfig({
-                  mihomoCpuPriority: v.currentKey as Priority
-                })
-                await restartCore()
-              } catch (e) {
-                toast.error(String(e))
-              }
-            }}
-          >
-            <SelectItem key="PRIORITY_HIGHEST">{t('mihomo.cpuPriority.realtime')}</SelectItem>
-            <SelectItem key="PRIORITY_HIGH">{t('mihomo.cpuPriority.high')}</SelectItem>
-            <SelectItem key="PRIORITY_ABOVE_NORMAL">
-              {t('mihomo.cpuPriority.aboveNormal')}
-            </SelectItem>
-            <SelectItem key="PRIORITY_NORMAL">{t('mihomo.cpuPriority.normal')}</SelectItem>
-            <SelectItem key="PRIORITY_BELOW_NORMAL">
-              {t('mihomo.cpuPriority.belowNormal')}
-            </SelectItem>
-            <SelectItem key="PRIORITY_LOW">{t('mihomo.cpuPriority.low')}</SelectItem>
-          </Select>
-        </SettingItem>
-      )}
-      <SettingItem
-        title={t('mihomo.coreStartupMode.title')}
-        actions={
-          <Tooltip content={t('mihomo.coreStartupMode.tooltip')}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Select
-          classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-          className="w-37.5"
-          size="sm"
-          selectedKeys={new Set([coreStartupMode])}
-          disallowEmptySelection={true}
-          onSelectionChange={async (v) => {
-            try {
-              await patchAppConfig({ coreStartupMode: v.currentKey as 'log' | 'post-up' })
-              await restartCore()
-            } catch (e) {
-              toast.error(String(e))
-            }
-          }}
-        >
-          <SelectItem key="log">{t('mihomo.coreStartupMode.log')}</SelectItem>
-          <SelectItem key="post-up">{t('mihomo.coreStartupMode.postUp')}</SelectItem>
-        </Select>
-      </SettingItem>
-      <SettingItem
-        title={t('mihomo.workDir.title')}
-        actions={
-          <Tooltip content={t('mihomo.workDir.tooltip')}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Switch
-          size="sm"
-          isSelected={diffWorkDir}
-          onValueChange={async (v) => {
-            try {
-              await patchAppConfig({ diffWorkDir: v })
-              await restartCore()
-            } catch (e) {
-              toast.error(String(e))
-            }
-          }}
-        />
-      </SettingItem>
-
-      <SettingItem
-        title={t('mihomo.hotReloadProfile.title')}
-        actions={
-          <Tooltip content={t('mihomo.hotReloadProfile.tooltip')}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Switch
-          size="sm"
-          isSelected={useHotReloadProfile}
-          onValueChange={(v) => {
-            patchAppConfig({ useHotReloadProfile: v })
-          }}
-        />
-      </SettingItem>
-
-      <SettingItem
-        title={t('mihomo.hotReloadProfile.autoCloseConnection')}
-        actions={
-          <Tooltip content={t('mihomo.hotReloadProfile.autoCloseConnectionTooltip')}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Switch
-          size="sm"
-          isDisabled={!useHotReloadProfile}
-          isSelected={hotReloadProfileAutoCloseConnection}
-          onValueChange={(v) => {
-            patchAppConfig({ hotReloadProfileAutoCloseConnection: v })
-          }}
-        />
-      </SettingItem>
-
-      <SettingItem title={t('mihomo.autoCloseConnection')} divider>
-        <Switch
-          size="sm"
-          isSelected={autoCloseConnection}
-          onValueChange={(v) => {
-            patchAppConfig({ autoCloseConnection: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem
-        title={t('mihomo.autoCloseConnectionOnlyGroup')}
-        actions={
-          <Tooltip content={t('mihomo.autoCloseConnectionOnlyGroupTooltip')}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Switch
-          size="sm"
-          isDisabled={!autoCloseConnection}
-          isSelected={autoCloseConnectionOnlyGroup}
-          onValueChange={(v) => {
-            patchAppConfig({ autoCloseConnectionOnlyGroup: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem
-        title={t('mihomo.testProfileOnStart')}
-        actions={
-          <Tooltip content={t('mihomo.testProfileOnStartTooltip')}>
-            <Button isIconOnly size="sm" variant="light">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-          </Tooltip>
-        }
-        divider
-      >
-        <Switch
-          size="sm"
-          isSelected={testProfileOnStart}
-          onValueChange={(v) => {
-            patchAppConfig({ testProfileOnStart: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem title={t('mihomo.pauseSSID.title')}>
-        {pauseSSIDInput.join('') !== pauseSSID.join('') && (
-          <Button
-            size="sm"
-            color="primary"
-            onPress={() => {
-              patchAppConfig({ pauseSSID: pauseSSIDInput })
-            }}
-          >
-            {t('common.confirm')}
-          </Button>
-        )}
-      </SettingItem>
-      <div className="flex flex-col items-stretch mt-2">
-        {[...pauseSSIDInput, ''].map((ssid, index) => {
-          return (
-            <div key={index} className="flex mb-2">
+              className="w-[155px] max-w-full"
+              value={ua}
+              placeholder={t('mihomo.userAgentPlaceholder', { version })}
+              onValueChange={(v) => {
+                setUa(v)
+                setUaDebounce(v)
+              }}
+            ></Input>
+          </SettingItem>
+          <SettingItem title={t('settings.subscriptionTimeout')} divider>
+            <div className="flex items-center gap-2">
               <Input
                 size="sm"
-                fullWidth
-                placeholder="SSID"
-                value={ssid || ''}
-                onValueChange={(v) => {
-                  if (index === pauseSSIDInput.length) {
-                    setPauseSSIDInput([...pauseSSIDInput, v])
-                  } else {
-                    setPauseSSIDInput(pauseSSIDInput.map((a, i) => (i === index ? v : a)))
-                  }
+                className="w-25"
+                type="number"
+                value={(subscriptionTimeout / 1000)?.toString()}
+                onValueChange={async (v: string) => {
+                  // 清空输入框时 parseInt('') 是 NaN，NaN * 1000 仍是 NaN，
+                  // 经 IPC 序列化后会以 null 落盘。onBlur 只在失焦时纠正，
+                  // 中间这段时间配置里已经是坏值，所以这里直接不写。
+                  const num = parseInt(v, 10)
+                  if (!Number.isFinite(num)) return
+                  await patchAppConfig({ subscriptionTimeout: num * 1000 })
+                }}
+                onBlur={async (e) => {
+                  let num = parseInt(e.target.value)
+                  if (isNaN(num)) num = 30
+                  if (num < 30) num = 30
+                  await patchAppConfig({ subscriptionTimeout: num * 1000 })
                 }}
               />
-              {index < pauseSSIDInput.length && (
-                <Button
-                  className="ml-2"
-                  size="sm"
-                  variant="flat"
-                  color="warning"
-                  onPress={() => setPauseSSIDInput(pauseSSIDInput.filter((_, i) => i !== index))}
-                >
-                  <MdDeleteForever className="text-lg" />
-                </Button>
-              )}
+              <span className="text-default-500">{t('common.seconds')}</span>
             </div>
-          )
-        })}
-      </div>
-      <SettingItem title={t('mihomo.disableDnsOnPauseSSID')} divider>
-        <Switch
-          size="sm"
-          isSelected={disableDnsOnPauseSSID}
-          onValueChange={(v) => {
-            patchAppConfig({ disableDnsOnPauseSSID: v })
-          }}
-        />
-      </SettingItem>
-      <SettingItem title={t('mihomo.ssidProfile.title')}>
-        {hasSsidProfileChanges() && (
-          <Button
-            size="sm"
-            color="primary"
-            onPress={() => handleSaveSsidProfileMap(ssidProfileEntriesInput)}
+          </SettingItem>
+          <SettingItem
+            title={t('mihomo.yamlMaxAliasCount')}
+            actions={
+              <SimpleTooltip content={t('mihomo.yamlMaxAliasCount.tooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
+                </Button>
+              </SimpleTooltip>
+            }
+            divider
           >
-            {t('common.confirm')}
-          </Button>
-        )}
-      </SettingItem>
-      <div className="flex flex-col items-stretch mt-2">
-        {[...ssidProfileEntriesInput, { ssid: '', profileId: '' }].map((entry, index) => {
-          return (
-            <div key={index} className="flex mb-2 gap-2">
-              <Input
+            <Input
+              size="sm"
+              className="w-25"
+              type="number"
+              min={-1}
+              value={yamlMaxAliasCountInput}
+              aria-label={t('mihomo.yamlMaxAliasCount')}
+              onValueChange={setYamlMaxAliasCountInput}
+              onBlur={async () => {
+                const value = yamlMaxAliasCountInput.trim()
+                const next = Number(value)
+                if (!value || !Number.isInteger(next) || next < -1) {
+                  setYamlMaxAliasCountInput(String(yamlMaxAliasCount))
+                  return
+                }
+                if (
+                  (next === -1 || next > DEFAULT_YAML_MAX_ALIAS_COUNT) &&
+                  !window.confirm(t('mihomo.yamlMaxAliasCount.warning'))
+                ) {
+                  setYamlMaxAliasCountInput(String(yamlMaxAliasCount))
+                  return
+                }
+                await patchAppConfig({ yamlMaxAliasCount: next })
+              }}
+            />
+          </SettingItem>
+        </SettingCard>
+      )}
+      {showTraffic && (
+        <SettingCard title="Delay Test & Connections">
+          <SettingItem title={t('mihomo.delayTest.url')} divider>
+            <Input
+              size="sm"
+              className="w-[155px] max-w-full"
+              value={url}
+              placeholder={t('mihomo.delayTest.urlPlaceholder')}
+              onValueChange={(v) => {
+                setUrl(v)
+                setUrlDebounce(v)
+              }}
+            ></Input>
+          </SettingItem>
+          <SettingItem title={t('mihomo.delayTest.concurrency')} divider>
+            <Input
+              type="number"
+              size="sm"
+              className="w-[155px] max-w-full"
+              value={delayTestConcurrency?.toString()}
+              placeholder={t('mihomo.delayTest.concurrencyPlaceholder')}
+              onValueChange={(v) => {
+                const num = parseInt(v, 10)
+                if (!Number.isFinite(num)) return
+                patchAppConfig({ delayTestConcurrency: num })
+              }}
+            />
+          </SettingItem>
+          <SettingItem title={t('mihomo.delayTest.timeout')}>
+            <Input
+              type="number"
+              size="sm"
+              className="w-[155px] max-w-full"
+              value={delayTestTimeout?.toString()}
+              placeholder={t('mihomo.delayTest.timeoutPlaceholder')}
+              onValueChange={(v) => {
+                const num = parseInt(v, 10)
+                if (!Number.isFinite(num)) return
+                patchAppConfig({ delayTestTimeout: num })
+              }}
+            />
+          </SettingItem>
+        </SettingCard>
+      )}
+      {showData && (
+        <SettingCard title="GitHub Gist & Encryption">
+          <SettingItem
+            title={t('mihomo.gist.title')}
+            actions={
+              <Button
+                title={t('mihomo.gist.copyUrl')}
+                isIconOnly
                 size="sm"
-                className="flex-1"
-                placeholder="SSID"
-                value={entry.ssid}
-                onValueChange={(v) => {
-                  if (index === ssidProfileEntriesInput.length) {
-                    setSsidProfileEntriesInput([
-                      ...ssidProfileEntriesInput,
-                      { ssid: v, profileId: '' }
-                    ])
-                  } else {
-                    setSsidProfileEntriesInput(
-                      ssidProfileEntriesInput.map((e, i) => (i === index ? { ...e, ssid: v } : e))
-                    )
-                  }
-                }}
-              />
-              <Select
-                classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-                className="flex-1"
-                size="sm"
-                aria-label={t('mihomo.ssidProfile.selectProfile')}
-                selectedKeys={entry.profileId ? new Set([entry.profileId]) : new Set()}
-                placeholder={t('mihomo.ssidProfile.selectProfile')}
-                disallowEmptySelection
-                onSelectionChange={(v) => {
-                  const profileId = v.currentKey || ''
-                  if (index === ssidProfileEntriesInput.length) {
-                    setSsidProfileEntriesInput([
-                      ...ssidProfileEntriesInput,
-                      { ssid: '', profileId }
-                    ])
-                  } else {
-                    setSsidProfileEntriesInput(
-                      ssidProfileEntriesInput.map((e, i) => (i === index ? { ...e, profileId } : e))
-                    )
+                variant="light"
+                onPress={async () => {
+                  try {
+                    const url = await getGistUrl()
+                    if (url !== '') {
+                      await navigator.clipboard.writeText(`${url}/raw/clash-party.yaml`)
+                    }
+                  } catch (e) {
+                    toast.error(String(e))
                   }
                 }}
               >
-                {profileItems.map((item) => (
-                  <SelectItem key={item.id}>{item.name}</SelectItem>
-                ))}
-              </Select>
-              {index < ssidProfileEntriesInput.length && (
-                <Button
-                  size="sm"
-                  variant="flat"
-                  color="warning"
-                  onPress={() =>
-                    setSsidProfileEntriesInput(
-                      ssidProfileEntriesInput.filter((_, i) => i !== index)
-                    )
-                  }
-                >
-                  <MdDeleteForever className="text-lg" />
+                <BiCopy className="text-lg" />
+              </Button>
+            }
+            divider
+          >
+            <Input
+              type="password"
+              size="sm"
+              className="w-[155px] max-w-full"
+              value={githubToken}
+              placeholder={t('mihomo.gist.token')}
+              onValueChange={(v) => {
+                patchAppConfig({ githubToken: v })
+              }}
+            />
+          </SettingItem>
+          <SettingItem
+            title={t('mihomo.gist.ageEncrypt')}
+            actions={
+              <SimpleTooltip content={t('mihomo.gist.ageEncryptTooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
                 </Button>
-              )}
+              </SimpleTooltip>
+            }
+            divider
+          >
+            <Switch
+              size="sm"
+              isSelected={gistAgeEncrypt}
+              onValueChange={(v) => {
+                patchAppConfig({ gistAgeEncrypt: v })
+              }}
+            />
+          </SettingItem>
+          <SettingItem title={t('mihomo.gist.ageRecipient')} divider>
+            <Input
+              size="sm"
+              className="w-[155px] max-w-full"
+              value={gistAgeRecipient}
+              placeholder={t('mihomo.gist.ageRecipientPlaceholder')}
+              isDisabled={!gistAgeEncrypt}
+              onValueChange={(v) => {
+                patchAppConfig({ gistAgeRecipient: v })
+              }}
+            />
+          </SettingItem>
+          <SettingItem title={t('mihomo.gist.ageKeys')} divider>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="flat"
+                isLoading={isGeneratingGistAgeKey}
+                startContent={<BiKey className="text-base" />}
+                onPress={handleGenerateGistAgeKeyPair}
+              >
+                {t('mihomo.gist.generateKeyPair')}
+              </Button>
+              <Button
+                size="sm"
+                variant="flat"
+                isDisabled={!gistAgeSecretKey}
+                isLoading={isExportingGistAgeKey}
+                startContent={<BiDownload className="text-base" />}
+                onPress={handleExportGistAgeSecretKey}
+              >
+                {t('mihomo.gist.exportPrivateKey')}
+              </Button>
+              <SimpleTooltip content={t('mihomo.gist.copyPrivateKey')}>
+                <Button
+                  aria-label={t('mihomo.gist.copyPrivateKey')}
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  isDisabled={!gistAgeSecretKey}
+                  onPress={handleCopyGistAgeSecretKey}
+                >
+                  <BiCopy className="text-lg" />
+                </Button>
+              </SimpleTooltip>
             </div>
-          )
-        })}
-      </div>
-      <SettingItem title={t('mihomo.ssidProfile.restore')}>
-        <Switch
-          size="sm"
-          isSelected={ssidProfileRestore}
-          onValueChange={(v) => {
-            patchAppConfig({ ssidProfileRestore: v })
-          }}
-        />
-      </SettingItem>
-    </SettingCard>
+          </SettingItem>
+        </SettingCard>
+      )}
+      {showApp && (
+        <SettingCard title="Proxy Display">
+          <SettingItem title={t('mihomo.proxyColumns.title')}>
+            <Select
+              classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
+              className="w-37.5"
+              size="sm"
+              selectedKeys={new Set([proxyCols])}
+              aria-label={t('mihomo.proxyColumns.title')}
+              disallowEmptySelection={true}
+              onSelectionChange={async (v) => {
+                await patchAppConfig({ proxyCols: v.currentKey as 'auto' | '1' | '2' | '3' | '4' })
+              }}
+            >
+              <SelectItem key="auto">{t('mihomo.proxyColumns.auto')}</SelectItem>
+              <SelectItem key="1">{t('mihomo.proxyColumns.one')}</SelectItem>
+              <SelectItem key="2">{t('mihomo.proxyColumns.two')}</SelectItem>
+              <SelectItem key="3">{t('mihomo.proxyColumns.three')}</SelectItem>
+              <SelectItem key="4">{t('mihomo.proxyColumns.four')}</SelectItem>
+            </Select>
+          </SettingItem>
+        </SettingCard>
+      )}
+      {showCore && (
+        <SettingCard title="Core Lifecycle">
+          {platform === 'win32' && (
+            <SettingItem title={t('mihomo.cpuPriority.title')} divider>
+              <Select
+                classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
+                className="w-37.5"
+                size="sm"
+                selectedKeys={new Set([mihomoCpuPriority])}
+                disallowEmptySelection={true}
+                onSelectionChange={async (v) => {
+                  try {
+                    await patchAppConfig({
+                      mihomoCpuPriority: v.currentKey as Priority
+                    })
+                    await restartCore()
+                  } catch (e) {
+                    toast.error(String(e))
+                  }
+                }}
+              >
+                <SelectItem key="PRIORITY_HIGHEST">{t('mihomo.cpuPriority.realtime')}</SelectItem>
+                <SelectItem key="PRIORITY_HIGH">{t('mihomo.cpuPriority.high')}</SelectItem>
+                <SelectItem key="PRIORITY_ABOVE_NORMAL">
+                  {t('mihomo.cpuPriority.aboveNormal')}
+                </SelectItem>
+                <SelectItem key="PRIORITY_NORMAL">{t('mihomo.cpuPriority.normal')}</SelectItem>
+                <SelectItem key="PRIORITY_BELOW_NORMAL">
+                  {t('mihomo.cpuPriority.belowNormal')}
+                </SelectItem>
+                <SelectItem key="PRIORITY_LOW">{t('mihomo.cpuPriority.low')}</SelectItem>
+              </Select>
+            </SettingItem>
+          )}
+          <SettingItem
+            title={t('mihomo.coreStartupMode.title')}
+            actions={
+              <SimpleTooltip content={t('mihomo.coreStartupMode.tooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
+                </Button>
+              </SimpleTooltip>
+            }
+            divider
+          >
+            <Select
+              classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
+              className="w-37.5"
+              size="sm"
+              selectedKeys={new Set([coreStartupMode])}
+              disallowEmptySelection={true}
+              onSelectionChange={async (v) => {
+                try {
+                  await patchAppConfig({ coreStartupMode: v.currentKey as 'log' | 'post-up' })
+                  await restartCore()
+                } catch (e) {
+                  toast.error(String(e))
+                }
+              }}
+            >
+              <SelectItem key="log">{t('mihomo.coreStartupMode.log')}</SelectItem>
+              <SelectItem key="post-up">{t('mihomo.coreStartupMode.postUp')}</SelectItem>
+            </Select>
+          </SettingItem>
+          <SettingItem
+            title={t('mihomo.workDir.title')}
+            actions={
+              <SimpleTooltip content={t('mihomo.workDir.tooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
+                </Button>
+              </SimpleTooltip>
+            }
+            divider
+          >
+            <Switch
+              size="sm"
+              isSelected={diffWorkDir}
+              onValueChange={async (v) => {
+                try {
+                  await patchAppConfig({ diffWorkDir: v })
+                  await restartCore()
+                } catch (e) {
+                  toast.error(String(e))
+                }
+              }}
+            />
+          </SettingItem>
+          <SettingItem
+            title={t('mihomo.testProfileOnStart')}
+            actions={
+              <SimpleTooltip content={t('mihomo.testProfileOnStartTooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
+                </Button>
+              </SimpleTooltip>
+            }
+          >
+            <Switch
+              size="sm"
+              isSelected={testProfileOnStart}
+              onValueChange={(v) => {
+                patchAppConfig({ testProfileOnStart: v })
+              }}
+            />
+          </SettingItem>
+        </SettingCard>
+      )}
+      {showTraffic && (
+        <SettingCard title="Connection & Reload Behavior">
+          <SettingItem
+            title={t('mihomo.hotReloadProfile.title')}
+            actions={
+              <SimpleTooltip content={t('mihomo.hotReloadProfile.tooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
+                </Button>
+              </SimpleTooltip>
+            }
+            divider
+          >
+            <Switch
+              size="sm"
+              isSelected={useHotReloadProfile}
+              onValueChange={(v) => {
+                patchAppConfig({ useHotReloadProfile: v })
+              }}
+            />
+          </SettingItem>
+
+          <SettingItem
+            title={t('mihomo.hotReloadProfile.autoCloseConnection')}
+            actions={
+              <SimpleTooltip content={t('mihomo.hotReloadProfile.autoCloseConnectionTooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
+                </Button>
+              </SimpleTooltip>
+            }
+            divider
+          >
+            <Switch
+              size="sm"
+              isDisabled={!useHotReloadProfile}
+              isSelected={hotReloadProfileAutoCloseConnection}
+              onValueChange={(v) => {
+                patchAppConfig({ hotReloadProfileAutoCloseConnection: v })
+              }}
+            />
+          </SettingItem>
+
+          <SettingItem title={t('mihomo.autoCloseConnection')} divider>
+            <Switch
+              size="sm"
+              isSelected={autoCloseConnection}
+              onValueChange={(v) => {
+                patchAppConfig({ autoCloseConnection: v })
+              }}
+            />
+          </SettingItem>
+          <SettingItem
+            title={t('mihomo.autoCloseConnectionOnlyGroup')}
+            actions={
+              <SimpleTooltip content={t('mihomo.autoCloseConnectionOnlyGroupTooltip')}>
+                <Button isIconOnly size="sm" variant="light">
+                  <IoIosHelpCircle className="text-lg" />
+                </Button>
+              </SimpleTooltip>
+            }
+          >
+            <Switch
+              size="sm"
+              isDisabled={!autoCloseConnection}
+              isSelected={autoCloseConnectionOnlyGroup}
+              onValueChange={(v) => {
+                patchAppConfig({ autoCloseConnectionOnlyGroup: v })
+              }}
+            />
+          </SettingItem>
+        </SettingCard>
+      )}
+      {showTraffic && (
+        <SettingCard title="Wi-Fi / SSID Automation">
+          <SettingItem title={t('mihomo.pauseSSID.title')}>
+            {pauseSSIDInput.join('') !== pauseSSID.join('') && (
+              <Button
+                size="sm"
+                color="primary"
+                onPress={() => {
+                  patchAppConfig({ pauseSSID: pauseSSIDInput })
+                }}
+              >
+                {t('common.confirm')}
+              </Button>
+            )}
+          </SettingItem>
+          <div className="flex flex-col items-stretch mt-2">
+            {[...pauseSSIDInput, ''].map((ssid, index) => {
+              return (
+                <div key={index} className="flex mb-2">
+                  <Input
+                    size="sm"
+                    fullWidth
+                    placeholder="SSID"
+                    value={ssid || ''}
+                    onValueChange={(v) => {
+                      if (index === pauseSSIDInput.length) {
+                        setPauseSSIDInput([...pauseSSIDInput, v])
+                      } else {
+                        setPauseSSIDInput(pauseSSIDInput.map((a, i) => (i === index ? v : a)))
+                      }
+                    }}
+                  />
+                  {index < pauseSSIDInput.length && (
+                    <Button
+                      className="ml-2"
+                      size="sm"
+                      variant="flat"
+                      color="warning"
+                      onPress={() =>
+                        setPauseSSIDInput(pauseSSIDInput.filter((_, i) => i !== index))
+                      }
+                    >
+                      <MdDeleteForever className="text-lg" />
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          <SettingItem title={t('mihomo.disableDnsOnPauseSSID')} divider>
+            <Switch
+              size="sm"
+              isSelected={disableDnsOnPauseSSID}
+              onValueChange={(v) => {
+                patchAppConfig({ disableDnsOnPauseSSID: v })
+              }}
+            />
+          </SettingItem>
+          <SettingItem title={t('mihomo.ssidProfile.title')}>
+            {hasSsidProfileChanges() && (
+              <Button
+                size="sm"
+                color="primary"
+                onPress={() => handleSaveSsidProfileMap(ssidProfileEntriesInput)}
+              >
+                {t('common.confirm')}
+              </Button>
+            )}
+          </SettingItem>
+          <div className="flex flex-col items-stretch mt-2">
+            {[...ssidProfileEntriesInput, { ssid: '', profileId: '' }].map((entry, index) => {
+              return (
+                <div key={index} className="flex mb-2 gap-2">
+                  <Input
+                    size="sm"
+                    className="flex-1"
+                    placeholder="SSID"
+                    value={entry.ssid}
+                    onValueChange={(v) => {
+                      if (index === ssidProfileEntriesInput.length) {
+                        setSsidProfileEntriesInput([
+                          ...ssidProfileEntriesInput,
+                          { ssid: v, profileId: '' }
+                        ])
+                      } else {
+                        setSsidProfileEntriesInput(
+                          ssidProfileEntriesInput.map((e, i) =>
+                            i === index ? { ...e, ssid: v } : e
+                          )
+                        )
+                      }
+                    }}
+                  />
+                  <Select
+                    classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
+                    className="flex-1"
+                    size="sm"
+                    aria-label={t('mihomo.ssidProfile.selectProfile')}
+                    selectedKeys={entry.profileId ? new Set([entry.profileId]) : new Set()}
+                    placeholder={t('mihomo.ssidProfile.selectProfile')}
+                    disallowEmptySelection
+                    onSelectionChange={(v) => {
+                      const profileId = v.currentKey || ''
+                      if (index === ssidProfileEntriesInput.length) {
+                        setSsidProfileEntriesInput([
+                          ...ssidProfileEntriesInput,
+                          { ssid: '', profileId }
+                        ])
+                      } else {
+                        setSsidProfileEntriesInput(
+                          ssidProfileEntriesInput.map((e, i) =>
+                            i === index ? { ...e, profileId } : e
+                          )
+                        )
+                      }
+                    }}
+                  >
+                    {profileItems.map((item) => (
+                      <SelectItem key={item.id}>{item.name}</SelectItem>
+                    ))}
+                  </Select>
+                  {index < ssidProfileEntriesInput.length && (
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      color="warning"
+                      onPress={() =>
+                        setSsidProfileEntriesInput(
+                          ssidProfileEntriesInput.filter((_, i) => i !== index)
+                        )
+                      }
+                    >
+                      <MdDeleteForever className="text-lg" />
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          <SettingItem title={t('mihomo.ssidProfile.restore')}>
+            <Switch
+              size="sm"
+              isSelected={ssidProfileRestore}
+              onValueChange={(v) => {
+                patchAppConfig({ ssidProfileRestore: v })
+              }}
+            />
+          </SettingItem>
+        </SettingCard>
+      )}
+    </>
   )
 }
 

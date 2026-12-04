@@ -1,4 +1,6 @@
-import { Button, Card, CardBody } from '@heroui/react'
+import { Card, CardBody } from '@heroui/react'
+import { Button } from '@renderer/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { MdEdit } from 'react-icons/md'
 import type { LocalObject } from '../../../../shared/local-config'
 import { getLocalNodeType } from '../../../../shared/local-node'
@@ -22,12 +24,12 @@ const NodeCard: React.FC<Props> = ({ node, onEdit, onDelete }) => {
       <CardBody className="h-14 w-full">
         <div className="flex h-full justify-between gap-3">
           <div className="flex min-w-0 h-full flex-col">
-            <div className="flex flex-5 items-center overflow-hidden text-ellipsis whitespace-nowrap leading-tight text-md">
+            <div className="flex flex-5 items-center overflow-hidden text-ellipsis whitespace-nowrap leading-tight text-sm font-medium">
               <span className="inline-block truncate" title={name}>
                 {name}
               </span>
             </div>
-            <div className="flex flex-3 items-center overflow-hidden text-ellipsis whitespace-nowrap text-[10px] leading-tight text-foreground-500">
+            <div className="flex flex-3 items-center overflow-hidden text-ellipsis whitespace-nowrap text-2xs leading-tight text-foreground-500">
               <span>{getLocalNodeType(type)?.label ?? type}</span>
               {address ? <span className="ml-1 truncate">{address}</span> : null}
             </div>
@@ -38,16 +40,19 @@ const NodeCard: React.FC<Props> = ({ node, onEdit, onDelete }) => {
             onPointerDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
           >
-            <Button
-              size="sm"
-              isIconOnly
-              variant="light"
-              title={`编辑节点 ${name}`}
-              aria-label={`编辑节点 ${name}`}
-              onPress={onEdit}
-            >
-              <MdEdit className="text-lg text-foreground-500" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`编辑节点 ${name}`}
+                  onClick={onEdit}
+                >
+                  <MdEdit className="size-4 text-muted-foreground" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{`编辑节点 ${name}`}</TooltipContent>
+            </Tooltip>
             <DeleteResourceButton label={`节点 ${name}`} onDelete={onDelete} />
           </div>
         </div>

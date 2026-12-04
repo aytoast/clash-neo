@@ -12,6 +12,7 @@ import type {
   TrafficUsageTrendPoint
 } from '../../../shared/trafficUsage'
 
+export type { TrafficUsageTimelineSession } from '../../../shared/trafficUsage'
 export type DataUsageType = TrafficUsageDimension
 export type AggregatedData = TrafficUsageAggregate
 
@@ -59,6 +60,15 @@ export async function getTrafficOverview(
     ...result,
     trend: fillTrend(result.trend, startTime, endTime, bucketSizeMs)
   }
+}
+
+export function getTrafficBreakdown(
+  groupBy: DataUsageType,
+  filters: Partial<Record<DataUsageType, string>>,
+  startTime: number,
+  endTime: number
+): Promise<AggregatedData[]> {
+  return breakdown({ groupBy, filters, startTime, endTime })
 }
 
 export function getSubStatsByHost(

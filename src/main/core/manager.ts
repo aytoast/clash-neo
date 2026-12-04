@@ -49,6 +49,11 @@ import {
   getAxios
 } from './mihomoApi'
 import { generateProfile, getRuntimeConfig } from './factory'
+import {
+  clearAppliedProfile,
+  currentAppliedGeneration,
+  recordAppliedProfile
+} from './applied-profile'
 import { syncControlDnsAfterApply, type DnsOverrideGuardResult } from './dnsOverrideGuard'
 import { syncSmartModelToTestDir } from './smartModel'
 import {
@@ -58,7 +63,6 @@ import {
 } from './permissions'
 import {
   cleanupSocketFile,
-  cleanupWindowsNamedPipes,
   validateWindowsPipeAccess,
   waitForCoreReady,
   verifyProcessOwner
@@ -511,6 +515,8 @@ interface CoreConfig {
   startupMode: CoreStartupMode
   startupHook?: CoreStartupHook
   dnsGuard: DnsOverrideGuardResult
+  runtimeProfile: Record<string, unknown>
+  writeVersion: number
 }
 
 function buildCoreEnv(safePath?: string, ageSecretKey?: string): NodeJS.ProcessEnv {
@@ -552,7 +558,7 @@ async function prepareCore(detached: boolean, skipStop = false): Promise<CoreCon
   await manageSmartOverride()
 
   // generateProfile 返回实际使用的 current
-  const { profileId: current, dnsGuard } = await generateProfile()
+  const { profileId: current, dnsGuard, runtimeProfile, writeVersion } = await generateProfile()
   const currentItem = await getProfileItem(current)
   if (isLocalProfile(currentItem)) {
     diffWorkDir = false
@@ -605,7 +611,9 @@ async function prepareCore(detached: boolean, skipStop = false): Promise<CoreCon
     detached,
     startupMode,
     startupHook,
-    dnsGuard
+    dnsGuard,
+    runtimeProfile,
+    writeVersion
   }
 }
 
@@ -686,6 +694,7 @@ function setupCoreListeners(
     startupSettled = true
     if (startupTimer) clearTimeout(startupTimer)
     if (child === proc) {
+      clearAppliedProfile()
       child = null
       proc.kill('SIGTERM')
       stopCoreProcessWatchdog(proc.pid)
@@ -728,6 +737,7 @@ function setupCoreListeners(
     stopCoreProcessWatchdog(proc.pid)
 
     if (child === proc) {
+      clearAppliedProfile()
       child = null
     }
 
@@ -808,16 +818,6 @@ function setupCoreListeners(
     if (isControllerError) {
       managerLogger.error('External controller listen error detected:', str)
 
-      if (process.platform === 'win32') {
-        managerLogger.info('Attempting Windows pipe cleanup and retry...')
-        try {
-          await cleanupWindowsNamedPipes(true)
-          await new Promise((r) => setTimeout(r, 2000))
-        } catch (cleanupError) {
-          managerLogger.error('Pipe cleanup failed:', cleanupError)
-        }
-      }
-
       rejectStartup(i18next.t('mihomo.error.externalControllerListenError'))
       return
     }
@@ -883,6 +883,7 @@ async function startCoreInternal(detached = false, skipStop = false): Promise<Co
   clearTailscaleAuthNotifications()
   directCoreLogLineBuffer = ''
   const config = await prepareCore(detached, skipStop)
+  const appliedGeneration = currentAppliedGeneration()
   ensureNotShuttingDown()
   const hookWaiter = config.startupHook ? createCoreHookWaiter(config.startupHook) : undefined
   const proc = spawnCoreProcess(config)
@@ -901,6 +902,7 @@ async function startCoreInternal(detached = false, skipStop = false): Promise<Co
   const readiness = new Promise<Promise<void>[]>((resolve, reject) => {
     setupCoreListeners(proc, config, hookWaiter, resolve, reject)
   }).then(async (value) => {
+    recordAppliedProfile(config.runtimeProfile, config.writeVersion, appliedGeneration)
     // API 就绪后同步本次 DNS 保护结果。
     try {
       await syncControlDnsAfterApply(config.dnsGuard)
@@ -976,6 +978,7 @@ function stopCoreProcessAndStreams(
   cancelStartup = true,
   keepWatchdog = false
 ): ChildProcess | null {
+  clearAppliedProfile()
   if (cancelStartup) {
     cancelActiveStartup?.(new Error('Core startup was cancelled by a stop request'))
     cancelActiveStartup = null

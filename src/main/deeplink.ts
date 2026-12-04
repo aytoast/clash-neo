@@ -24,11 +24,15 @@ export async function handleDeepLink(url: string): Promise<void> {
         if (!profileUrl) {
           throw new Error(i18next.t('profiles.error.urlParamMissing'))
         }
-        await addProfileItem({
-          type: 'remote',
-          name: profileName ?? undefined,
-          url: profileUrl
-        })
+        await addProfileItem(
+          {
+            type: 'remote',
+            name: profileName ?? undefined,
+            url: profileUrl,
+            useProxy: true
+          },
+          { mode: 'nodes' }
+        )
         mainWindow?.webContents.send('profileConfigUpdated')
         new Notification({ title: i18next.t('profiles.notification.importSuccess') }).show()
       } catch (e) {

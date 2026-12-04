@@ -43,8 +43,8 @@ const NodeFieldPicker: React.FC<Props> = ({ type, fields, hidden, onPick, onClos
       backdrop="blur"
       scrollBehavior="inside"
       classNames={{
-        backdrop: 'top-[48px]',
-        wrapper: 'top-[48px] h-[calc(100dvh-48px)]',
+        backdrop: 'top-[32px]',
+        wrapper: 'top-[32px] h-[calc(100dvh-32px)]',
         base: 'max-h-[calc(100dvh-112px)]'
       }}
       onClose={onClose}
@@ -73,7 +73,7 @@ const NodeFieldPicker: React.FC<Props> = ({ type, fields, hidden, onPick, onClos
                 >
                   <span className="flex min-w-0 flex-col items-start">
                     <span className="truncate text-sm">{entry.labels.join(' › ')}</span>
-                    <span className="truncate text-[10px] text-foreground-500">{entry.path}</span>
+                    <span className="truncate text-2xs text-foreground-500">{entry.path}</span>
                   </span>
                   <Chip size="sm" variant="flat" className="shrink-0">
                     {entry.field.kind}

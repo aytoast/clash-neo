@@ -111,12 +111,14 @@ const ProviderOptions: React.FC<Props> = ({
         classNames={{
           base: 'sticky top-0 z-20 w-full shrink-0 bg-content1',
           tabList: 'w-full gap-5 border-b border-divider p-0',
-          tab: 'h-10 w-auto px-0',
+          tab: 'h-9 w-auto px-0 text-xs font-medium',
           panel: 'px-0 pt-3 pb-1'
         }}
       >
         <Tab key="info" title="订阅信息">
-          <div className="flex flex-col gap-3">{children}</div>
+          <div className="flex flex-col gap-0.5 [&_h4]:text-xs [&_h4]:font-medium [&_h4]:text-default-600 [&_h4]:whitespace-normal [&_div[data-slot='input-wrapper']]:bg-content1 [&_div[data-slot='input-wrapper']]:border [&_div[data-slot='input-wrapper']]:border-divider [&_div[data-slot='input-wrapper']]:shadow-none [&_button[data-slot='trigger']]:bg-content1 [&_button[data-slot='trigger']]:border [&_button[data-slot='trigger']]:border-divider [&_button[data-slot='trigger']]:shadow-none">
+            {children}
+          </div>
         </Tab>
         {group && (
           <Tab key="filter" title="节点过滤">
@@ -281,7 +283,7 @@ const ProviderOptions: React.FC<Props> = ({
           <SettingItem
             title="添加字段"
             actions={
-              <span className="ml-2 hidden text-[10px] text-foreground-500 sm:inline">
+              <span className="ml-2 hidden text-2xs text-foreground-500 sm:inline">
                 未添加的字段不会写入配置
               </span>
             }

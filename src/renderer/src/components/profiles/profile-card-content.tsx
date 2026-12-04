@@ -1,4 +1,5 @@
-import { Button, CardBody, CardFooter, Chip, Progress } from '@heroui/react'
+import { Button, CardBody, CardFooter, Progress } from '@heroui/react'
+import { Badge } from '@renderer/components/ui/badge'
 import { calcPercent, calcTraffic } from '@renderer/utils/calc'
 import dayjs from '@renderer/utils/dayjs'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
@@ -33,7 +34,7 @@ const ProfileCardContent: React.FC<Props> = (props) => {
         <div className="flex justify-between h-8">
           <h3
             title={info?.name}
-            className={`text-ellipsis whitespace-nowrap overflow-hidden text-md font-bold leading-8 ${isCurrent ? 'text-primary-foreground' : 'text-foreground'}`}
+            className={`text-ellipsis whitespace-nowrap overflow-hidden text-sm font-semibold leading-8 ${isCurrent ? 'text-primary-foreground' : 'text-foreground'}`}
           >
             {info?.name}
           </h3>
@@ -79,13 +80,16 @@ const ProfileCardContent: React.FC<Props> = (props) => {
           >
             <div className="flex gap-1">
               {typeChip && (
-                <Chip
-                  size="sm"
-                  variant="bordered"
-                  className={`${isCurrent ? 'text-primary-foreground border-primary-foreground' : 'border-primary text-primary'}`}
+                <Badge
+                  variant="outline"
+                  className={
+                    isCurrent
+                      ? 'text-primary-foreground border-primary-foreground/50'
+                      : 'border-primary/40 text-primary'
+                  }
                 >
                   {typeChip}
-                </Chip>
+                </Badge>
               )}
             </div>
             {info.type === 'remote' && !extra && <small>{dayjs(info.updated).fromNow()}</small>}

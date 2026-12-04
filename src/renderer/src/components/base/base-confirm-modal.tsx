@@ -1,6 +1,7 @@
-import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button } from '@heroui/react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
+import BottomSheet from '@renderer/components/mobile/bottom-sheet'
+import { Button } from '@renderer/components/ui/button'
 
 interface Props {
   title: string
@@ -11,29 +12,42 @@ interface Props {
   cancelText?: string
   confirmText?: string
   isLoading?: boolean
+  confirmDisabled?: boolean
 }
 
 const BaseConfirmModal: React.FC<Props> = (props) => {
   const { t } = useTranslation()
-  const { title, content, onCancel, onConfirm, isOpen, cancelText, confirmText, isLoading } = props
+  const {
+    title,
+    content,
+    onCancel,
+    onConfirm,
+    isOpen,
+    cancelText,
+    confirmText,
+    isLoading,
+    confirmDisabled
+  } = props
 
   return (
-    <Modal backdrop="blur" classNames={{ backdrop: 'top-[48px]' }} hideCloseButton isOpen={isOpen}>
-      <ModalContent>
-        <ModalHeader className="flex app-drag">{title}</ModalHeader>
-        <ModalBody>
-          <p>{content}</p>
-        </ModalBody>
-        <ModalFooter>
-          <Button size="sm" variant="light" isDisabled={isLoading} onPress={onCancel}>
+    <BottomSheet open={isOpen} onClose={onCancel} title={title}>
+      <div className="space-y-3">
+        <p className="text-xs leading-relaxed text-default-600">{content}</p>
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="sm" variant="outline" disabled={isLoading} onClick={onCancel}>
             {cancelText ?? t('common.cancel')}
           </Button>
-          <Button size="sm" color="danger" isLoading={isLoading} onPress={onConfirm}>
-            {confirmText ?? t('common.confirm')}
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={isLoading || confirmDisabled}
+            onClick={onConfirm}
+          >
+            {isLoading ? '...' : (confirmText ?? t('common.confirm'))}
           </Button>
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
+        </div>
+      </div>
+    </BottomSheet>
   )
 }
 

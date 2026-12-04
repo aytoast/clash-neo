@@ -20,13 +20,22 @@ export function createConfigContext<T>(options: CreateConfigContextOptions<T>) {
 
   const Provider: React.FC<{ children: ReactNode }> = ({ children }) => {
     // 用箭头函数包一层，避免 SWR 把 key 字符串当作参数传给 fetcher（会让 force 参数恒为真）
-    const { data: config, mutate } = useSWR(swrKey, () => fetcher())
+    const { data: config, mutate } = useSWR(swrKey, () => fetcher(), {
+      revalidateOnFocus: true,
+      focusThrottleInterval: 5000,
+      refreshInterval: 30000
+    })
 
     useEffect(() => {
       const handler = (): void => {
         mutate()
       }
-      return window.electron.ipcRenderer.on(ipcEvent, handler)
+      const unsubConfig = window.electron.ipcRenderer.on(ipcEvent, handler)
+      const unsubFocused = window.electron.ipcRenderer.on('windowFocused', handler)
+      return () => {
+        unsubConfig()
+        unsubFocused()
+      }
     }, [mutate])
 
     return <Context.Provider value={{ config, mutate }}>{children}</Context.Provider>

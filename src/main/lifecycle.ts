@@ -5,7 +5,6 @@ import { existsSync } from 'fs'
 import { app, powerMonitor } from 'electron'
 import { stopCoreForExit, cleanupCoreWatcher } from './core/manager'
 import { primeAdminPrivilegesCache } from './core/admin'
-import { triggerSysProxy, disableSysProxySync } from './sys/sysproxy'
 import { closeTrafficUsage } from './traffic/recorder'
 import { exePath } from './utils/dirs'
 import { saveMainWindowState } from './window'
@@ -79,7 +78,6 @@ function isWindowsElevatedSync(): boolean | null {
 }
 
 export function setupAppLifecycle(): void {
-  let sysProxyDisabled = false
   let cleanupPromise: Promise<void> | null = null
 
   const withTimeout = async (promise: Promise<void>, timeout: number): Promise<void> => {
@@ -105,19 +103,7 @@ export function setupAppLifecycle(): void {
 
       cleanupCoreWatcher()
 
-      if (process.platform !== 'darwin') {
-        disableSysProxySync()
-        sysProxyDisabled = true
-      }
-
       const cleanupTasks: Promise<unknown>[] = [stopCoreForExit(), closeTrafficUsage()]
-      if (process.platform === 'darwin') {
-        cleanupTasks.push(
-          triggerSysProxy(false, { helperTimeout: 750, force: true }).then(() => {
-            sysProxyDisabled = true
-          })
-        )
-      }
 
       // Give core teardown enough headroom to actually kill the child. On
       // macOS releasing utun inside the kernel routinely takes 1-2s, and
@@ -159,14 +145,7 @@ export function setupAppLifecycle(): void {
   })
 
   // 唤醒后的恢复统一由 sys/resume.ts 的 initResumeRecovery() 处理：等网络回来后
-  // 按实际故障分别处置（内核失联则重启、TUN 网卡消失则重建、其余情况热重载配置），
-  // 并重新下发系统代理。此处不再单独注册监听器，否则多个 resume 处理器会互相叠加。
-
-  app.on('will-quit', () => {
-    if (!sysProxyDisabled) {
-      disableSysProxySync()
-    }
-  })
+  // 按实际故障分别处置（内核失联则重启、TUN 网卡消失则重建、其余情况热重载配置）。
 }
 
 export function getSystemLanguage(): 'zh-CN' | 'en-US' {

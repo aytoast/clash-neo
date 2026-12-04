@@ -64,10 +64,12 @@ interface IpcApi {
   patchAppConfig: (patch: Partial<IAppConfig>) => Promise<void>
   setControlDns: (enabled: boolean, confirmation?: string) => Promise<IControlDnsApplyResult>
   takeDnsOverrideAutoDisabledNotice: () => Promise<boolean>
+  setRoutingRulesDisabled: (disabled: boolean) => Promise<void>
   getControledMihomoConfig: (force?: boolean) => Promise<Partial<IMihomoConfig>>
   patchControledMihomoConfig: (patch: Partial<IMihomoConfig>) => Promise<void>
   resetAppConfig: () => Promise<void>
   // Profile
+  localSwitchNeedsDnsConfirm: (targetId: string) => Promise<boolean>
   getProfileConfig: (force?: boolean) => Promise<IProfileConfig>
   setProfileConfig: (config: IProfileConfig) => Promise<void>
   getCurrentProfileItem: () => Promise<IProfileItem>
@@ -164,6 +166,24 @@ interface IpcApi {
   exportLocalConfig: () => Promise<
     import('../../../shared/local-config').LocalPreview & { path?: string }
   >
+  exportUnifiedProxies: (
+    target: import('../../../main/local/proxy-format-converter').ProxyExportFormat
+  ) => Promise<{ path?: string; usedSavedSnapshot?: boolean }>
+  exportCurrentConfiguration: (format?: 'Clash' | 'sing-box') => Promise<{ path?: string }>
+  convertSourceContent: (
+    input: string,
+    target: import('../../../main/local/proxy-format-converter').ProxyExportFormat
+  ) => Promise<{ text: string; omittedConfig: string[] }>
+  getUnifiedProxyCatalog: () => Promise<import('../../../shared/proxy-catalog').UnifiedProxyCatalog>
+  getProxyTags: () => Promise<Record<string, string[]>>
+  setProxyTags: (tags: Record<string, string[]>) => Promise<void>
+  getProxyHealth: () => Promise<
+    Record<string, import('../../../shared/proxy-health').ProxyHealthInfo>
+  >
+  probeProxyHealth: (
+    proxyName: string
+  ) => Promise<import('../../../shared/proxy-health').ProxyHealthInfo>
+  refreshProxyLocations: () => Promise<{ checked: number; failed: number }>
   refreshLocalSource: (id: string) => Promise<import('../../../shared/local-config').LocalPreview>
   removeLocalSource: (id: string) => Promise<import('../../../shared/local-config').LocalPreview>
   getFilePath: (ext: string[], title?: string, filterName?: string) => Promise<string[] | undefined>
@@ -178,7 +198,6 @@ interface IpcApi {
   startMonitor: () => Promise<void>
   quitWithoutCore: () => Promise<void>
   // System
-  triggerSysProxy: (enable: boolean) => Promise<void>
   checkTunPermissions: () => Promise<boolean>
   grantTunPermissions: () => Promise<void>
   manualGrantCorePermition: () => Promise<void>
@@ -188,7 +207,6 @@ interface IpcApi {
   checkHighPrivilegeCore: () => Promise<boolean>
   showTunPermissionDialog: () => Promise<boolean>
   showErrorDialog: (title: string, message: string) => Promise<void>
-  openUWPTool: () => Promise<void>
   setupFirewall: () => Promise<void>
   getInterfaces: () => Promise<Record<string, NetworkInterfaceInfo[]>>
   setNativeTheme: (theme: 'system' | 'light' | 'dark') => Promise<void>
@@ -225,6 +243,9 @@ interface IpcApi {
   subStoreFrontendPort: () => Promise<number>
   subStoreSubs: () => Promise<ISubStoreSub[]>
   subStoreCollections: () => Promise<ISubStoreSub[]>
+  subStoreFiles: () => Promise<ISubStoreSub[]>
+  exportSubStoreFile: (name: string) => Promise<{ path?: string; downloadStarted?: boolean }>
+  convertSubStoreContent: (content: string, target: string) => Promise<string>
   // Theme
   resolveThemes: () => Promise<{ key: string; label: string; content: string }[]>
   fetchThemes: () => Promise<void>
@@ -240,6 +261,10 @@ interface IpcApi {
   showMainWindow: () => Promise<void>
   closeMainWindow: () => Promise<void>
   triggerMainWindow: () => Promise<void>
+  windowMinimize: () => Promise<void>
+  windowMaximize: () => Promise<void>
+  windowClose: () => Promise<void>
+  windowIsMaximized: () => Promise<boolean>
   showFloatingWindow: () => Promise<void>
   closeFloatingWindow: () => Promise<void>
   showContextMenu: () => Promise<void>
@@ -314,10 +339,12 @@ export const {
   patchAppConfig,
   setControlDns,
   takeDnsOverrideAutoDisabledNotice,
+  setRoutingRulesDisabled,
   getControledMihomoConfig,
   patchControledMihomoConfig,
   resetAppConfig,
   // Profile
+  localSwitchNeedsDnsConfirm,
   getProfileConfig,
   setProfileConfig,
   getCurrentProfileItem,
@@ -365,6 +392,15 @@ export const {
   previewLocalConfig,
   publishLocalConfig,
   exportLocalConfig,
+  exportUnifiedProxies,
+  exportCurrentConfiguration,
+  convertSourceContent,
+  getUnifiedProxyCatalog,
+  getProxyTags,
+  setProxyTags,
+  getProxyHealth,
+  probeProxyHealth,
+  refreshProxyLocations,
   refreshLocalSource,
   removeLocalSource,
   getFilePath,
@@ -379,7 +415,6 @@ export const {
   startMonitor,
   quitWithoutCore,
   // System
-  triggerSysProxy,
   checkTunPermissions,
   grantTunPermissions,
   manualGrantCorePermition,
@@ -389,7 +424,6 @@ export const {
   checkHighPrivilegeCore,
   showTunPermissionDialog,
   showErrorDialog,
-  openUWPTool,
   setupFirewall,
   getInterfaces,
   setNativeTheme,
@@ -420,6 +454,9 @@ export const {
   subStoreFrontendPort,
   subStoreSubs,
   subStoreCollections,
+  subStoreFiles,
+  exportSubStoreFile,
+  convertSubStoreContent,
   // Theme
   resolveThemes,
   fetchThemes,
@@ -435,6 +472,10 @@ export const {
   showMainWindow,
   closeMainWindow,
   triggerMainWindow,
+  windowMinimize,
+  windowMaximize,
+  windowClose,
+  windowIsMaximized,
   showFloatingWindow,
   closeFloatingWindow,
   showContextMenu,
@@ -500,8 +541,8 @@ export async function setTitleBarOverlay(overlay: TitleBarOverlayOptions): Promi
 }
 
 // updateTrayIconImmediate: 同步调用，不等待结果
-export function updateTrayIconImmediate(sysProxyEnabled: boolean, tunEnabled: boolean): void {
-  window.electron.ipcRenderer.invoke('updateTrayIconImmediate', sysProxyEnabled, tunEnabled)
+export function updateTrayIconImmediate(tunEnabled: boolean): void {
+  window.electron.ipcRenderer.invoke('updateTrayIconImmediate', tunEnabled)
 }
 
 export function getAppInfo(metadata: IMihomoConnectionDetail['metadata']): Promise<IAppInfo> {

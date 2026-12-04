@@ -292,11 +292,16 @@ class LegacyTrafficUsageDatabase {
     record: TrafficUsageRecord
   ): void {
     const current = aggregates.get(label)
+    const recordEnd = record.bucket + record.resolution
     if (current) {
       current.upload += record.upload
       current.download += record.download
       current.total += record.upload + record.download
       current.count += record.count
+      current.firstSeen =
+        current.firstSeen !== undefined ? Math.min(current.firstSeen, record.bucket) : record.bucket
+      current.lastSeen =
+        current.lastSeen !== undefined ? Math.max(current.lastSeen, recordEnd) : recordEnd
       return
     }
     if (aggregates.size >= TRAFFIC_USAGE_AGGREGATION_LIMIT) return
@@ -305,7 +310,9 @@ class LegacyTrafficUsageDatabase {
       upload: record.upload,
       download: record.download,
       total: record.upload + record.download,
-      count: record.count
+      count: record.count,
+      firstSeen: record.bucket,
+      lastSeen: recordEnd
     })
   }
 

@@ -1,11 +1,15 @@
 appId: party.mihomo.app
-productName: Clash Party
+productName: Clash Neo
 directories:
   buildResources: build
 files:
   - '!**/.vscode/*'
   - '!src/*'
   - '!aur/*'
+  - '!dist-preview*'
+  - '!dist-preview*/**'
+  - '!review'
+  - '!review/**'
   - '!images/*'
   - '!scripts/*'
   - '!extra/*'
@@ -21,23 +25,23 @@ extraResources:
   - from: './extra/'
     to: ''
 protocols:
-  name: 'Clash Party URI Scheme'
+  name: 'Clash Neo URI Scheme'
   schemes:
     - 'clash'
     - 'mihomo'
 fileAssociations:
   - ext: 'cpx'
-    name: 'Clash Party Plugin'
-    description: 'Clash Party airport plugin descriptor'
+    name: 'Clash Neo Plugin'
+    description: 'Clash Neo airport plugin descriptor'
     mimeType: 'application/x-clash-party-plugin'
     role: 'Viewer'
 win:
   target:
     - nsis
     - 7z
-  artifactName: clash-party-windows-${version}-${arch}-portable.${ext}
+  artifactName: clash-neo-windows-${version}-${arch}-portable.${ext}
 nsis:
-  artifactName: clash-party-windows-${version}-${arch}-setup.${ext}
+  artifactName: clash-neo-windows-${version}-${arch}-setup.${ext}
   uninstallDisplayName: ${productName}
   allowToChangeInstallationDirectory: true
   oneClick: false

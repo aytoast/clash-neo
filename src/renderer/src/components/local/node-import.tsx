@@ -1,4 +1,5 @@
-import { Button, Chip, Textarea } from '@heroui/react'
+import { Button, Textarea } from '@heroui/react'
+import { Badge } from '@renderer/components/ui/badge'
 import { toast } from '@renderer/components/base/toast'
 import { createLocalNodes } from '@renderer/utils/ipc'
 import { useState } from 'react'
@@ -75,9 +76,9 @@ const NodeImport: React.FC<Props> = ({ mode, onParsed, onImported }) => {
           <>
             <span className="text-sm">解析到 {batch.length} 个节点</span>
             {batch.map((node) => (
-              <Chip key={String(node.name)} size="sm" variant="flat">
+              <Badge key={String(node.name)} variant="secondary">
                 {String(node.name)}
-              </Chip>
+              </Badge>
             ))}
             <Button size="sm" color="primary" isLoading={saving} onPress={importBatch}>
               全部导入
@@ -86,7 +87,7 @@ const NodeImport: React.FC<Props> = ({ mode, onParsed, onImported }) => {
         )}
       </div>
       {errors.map((message) => (
-        <span key={message} className="text-[10px] text-danger">
+        <span key={message} className="text-2xs text-danger">
           {message}
         </span>
       ))}

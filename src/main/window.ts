@@ -4,6 +4,7 @@ import { BrowserWindow, Menu, screen, shell, type IpcMainEvent } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { getAppConfig } from './config'
+import { createActiveWindowRefreshController, refreshOnWindowFocus } from './core/focusRefresh'
 import { quitWithoutCore } from './core/manager'
 import { hideDockIcon, showDockIcon } from './resolve/tray'
 import { dataDir } from './utils/dirs'
@@ -19,8 +20,19 @@ interface WindowState {
   isMaximized?: boolean
 }
 
+const MOBILE_DEFAULT_WIDTH = 410
+const MOBILE_DEFAULT_HEIGHT = 780
+const MOBILE_MIN_WIDTH = 375
+const MOBILE_MAX_WIDTH = 460
+const MOBILE_MIN_HEIGHT = 640
+const MOBILE_MAX_HEIGHT = 960
+
+function clampBound(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
 // 内存态，最大化期间保留上次普通尺寸（#1954）。
-let windowState: WindowState = { width: 800, height: 600 }
+let windowState: WindowState = { width: MOBILE_DEFAULT_WIDTH, height: MOBILE_DEFAULT_HEIGHT }
 
 function windowStateFile(): string {
   return join(dataDir(), 'window-state.json')
@@ -40,17 +52,17 @@ function loadWindowState(): WindowState {
     const parsed = JSON.parse(readFileSync(windowStateFile(), 'utf-8')) as Partial<WindowState>
     if (isValidSize(parsed.width) && isValidSize(parsed.height)) {
       return {
-        width: parsed.width,
-        height: parsed.height,
+        width: clampBound(parsed.width, MOBILE_MIN_WIDTH, MOBILE_MAX_WIDTH),
+        height: clampBound(parsed.height, MOBILE_MIN_HEIGHT, MOBILE_MAX_HEIGHT),
         x: isValidCoord(parsed.x) ? parsed.x : undefined,
         y: isValidCoord(parsed.y) ? parsed.y : undefined,
-        isMaximized: parsed.isMaximized === true
+        isMaximized: false
       }
     }
   } catch {
     // 缺失/损坏，回退默认
   }
-  return { width: 800, height: 600 }
+  return { width: MOBILE_DEFAULT_WIDTH, height: MOBILE_DEFAULT_HEIGHT }
 }
 
 function isNormalWindow(window: BrowserWindow): boolean {
@@ -190,21 +202,21 @@ async function createWindowInternal(): Promise<void> {
 
   Menu.setApplicationMenu(null)
   mainWindow = new BrowserWindow({
-    minWidth: 800,
-    minHeight: 600,
+    minWidth: MOBILE_MIN_WIDTH,
+    maxWidth: MOBILE_MAX_WIDTH,
+    minHeight: MOBILE_MIN_HEIGHT,
+    maxHeight: MOBILE_MAX_HEIGHT,
     width: savedState.width,
     height: savedState.height,
     x: savedState.x,
     y: savedState.y,
-    show: false,
+    show: is.dev ? true : false,
     frame: useWindowFrame,
+    resizable: false,
+    maximizable: false,
     fullscreenable: false,
     titleBarStyle: useWindowFrame ? 'default' : 'hidden',
-    titleBarOverlay: useWindowFrame
-      ? false
-      : {
-          height: 47
-        },
+    titleBarOverlay: false,
     autoHideMenuBar: true,
     // Win 显式指定 icon，避免异常/恢复路径下任务栏与窗口图标依赖默认 exe
     ...(process.platform === 'linux' || process.platform === 'win32' ? { icon: icon } : {}),
@@ -216,11 +228,7 @@ async function createWindowInternal(): Promise<void> {
     }
   })
 
-  if (savedState.isMaximized && !silentStart) {
-    mainWindow.maximize()
-  }
-
-  setupWindowEvents(mainWindow)
+  const activeRefresh = setupWindowEvents(mainWindow)
 
   if (is.dev) {
     mainWindow.webContents.openDevTools()
@@ -252,9 +260,13 @@ async function createWindowInternal(): Promise<void> {
     mainWindow.show()
     mainWindow.focusOnWebView()
   }
+
+  if (mainWindow.isVisible() && mainWindow.isFocused()) {
+    activeRefresh.start()
+  }
 }
 
-function setupWindowEvents(window: BrowserWindow): void {
+function setupWindowEvents(window: BrowserWindow): { start: () => void; stop: () => void } {
   // renderer 崩溃时外壳仍在（isDestroyed() 为 false）、did-fail-load 不触发，会白屏；销毁并按需重建
   window.webContents.on('render-process-gone', (_event, details) => {
     mainWindowLogger.error('Main window render process gone', details.reason).catch(() => {})
@@ -295,12 +307,46 @@ function setupWindowEvents(window: BrowserWindow): void {
     }
   })
 
+  window.on('maximize', () => {
+    window.webContents.send('windowMaximizedState', true)
+  })
+
+  window.on('unmaximize', () => {
+    window.webContents.send('windowMaximizedState', false)
+  })
+
   window.webContents.on('unresponsive', () => {
     mainWindowLogger.error('Main window unresponsive').catch(() => {})
   })
 
+  const activeRefresh = createActiveWindowRefreshController({
+    trigger: refreshOnWindowFocus,
+    isActive: () =>
+      Boolean(
+        initialRendererReady && !window.isDestroyed() && window.isVisible() && window.isFocused()
+      )
+  })
+
   window.on('show', () => {
     showDockIcon()
+    if (window.isFocused()) activeRefresh.start()
+  })
+
+  window.on('focus', () => {
+    if (!initialRendererReady) return
+    activeRefresh.start()
+  })
+
+  window.on('blur', () => {
+    activeRefresh.stop()
+  })
+
+  window.on('hide', () => {
+    activeRefresh.stop()
+  })
+
+  window.on('minimize', () => {
+    activeRefresh.stop()
   })
 
   window.on('close', async (event) => {
@@ -327,6 +373,7 @@ function setupWindowEvents(window: BrowserWindow): void {
   })
 
   window.on('closed', () => {
+    activeRefresh.stop()
     if (mainWindow === window) {
       mainWindow = null
     }
@@ -344,6 +391,8 @@ function setupWindowEvents(window: BrowserWindow): void {
     }
     return { action: 'deny' }
   })
+
+  return activeRefresh
 }
 
 function scheduleQuitWithoutCore(

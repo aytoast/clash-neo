@@ -5,14 +5,14 @@ import { promisify } from 'util'
 import path from 'path'
 import { app, dialog } from 'electron'
 import {
-  startPacServer,
   startSubStoreBackendServer,
   startSubStoreFrontendServer,
   subStorePort,
   subStoreFrontendPort
 } from '../resolve/server'
-import { triggerSysProxy } from '../sys/sysproxy'
+import { clearLegacySystemProxy } from '../sys/legacy-cleanup'
 import {
+  consumeLegacySysProxyCleanupNeeded,
   getAppConfig,
   getControledMihomoConfig,
   patchAppConfig,
@@ -428,7 +428,7 @@ async function migrateLocalMode(): Promise<void> {
   const { getLocalState } = await import('../local/store')
   const { inheritLocalGeneralSettings, inheritLocalSources } = await import('../local/service')
   const state = await getLocalState()
-  const hasContent = state.revision > 0 || state.draft.sources.length > 0
+  const hasContent = state.draft.sources.length > 0 || state.published.sources.length > 0
   let config = await getProfileConfig(true)
   const hasLocal = config.items.some(
     (item) => item.id === LOCAL_PROFILE_ID || item.id === LEGACY_SIMPLE_PROFILE_ID
@@ -520,24 +520,19 @@ export async function ensureRuntimeFiles(): Promise<void> {
 }
 
 export async function init(): Promise<void> {
-  const { sysProxy } = await getAppConfig()
+  await getAppConfig()
 
   initResumeRecovery()
 
   const initTasks: Promise<void>[] = [ensureRuntimeFiles(), startSSIDCheck()]
 
-  initTasks.push(
-    (async (): Promise<void> => {
-      try {
-        if (sysProxy.enable) {
-          await startPacServer()
-        }
-        await triggerSysProxy(sysProxy.enable)
-      } catch {
-        // ignore
-      }
-    })()
-  )
+  if (consumeLegacySysProxyCleanupNeeded()) {
+    initTasks.push(
+      clearLegacySystemProxy().catch(() => {
+        // ignore cleanup failures
+      })
+    )
+  }
 
   await Promise.all(initTasks)
   initDeeplink()

@@ -1,13 +1,4 @@
-import {
-  Button,
-  Card,
-  CardBody,
-  Modal,
-  ModalBody,
-  ModalContent,
-  ModalFooter,
-  ModalHeader
-} from '@heroui/react'
+import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@heroui/react'
 import React, { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -168,7 +159,7 @@ const TrayIconCropModal: React.FC<Props> = (props) => {
   return (
     <Modal
       backdrop="blur"
-      classNames={{ backdrop: 'top-[48px]' }}
+      classNames={{ backdrop: 'top-[32px]' }}
       hideCloseButton
       isOpen={true}
       onOpenChange={onCancel}
@@ -176,51 +167,46 @@ const TrayIconCropModal: React.FC<Props> = (props) => {
       <ModalContent className="w-fit max-w-[calc(100vw-64px)] overflow-visible bg-default-100">
         <ModalHeader className="flex app-drag">{t('settings.cropTrayIcon')}</ModalHeader>
         <ModalBody className="overflow-visible">
-          <Card
-            shadow="none"
-            className="w-fit overflow-visible rounded-none border-none bg-default-100"
-          >
-            <CardBody className="items-center overflow-visible p-2">
-              <div
-                ref={wrapperRef}
-                className="relative inline-block max-h-[60vh] max-w-[calc(100vw-176px)] touch-none select-none overflow-visible rounded-none bg-default-100"
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
-                onPointerCancel={handlePointerUp}
-              >
-                <img
-                  ref={imageRef}
-                  src={imageDataURL}
-                  className="block max-h-[60vh] max-w-[calc(100vw-176px)] rounded-none object-contain"
-                  draggable={false}
-                  onLoad={handleImageLoad}
-                />
-                {cropStyle && (
-                  <>
-                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                      <div
-                        className="absolute rounded-none shadow-[0_0_0_9999px_rgba(0,0,0,0.34)]"
-                        style={cropStyle}
-                      />
-                    </div>
+          <div className="flex items-center justify-center overflow-visible p-2">
+            <div
+              ref={wrapperRef}
+              className="relative inline-block max-h-[60vh] max-w-[calc(100vw-176px)] touch-none select-none overflow-visible rounded-none bg-default-100"
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+            >
+              <img
+                ref={imageRef}
+                src={imageDataURL}
+                className="block max-h-[60vh] max-w-[calc(100vw-176px)] rounded-none object-contain"
+                draggable={false}
+                onLoad={handleImageLoad}
+              />
+              {cropStyle && (
+                <>
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden">
                     <div
-                      className="absolute cursor-move rounded-none border-2 border-primary ring-1 ring-background/80"
+                      className="absolute rounded-none shadow-[0_0_0_9999px_rgba(0,0,0,0.34)]"
                       style={cropStyle}
-                      onPointerDown={(e) => handlePointerDown(e, 'move')}
-                    >
-                      <div
-                        className="absolute bottom-0 right-0 h-4 w-4 translate-x-1/2 translate-y-1/2 cursor-nwse-resize rounded-full border-2 border-background bg-primary shadow-small"
-                        onPointerDown={(e) => {
-                          e.stopPropagation()
-                          handlePointerDown(e, 'resize')
-                        }}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            </CardBody>
-          </Card>
+                    />
+                  </div>
+                  <div
+                    className="absolute cursor-move rounded-none border-2 border-primary ring-1 ring-background/80"
+                    style={cropStyle}
+                    onPointerDown={(e) => handlePointerDown(e, 'move')}
+                  >
+                    <div
+                      className="absolute bottom-0 right-0 h-4 w-4 translate-x-1/2 translate-y-1/2 cursor-nwse-resize rounded-full border-2 border-background bg-primary shadow-small"
+                      onPointerDown={(e) => {
+                        e.stopPropagation()
+                        handlePointerDown(e, 'resize')
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </ModalBody>
         <ModalFooter>
           <Button size="sm" variant="light" onPress={onCancel}>

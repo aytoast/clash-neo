@@ -14,11 +14,18 @@ import { normalizeYamlMaxAliasCount } from '../../shared/appConfig'
 
 let appConfig: IAppConfig // config.yaml
 let legacyOperationMode: unknown
+let legacySysProxyCleanupPending = false
 const appConfigWriteQueue = new WriteQueue()
 const appConfigListeners = new Set<(config: IAppConfig) => void>()
 
 export function getLegacyOperationMode(): unknown {
   return legacyOperationMode
+}
+
+export function consumeLegacySysProxyCleanupNeeded(): boolean {
+  const needed = legacySysProxyCleanupPending
+  legacySysProxyCleanupPending = false
+  return needed
 }
 
 function notifyAppConfigListeners(): void {
@@ -40,13 +47,28 @@ export async function getAppConfig(force = false): Promise<IAppConfig> {
     await appConfigWriteQueue.run(async () => {
       const data = await readFile(appConfigPath(), 'utf-8')
       const parsedConfig = parse(data)
-      if (parsedConfig && typeof parsedConfig === 'object' && legacyOperationMode === undefined) {
-        legacyOperationMode = (parsedConfig as Record<string, unknown>).operationMode ?? null
+      if (parsedConfig && typeof parsedConfig === 'object') {
+        const legacyParsed = parsedConfig as Record<string, unknown>
+        if (legacyOperationMode === undefined) {
+          legacyOperationMode = legacyParsed.operationMode ?? null
+        }
+        if (Object.prototype.hasOwnProperty.call(legacyParsed, 'sysProxy')) {
+          legacySysProxyCleanupPending = true
+        }
       }
       const mergedConfig = deepMerge(cloneDefaultConfig(), parsedConfig || {})
       const legacy = mergedConfig as unknown as Record<string, unknown>
       delete legacy.operationMode
       delete legacy.modeSelected
+      delete legacy.sysProxy
+      delete legacy.sysproxyCardStatus
+      delete legacy.triggerSysProxyShortcut
+      delete legacy.directModeShortcut
+      delete legacy.ruleModeShortcut
+      delete legacy.globalModeShortcut
+      if (mergedConfig.customTrayIcons && 'sysProxy' in mergedConfig.customTrayIcons) {
+        delete (mergedConfig.customTrayIcons as Record<string, unknown>).sysProxy
+      }
       mergedConfig.maxLogFileSize = normalizeMaxLogFileSizeMB(mergedConfig.maxLogFileSize)
       mergedConfig.yamlMaxAliasCount = normalizeYamlMaxAliasCount(mergedConfig.yamlMaxAliasCount)
       if (JSON.stringify(mergedConfig) !== JSON.stringify(parsedConfig)) {

@@ -16,7 +16,11 @@ import {
   DEFAULT_USE_NAMESERVER_POLICY
 } from '../../../shared/appConfig'
 
-const DNS: React.FC = () => {
+interface DnsProps {
+  embedded?: boolean
+}
+
+const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
   const { t } = useTranslation()
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
   const { appConfig, patchAppConfig } = useAppConfig()
@@ -184,58 +188,60 @@ const DNS: React.FC = () => {
     }
   }
 
-  return (
-    <BasePage
-      title={t('dns.title')}
-      header={
-        changed && (
-          <Button
-            size="sm"
-            className="app-nodrag"
-            color="primary"
-            onPress={() => {
-              const dnsConfig = {
-                enable: values.enable,
-                ipv6: values.ipv6,
-                'fake-ip-range': values.fakeIPRange,
-                'fake-ip-filter': values.fakeIPFilter,
-                'fake-ip-filter-mode': values.fakeIPFilterMode,
-                'enhanced-mode': values.enhancedMode,
-                'use-hosts': values.useHosts,
-                'use-system-hosts': values.useSystemHosts,
-                'respect-rules': values.respectRules,
-                'default-nameserver': values.defaultNameserver,
-                nameserver: values.nameserver,
-                'proxy-server-nameserver': values.proxyServerNameserver,
-                'direct-nameserver': values.directNameserver,
-                fallback: values.fallback,
-                'fallback-filter': {
-                  ...(values.fallbackGeoip ? { geoip: values.fallbackGeoip } : {}),
-                  'geoip-code': values.fallbackGeoipCode,
-                  ipcidr: values.fallbackIpcidr,
-                  domain: values.fallbackDomain
-                }
-              }
-              if (values.useNameserverPolicy) {
-                dnsConfig['nameserver-policy'] = Object.fromEntries(
-                  values.nameserverPolicy.map(({ domain, value }) => [domain, value])
-                )
-              }
-              const result = {
-                dns: dnsConfig,
-                hosts: values.useHosts
-                  ? Object.fromEntries(values.hosts.map(({ domain, value }) => [domain, value]))
-                  : {}
-              }
-              onSave(result)
-            }}
-          >
-            {isLocalActive || controlDns ? t('common.save') : t('dns.saveOnly')}
-          </Button>
-        )
-      }
+  const saveButton = changed ? (
+    <Button
+      size="sm"
+      className="app-nodrag"
+      color="primary"
+      onPress={() => {
+        const dnsConfig = {
+          enable: values.enable,
+          ipv6: values.ipv6,
+          'fake-ip-range': values.fakeIPRange,
+          'fake-ip-filter': values.fakeIPFilter,
+          'fake-ip-filter-mode': values.fakeIPFilterMode,
+          'enhanced-mode': values.enhancedMode,
+          'use-hosts': values.useHosts,
+          'use-system-hosts': values.useSystemHosts,
+          'respect-rules': values.respectRules,
+          'default-nameserver': values.defaultNameserver,
+          nameserver: values.nameserver,
+          'proxy-server-nameserver': values.proxyServerNameserver,
+          'direct-nameserver': values.directNameserver,
+          fallback: values.fallback,
+          'fallback-filter': {
+            ...(values.fallbackGeoip ? { geoip: values.fallbackGeoip } : {}),
+            'geoip-code': values.fallbackGeoipCode,
+            ipcidr: values.fallbackIpcidr,
+            domain: values.fallbackDomain
+          }
+        }
+        if (values.useNameserverPolicy) {
+          dnsConfig['nameserver-policy'] = Object.fromEntries(
+            values.nameserverPolicy.map(({ domain, value }) => [domain, value])
+          )
+        }
+        const result = {
+          dns: dnsConfig,
+          hosts: values.useHosts
+            ? Object.fromEntries(values.hosts.map(({ domain, value }) => [domain, value]))
+            : {}
+        }
+        onSave(result)
+      }}
     >
-      <SettingCard>
+      {isLocalActive || controlDns ? t('common.save') : t('dns.saveOnly')}
+    </Button>
+  ) : null
+
+  const content = (
+    <div className={embedded ? 'w-full flex flex-col gap-4' : 'mobile-page flex flex-col gap-4'}>
+      {embedded && saveButton && (
+        <div className="flex justify-end sticky top-0 z-10 bg-background/90 backdrop-blur-sm py-2 border-b border-divider/60">
+          {saveButton}
+        </div>
+      )}
+      <SettingCard title={t('dns.title')}>
         {!isLocalActive && (
           <SettingItem title={t('dns.enable')} divider>
             <Switch
@@ -276,7 +282,7 @@ const DNS: React.FC = () => {
             <SettingItem title={t('dns.fakeIp.range')} divider>
               <Input
                 size="sm"
-                className="w-[50%]"
+                className="w-[155px] max-w-full"
                 value={values.fakeIPRange}
                 placeholder={t('dns.fakeIp.rangePlaceholder')}
                 onValueChange={(v) => {
@@ -299,8 +305,10 @@ const DNS: React.FC = () => {
                 <Tab key="rule" title={t('dns.fakeIp.filterMode.rule')} />
               </Tabs>
             </SettingItem>
-            <div className="flex flex-col items-stretch">
-              <h3>{t('dns.fakeIp.filter')}</h3>
+            <div className="flex flex-col items-stretch pt-2">
+              <h3 className="text-xs font-normal text-foreground/85 leading-5">
+                {t('dns.fakeIp.filter')}
+              </h3>
               {renderListInputs(
                 'fakeIPFilter',
                 values.fakeIPFilterMode === 'rule'
@@ -330,23 +338,31 @@ const DNS: React.FC = () => {
           />
         </SettingItem>
 
-        <div className="flex flex-col items-stretch">
-          <h3>{t('dns.defaultNameserver')} (default-nameserver)</h3>
+        <div className="flex flex-col items-stretch pt-2">
+          <h3 className="text-xs font-normal text-foreground/85 leading-5">
+            {t('dns.defaultNameserver')} (default-nameserver)
+          </h3>
           {renderListInputs('defaultNameserver', t('dns.defaultNameserverPlaceholder'))}
         </div>
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3>{t('dns.proxyServerNameserver')} (proxy-server-nameserver)</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5">
+            {t('dns.proxyServerNameserver')} (proxy-server-nameserver)
+          </h3>
           {renderListInputs('proxyServerNameserver', t('dns.proxyServerNameserverPlaceholder'))}
         </div>
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3>{t('dns.nameserver')} (nameserver)</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5">
+            {t('dns.nameserver')} (nameserver)
+          </h3>
           {renderListInputs('nameserver', t('dns.nameserverPlaceholder'))}
         </div>
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3>{t('dns.directNameserver')} (direct-nameserver)</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5">
+            {t('dns.directNameserver')} (direct-nameserver)
+          </h3>
           {renderListInputs('directNameserver', t('dns.directNameserverPlaceholder'))}
         </div>
         <Divider className="my-2" />
@@ -362,7 +378,9 @@ const DNS: React.FC = () => {
         {values.useNameserverPolicy && (
           <div className="flex flex-col items-stretch">
             <div className="flex flex-col items-stretch">
-              <h3 className="mb-2">{t('dns.nameserverPolicy.list')}</h3>
+              <h3 className="text-xs font-normal text-foreground/85 leading-5 mb-2">
+                {t('dns.nameserverPolicy.list')}
+              </h3>
               {[...values.nameserverPolicy, { domain: '', value: '' }].map(
                 ({ domain, value }, index) => (
                   <div key={index} className="flex mb-2">
@@ -431,7 +449,9 @@ const DNS: React.FC = () => {
         </SettingItem>
         {values.useHosts && (
           <div className="flex flex-col items-stretch">
-            <h3 className="mb-2">{t('dns.customHosts.list')}</h3>
+            <h3 className="text-xs font-normal text-foreground/85 leading-5 mb-2">
+              {t('dns.customHosts.list')}
+            </h3>
             {[...values.hosts, { domain: '', value: '' }].map(({ domain, value }, index) => (
               <div key={index} className="flex mb-2">
                 <div className="flex-4">
@@ -477,7 +497,7 @@ const DNS: React.FC = () => {
         )}
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3>{t('dns.fallback')}</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5">{t('dns.fallback')}</h3>
           {renderListInputs('fallback', t('dns.fallbackPlaceholder'))}
         </div>
       </SettingCard>
@@ -503,15 +523,27 @@ const DNS: React.FC = () => {
           />
         </SettingItem>
         <div className="flex flex-col items-stretch">
-          <h3>{t('dns.fallbackFilter.ipcidr')}</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5">
+            {t('dns.fallbackFilter.ipcidr')}
+          </h3>
           {renderListInputs('fallbackIpcidr', t('dns.fallbackFilter.ipcidrPlaceholder'))}
         </div>
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3>{t('dns.fallbackFilter.domain')}</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5">
+            {t('dns.fallbackFilter.domain')}
+          </h3>
           {renderListInputs('fallbackDomain', t('dns.fallbackFilter.domainPlaceholder'))}
         </div>
       </SettingCard>
+    </div>
+  )
+
+  return embedded ? (
+    content
+  ) : (
+    <BasePage title={t('dns.title')} header={saveButton}>
+      {content}
     </BasePage>
   )
 }

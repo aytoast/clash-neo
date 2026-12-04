@@ -1,5 +1,7 @@
 out
 dist
+dist-preview*
+/review
 .claude
 pnpm-lock.yaml
 LICENSE.md

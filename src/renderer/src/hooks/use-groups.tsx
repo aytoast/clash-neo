@@ -21,8 +21,9 @@ export const GroupsProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       errorRetryCount: 10,
       refreshInterval: 30000,
       dedupingInterval: 5000,
+      focusThrottleInterval: 5000,
       keepPreviousData: true,
-      revalidateOnFocus: false
+      revalidateOnFocus: true
     }
   )
 
@@ -32,9 +33,11 @@ export const GroupsProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
     const unsubscribeGroups = window.electron.ipcRenderer.on('groupsUpdated', handler)
     const unsubscribeCoreStarted = window.electron.ipcRenderer.on('core-started', handler)
+    const unsubscribeFocused = window.electron.ipcRenderer.on('windowFocused', handler)
     return () => {
       unsubscribeGroups()
       unsubscribeCoreStarted()
+      unsubscribeFocused()
     }
   }, [mutate])
 

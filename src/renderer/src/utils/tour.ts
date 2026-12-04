@@ -36,15 +36,6 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: '.sysproxy-card',
-        popover: {
-          title: t('guide.card.title'),
-          description: t('guide.card.description'),
-          side: 'right',
-          align: 'start'
-        }
-      },
-      {
         element: '.main',
         popover: {
           title: t('guide.main.title'),
@@ -54,7 +45,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: '.profile-card',
+        element: "[data-tour='profiles'], .profile-card",
         popover: {
           title: t('guide.profile.title'),
           description: t('guide.profile.description'),
@@ -96,31 +87,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: '.sysproxy-card',
-        popover: {
-          title: t('guide.sysproxy.title'),
-          description: t('guide.sysproxy.description'),
-          side: 'right',
-          align: 'start',
-          onNextClick: async (): Promise<void> => {
-            navigate('/sysproxy')
-            setTimeout(() => {
-              driverInstance?.moveNext()
-            }, 0)
-          }
-        }
-      },
-      {
-        element: '.sysproxy-settings',
-        popover: {
-          title: t('guide.sysproxySetting.title'),
-          description: t('guide.sysproxySetting.description'),
-          side: 'top',
-          align: 'start'
-        }
-      },
-      {
-        element: '.tun-card',
+        element: "[data-tour='tun'], .tun-card",
         popover: {
           title: t('guide.tun.title'),
           description: t('guide.tun.description'),
@@ -144,7 +111,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: '.override-card',
+        element: "[data-tour='overrides'], .override-card",
         popover: {
           title: t('guide.override.title'),
           description: t('guide.override.description'),
@@ -153,7 +120,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: '.dns-card',
+        element: "[data-tour='dns'], .dns-card",
         popover: {
           title: t('guide.dns.title'),
           description: t('guide.dns.description'),

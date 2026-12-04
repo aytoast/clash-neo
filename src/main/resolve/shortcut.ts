@@ -1,12 +1,6 @@
 import { app, globalShortcut, ipcMain, Notification } from 'electron'
 import { mainWindow, triggerMainWindow } from '../window'
-import {
-  getAppConfig,
-  getControledMihomoConfig,
-  patchAppConfig,
-  patchControledMihomoConfig
-} from '../config'
-import { triggerSysProxy } from '../sys/sysproxy'
+import { getAppConfig, getControledMihomoConfig, patchControledMihomoConfig } from '../config'
 import { quitWithoutCore } from '../core/manager'
 import i18next from '../../shared/i18n'
 import { floatingWindow, triggerFloatingWindow } from './floatingWindow'
@@ -34,31 +28,6 @@ export async function registerShortcut(
         await triggerFloatingWindow()
       })
     }
-    case 'triggerSysProxyShortcut': {
-      return globalShortcut.register(newShortcut, async () => {
-        const {
-          sysProxy: { enable }
-        } = await getAppConfig()
-        try {
-          await triggerSysProxy(!enable)
-          await patchAppConfig({ sysProxy: { enable: !enable } })
-          new Notification({
-            title: i18next.t(
-              !enable
-                ? 'common.notification.systemProxyEnabled'
-                : 'common.notification.systemProxyDisabled'
-            )
-          }).show()
-          mainWindow?.webContents.send('appConfigUpdated')
-          floatingWindow?.webContents.send('appConfigUpdated')
-        } catch {
-          // ignore
-        } finally {
-          ipcMain.emit('updateTrayMenu')
-          await updateTrayIcon()
-        }
-      })
-    }
     case 'triggerTunShortcut': {
       return globalShortcut.register(newShortcut, async () => {
         const { tun } = await getControledMihomoConfig()
@@ -82,39 +51,6 @@ export async function registerShortcut(
           ipcMain.emit('updateTrayMenu')
           await updateTrayIcon()
         }
-      })
-    }
-    case 'ruleModeShortcut': {
-      return globalShortcut.register(newShortcut, async () => {
-        await patchControledMihomoConfig({ mode: 'rule' })
-        new Notification({
-          title: i18next.t('common.notification.ruleMode')
-        }).show()
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        ipcMain.emit('updateTrayMenu')
-        await updateTrayIcon()
-      })
-    }
-    case 'globalModeShortcut': {
-      return globalShortcut.register(newShortcut, async () => {
-        await patchControledMihomoConfig({ mode: 'global' })
-        new Notification({
-          title: i18next.t('common.notification.globalMode')
-        }).show()
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        ipcMain.emit('updateTrayMenu')
-        await updateTrayIcon()
-      })
-    }
-    case 'directModeShortcut': {
-      return globalShortcut.register(newShortcut, async () => {
-        await patchControledMihomoConfig({ mode: 'direct' })
-        new Notification({
-          title: i18next.t('common.notification.directMode')
-        }).show()
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        ipcMain.emit('updateTrayMenu')
-        await updateTrayIcon()
       })
     }
     case 'quitWithoutCoreShortcut': {
@@ -145,11 +81,7 @@ export async function initShortcut(): Promise<void> {
   const {
     showFloatingWindowShortcut,
     showWindowShortcut,
-    triggerSysProxyShortcut,
     triggerTunShortcut,
-    ruleModeShortcut,
-    globalModeShortcut,
-    directModeShortcut,
     quitWithoutCoreShortcut,
     restartAppShortcut,
     copyEnvShortcut
@@ -168,37 +100,9 @@ export async function initShortcut(): Promise<void> {
       // ignore
     }
   }
-  if (triggerSysProxyShortcut) {
-    try {
-      await registerShortcut('', triggerSysProxyShortcut, 'triggerSysProxyShortcut')
-    } catch {
-      // ignore
-    }
-  }
   if (triggerTunShortcut) {
     try {
       await registerShortcut('', triggerTunShortcut, 'triggerTunShortcut')
-    } catch {
-      // ignore
-    }
-  }
-  if (ruleModeShortcut) {
-    try {
-      await registerShortcut('', ruleModeShortcut, 'ruleModeShortcut')
-    } catch {
-      // ignore
-    }
-  }
-  if (globalModeShortcut) {
-    try {
-      await registerShortcut('', globalModeShortcut, 'globalModeShortcut')
-    } catch {
-      // ignore
-    }
-  }
-  if (directModeShortcut) {
-    try {
-      await registerShortcut('', directModeShortcut, 'directModeShortcut')
     } catch {
       // ignore
     }

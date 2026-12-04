@@ -30,7 +30,7 @@ const InterfaceModal: React.FC<Props> = (props) => {
   return (
     <Modal
       backdrop="blur"
-      classNames={{ backdrop: 'top-[48px]' }}
+      classNames={{ backdrop: 'top-[32px]' }}
       hideCloseButton
       isOpen={true}
       onOpenChange={onClose}
@@ -42,7 +42,7 @@ const InterfaceModal: React.FC<Props> = (props) => {
           {Object.entries(info).map(([key, value]) => {
             return (
               <div key={key}>
-                <h4 className="font-bold">{key}</h4>
+                <h4 className="font-semibold">{key}</h4>
                 {value.map((v) => {
                   return (
                     <div key={v.address}>

@@ -49,6 +49,29 @@ describe('findDeepLink', () => {
   })
 })
 
+describe('install-config deep link', () => {
+  it('imports a URL into the unified source list using the existing source workflow', async () => {
+    const remoteUrl = 'https://provider.example/sub?token=example'
+    await handleDeepLink(`clash://install-config?name=Example&url=${encodeURIComponent(remoteUrl)}`)
+    expect(addProfileItem).toHaveBeenCalledWith(
+      { type: 'remote', name: 'Example', url: remoteUrl, useProxy: true },
+      { mode: 'nodes' }
+    )
+    expect(notificationShow).toHaveBeenCalledOnce()
+    expect(safeShowErrorBox).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed import without claiming success', async () => {
+    addProfileItem.mockRejectedValue(new Error('source unavailable'))
+    await handleDeepLink('mihomo://install-config?url=https%3A%2F%2Fprovider.example%2Fsub')
+    expect(notificationShow).not.toHaveBeenCalled()
+    expect(safeShowErrorBox).toHaveBeenCalledWith(
+      'profiles.error.importFailed',
+      expect.stringContaining('source unavailable')
+    )
+  })
+})
+
 describe('install-plugin deep link', () => {
   it('downloads, installs and starts login', async () => {
     const remoteUrl = 'https://provider.example/app.cpx?channel=stable'

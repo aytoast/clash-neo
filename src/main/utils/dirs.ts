@@ -9,6 +9,12 @@ export function isPortable(): boolean {
   return existsSync(path.join(exeDir(), 'PORTABLE'))
 }
 
+export function isIsolatedPreview(): boolean {
+  return (
+    existsSync(path.join(exeDir(), 'ISOLATED_PREVIEW')) || process.env.CLASH_NEO_ISOLATED === '1'
+  )
+}
+
 function portableDataDir(): string {
   return path.join(exeDir(), 'data')
 }

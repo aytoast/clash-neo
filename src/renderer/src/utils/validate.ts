@@ -9,7 +9,6 @@ type BooleanValidator = (value: string) => boolean
 
 const LOCAL_DOMAINS = new Set(['localhost', 'local', 'localdomain'])
 const NETWORK_TYPES = new Set(['tcp', 'udp'])
-const LOCAL_BYPASS_PLATFORMS = new Set<string>(['win32', 'darwin'])
 const INBOUND_TYPES = new Set([
   'http',
   'https',
@@ -98,32 +97,6 @@ export const portRangeValidator: BooleanValidator = (value) => {
 export const ipv4CIDRValidator: BooleanValidator = (value) => validator.isIPRange(value, 4)
 export const ipv6CIDRValidator: BooleanValidator = (value) => validator.isIPRange(value, 6)
 export const ipCIDRValidator: BooleanValidator = (value) => validator.isIPRange(value)
-
-export const sysProxyBypassValidator = (
-  value: string,
-  targetPlatform: NodeJS.Platform | string
-): boolean => {
-  const entry = value.trim()
-  if (!entry) return false
-  if (validator.isIP(entry)) return true
-  if (targetPlatform !== 'win32' && validator.isIPRange(entry)) return true
-
-  const normalizedEntry = entry.toLowerCase()
-  if (LOCAL_BYPASS_PLATFORMS.has(targetPlatform) && normalizedEntry === '<local>') return true
-
-  if (targetPlatform === 'win32' && /[*?]/.test(entry)) {
-    return validator.isFQDN(entry.replace(/\*/g, 'wildcard').replace(/\?/g, 'q'), {
-      require_tld: false,
-      allow_numeric_tld: true
-    })
-  }
-
-  return validator.isFQDN(entry, {
-    require_tld: false,
-    allow_numeric_tld: true,
-    allow_wildcard: true
-  })
-}
 
 // Rule values
 

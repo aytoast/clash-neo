@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '@renderer/components/base/toast'
-import { Button, Input, Select, SelectItem, Switch } from '@heroui/react'
+import { Button } from '@renderer/components/ui/button'
+import { Input } from '@renderer/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@renderer/components/ui/select'
+import { Switch } from '@heroui/react'
 import { listWebdavBackups, webdavBackup, reinitWebdavBackupScheduler } from '@renderer/utils/ipc'
 import debounce from '@renderer/utils/debounce'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
@@ -98,10 +107,10 @@ const WebdavConfig: React.FC = () => {
       <SettingCard title={t('webdav.title')}>
         <SettingItem title={t('webdav.url')} divider>
           <Input
-            size="sm"
-            className="w-[60%]"
-            value={webdav.webdavUrl}
-            onValueChange={(v) => {
+            className="w-[155px] max-w-full"
+            value={webdav.webdavUrl ?? ''}
+            onChange={(e) => {
+              const v = e.target.value
               setWebdav({ ...webdav, webdavUrl: v })
               setWebdavDebounce({ ...webdav, webdavUrl: v })
             }}
@@ -109,10 +118,10 @@ const WebdavConfig: React.FC = () => {
         </SettingItem>
         <SettingItem title={t('webdav.dir')} divider>
           <Input
-            size="sm"
-            className="w-[60%]"
-            value={webdav.webdavDir}
-            onValueChange={(v) => {
+            className="w-[155px] max-w-full"
+            value={webdav.webdavDir ?? ''}
+            onChange={(e) => {
+              const v = e.target.value
               setWebdav({ ...webdav, webdavDir: v })
               setWebdavDebounce({ ...webdav, webdavDir: v })
             }}
@@ -120,10 +129,10 @@ const WebdavConfig: React.FC = () => {
         </SettingItem>
         <SettingItem title={t('webdav.username')} divider>
           <Input
-            size="sm"
-            className="w-[60%]"
-            value={webdav.webdavUsername}
-            onValueChange={(v) => {
+            className="w-[155px] max-w-full"
+            value={webdav.webdavUsername ?? ''}
+            onChange={(e) => {
+              const v = e.target.value
               setWebdav({ ...webdav, webdavUsername: v })
               setWebdavDebounce({ ...webdav, webdavUsername: v })
             }}
@@ -131,11 +140,11 @@ const WebdavConfig: React.FC = () => {
         </SettingItem>
         <SettingItem title={t('webdav.password')} divider>
           <Input
-            size="sm"
-            className="w-[60%]"
+            className="w-[155px] max-w-full"
             type="password"
-            value={webdav.webdavPassword}
-            onValueChange={(v) => {
+            value={webdav.webdavPassword ?? ''}
+            onChange={(e) => {
+              const v = e.target.value
               setWebdav({ ...webdav, webdavPassword: v })
               setWebdavDebounce({ ...webdav, webdavPassword: v })
             }}
@@ -143,24 +152,25 @@ const WebdavConfig: React.FC = () => {
         </SettingItem>
         <SettingItem title={t('webdav.maxBackups')} divider>
           <Select
-            classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            className="w-37.5"
-            size="sm"
-            selectedKeys={new Set([webdav.webdavMaxBackups.toString()])}
-            aria-label={t('webdav.maxBackups')}
-            onSelectionChange={(v) => {
-              const value = Number.parseInt(Array.from(v)[0] as string, 10)
+            value={webdav.webdavMaxBackups.toString()}
+            onValueChange={(raw) => {
+              const value = Number.parseInt(raw, 10)
               setWebdav({ ...webdav, webdavMaxBackups: value })
               setWebdavDebounce({ ...webdav, webdavMaxBackups: value })
             }}
           >
-            <SelectItem key="0">{t('webdav.noLimit')}</SelectItem>
-            <SelectItem key="1">1</SelectItem>
-            <SelectItem key="3">3</SelectItem>
-            <SelectItem key="5">5</SelectItem>
-            <SelectItem key="10">10</SelectItem>
-            <SelectItem key="15">15</SelectItem>
-            <SelectItem key="20">20</SelectItem>
+            <SelectTrigger className="w-37.5" aria-label={t('webdav.maxBackups')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="0">{t('webdav.noLimit')}</SelectItem>
+              <SelectItem value="1">1</SelectItem>
+              <SelectItem value="3">3</SelectItem>
+              <SelectItem value="5">5</SelectItem>
+              <SelectItem value="10">10</SelectItem>
+              <SelectItem value="15">15</SelectItem>
+              <SelectItem value="20">20</SelectItem>
+            </SelectContent>
           </Select>
         </SettingItem>
         <SettingItem title={t('webdav.ignoreCert')} divider>
@@ -174,12 +184,11 @@ const WebdavConfig: React.FC = () => {
           />
         </SettingItem>
         <SettingItem title={t('webdav.backup.cron.title')} divider>
-          <div className="flex w-[60%] gap-2">
+          <div className="flex items-center gap-2">
             {webdavBackupCron !== webdav.webdavBackupCron && (
               <Button
                 size="sm"
-                color="primary"
-                onPress={async () => {
+                onClick={async () => {
                   if (!webdav.webdavBackupCron || isValidCron(webdav.webdavBackupCron)) {
                     try {
                       await patchAppConfig({ webdavBackupCron: webdav.webdavBackupCron })
@@ -199,25 +208,31 @@ const WebdavConfig: React.FC = () => {
               </Button>
             )}
             <Input
-              size="sm"
-              value={webdav.webdavBackupCron}
+              className="w-[155px] max-w-full"
+              value={webdav.webdavBackupCron ?? ''}
               placeholder={t('webdav.backup.cron.placeholder')}
-              onValueChange={(v) => {
-                setWebdav({ ...webdav, webdavBackupCron: v })
+              onChange={(e) => {
+                setWebdav({ ...webdav, webdavBackupCron: e.target.value })
               }}
             />
           </div>
         </SettingItem>
-        <div className="flex justify-between">
-          <Button isLoading={backuping} fullWidth size="sm" className="mr-1" onPress={handleBackup}>
+        <div className="flex gap-2 pt-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="flex-1"
+            disabled={backuping}
+            onClick={handleBackup}
+          >
             {t('webdav.backup')}
           </Button>
           <Button
-            isLoading={restoring}
-            fullWidth
+            variant="secondary"
             size="sm"
-            className="ml-1"
-            onPress={handleRestore}
+            className="flex-1"
+            disabled={restoring}
+            onClick={handleRestore}
           >
             {t('webdav.restore.title')}
           </Button>

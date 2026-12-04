@@ -26,15 +26,14 @@ const EditFileModal: React.FC<Props> = (props) => {
   return (
     <Modal
       backdrop="blur"
-      classNames={{ backdrop: 'top-[48px]' }}
-      size="5xl"
-      hideCloseButton
+      classNames={{ backdrop: 'top-[32px]' }}
+      size="md"
       isOpen={true}
       onOpenChange={onClose}
       scrollBehavior="inside"
     >
-      <ModalContent className="h-full w-[calc(100%-100px)]">
-        <ModalHeader className="flex pb-0 app-drag">
+      <ModalContent className="h-[78vh]">
+        <ModalHeader className="flex">
           <div className="flex justify-start">
             <div className="flex items-center">{t('profiles.editFile.title')}</div>
             <small className="ml-2 text-foreground-500">

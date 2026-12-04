@@ -1,4 +1,12 @@
-import { Button, Chip, Select, SelectItem } from '@heroui/react'
+import { Badge } from '@renderer/components/ui/badge'
+import { Button } from '@renderer/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@renderer/components/ui/select'
 import { toast } from '@renderer/components/base/toast'
 import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
@@ -17,10 +25,10 @@ const VARIANT_SIZES: Record<SmartModelVariant, number> = {
   large: 26787747
 }
 
-const STATE_COLORS = {
+const STATE_VARIANTS = {
   ready: 'success',
-  missing: 'default',
-  damaged: 'danger'
+  missing: 'muted',
+  damaged: 'destructive'
 } as const
 
 const STATE_LABELS = {
@@ -69,40 +77,36 @@ const SmartModel: React.FC = () => {
   }
 
   return (
-    <SettingCard>
+    <SettingCard title={t('resources.smartModel.title')}>
       <SettingItem title={t('resources.smartModel.title')} divider>
         <div className="flex items-center gap-2">
           {state === 'ready' && status && (
-            <span className="text-foreground-500">
+            <span className="text-sm text-muted-foreground">
               {calcTraffic(status.size)}
               {status.modified ? ` · ${dayjs(status.modified).fromNow()}` : ''}
             </span>
           )}
-          <Chip size="sm" variant="flat" color={STATE_COLORS[state]}>
-            {t(STATE_LABELS[state])}
-          </Chip>
+          <Badge variant={STATE_VARIANTS[state]}>{t(STATE_LABELS[state])}</Badge>
         </div>
       </SettingItem>
       {state !== 'ready' && (
-        <div className="select-text mb-2 text-sm text-foreground-500">{t(STATE_TIPS[state])}</div>
+        <div className="select-text my-2 text-sm text-muted-foreground">{t(STATE_TIPS[state])}</div>
       )}
       <SettingItem title={t('resources.smartModel.variant')}>
         <div className="flex items-center gap-2">
-          <Select
-            className="w-50"
-            size="sm"
-            aria-label={t('resources.smartModel.variant')}
-            selectedKeys={new Set([variant])}
-            disallowEmptySelection
-            onSelectionChange={(v) => setVariant(v.currentKey as SmartModelVariant)}
-          >
-            {(['standard', 'middle', 'large'] as const).map((key) => (
-              <SelectItem key={key} textValue={t(VARIANT_LABELS[key])}>
-                {`${t(VARIANT_LABELS[key])} · ${calcTraffic(VARIANT_SIZES[key])}`}
-              </SelectItem>
-            ))}
+          <Select value={variant} onValueChange={(v) => setVariant(v as SmartModelVariant)}>
+            <SelectTrigger className="w-50" aria-label={t('resources.smartModel.variant')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(['standard', 'middle', 'large'] as const).map((key) => (
+                <SelectItem key={key} value={key}>
+                  {`${t(VARIANT_LABELS[key])} · ${calcTraffic(VARIANT_SIZES[key])}`}
+                </SelectItem>
+              ))}
+            </SelectContent>
           </Select>
-          <Button size="sm" color="primary" isLoading={downloading} onPress={download}>
+          <Button size="sm" disabled={downloading} onClick={download}>
             {t('resources.smartModel.download')}
           </Button>
         </div>

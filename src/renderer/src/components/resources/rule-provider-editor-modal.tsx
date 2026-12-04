@@ -139,7 +139,7 @@ const RuleProviderEditorModal: React.FC<Props> = (props) => {
       isDismissable={!saving}
       isKeyboardDismissDisabled={saving}
       onClose={onClose}
-      classNames={{ backdrop: 'top-[48px]', base: 'max-h-[calc(100dvh-80px)]' }}
+      classNames={{ backdrop: 'top-[32px]', base: 'max-h-[calc(100dvh-80px)]' }}
     >
       <ModalContent>
         <ModalHeader className="app-drag min-w-0">
@@ -224,7 +224,7 @@ const RuleProviderEditorModal: React.FC<Props> = (props) => {
                           添加规则
                         </Button>
                       </div>
-                      <div className="space-y-2 rounded-medium bg-default-100 p-2">
+                      <div className="space-y-2 rounded-md bg-default-100 p-2">
                         {payload.length === 0 && (
                           <div className="py-3 text-center text-sm text-foreground-400">
                             暂无规则

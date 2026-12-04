@@ -1,18 +1,10 @@
-import { exec, execFile, spawn } from 'child_process'
+import { exec, spawn } from 'child_process'
 import { readFile } from 'fs/promises'
 import path from 'path'
 import { promisify } from 'util'
 import { app, dialog, nativeImage, nativeTheme, shell } from 'electron'
 import i18next from 'i18next'
-import {
-  dataDir,
-  exePath,
-  mihomoCorePath,
-  overridePath,
-  profilePath,
-  resourcesDir
-} from '../utils/dirs'
-import { checkAdminPrivileges } from '../core/admin'
+import { dataDir, exePath, mihomoCorePath, overridePath, profilePath } from '../utils/dirs'
 
 export function getFilePath(
   ext: string[],
@@ -61,23 +53,6 @@ export function openFile(type: 'profile' | 'override', id: string, ext?: 'yaml' 
   if (type === 'override') {
     shell.openPath(overridePath(id, ext || 'js'))
   }
-}
-
-export async function openUWPTool(): Promise<void> {
-  const execPromise = promisify(exec)
-  const execFilePromise = promisify(execFile)
-  const uwpToolPath = path.join(resourcesDir(), 'files', 'enableLoopback.exe')
-
-  const isAdmin = await checkAdminPrivileges()
-
-  if (!isAdmin) {
-    const escapedPath = uwpToolPath.replace(/'/g, "''")
-    const command = `powershell -NoProfile -Command "Start-Process -FilePath '${escapedPath}' -Verb RunAs -Wait"`
-
-    await execPromise(command, { windowsHide: true })
-    return
-  }
-  await execFilePromise(uwpToolPath)
 }
 
 export async function setupFirewall(): Promise<void> {

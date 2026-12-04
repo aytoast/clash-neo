@@ -12,7 +12,11 @@ import { MdDeleteForever } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
 import { DEFAULT_CONTROL_SNIFF, DEFAULT_MIHOMO_SNIFFER_CONFIG } from '../../../shared/appConfig'
 
-const Sniffer: React.FC = () => {
+interface SnifferProps {
+  embedded?: boolean
+}
+
+const Sniffer: React.FC<SnifferProps> = ({ embedded = false }) => {
   const { t } = useTranslation()
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
   const { appConfig } = useAppConfig()
@@ -116,37 +120,39 @@ const Sniffer: React.FC = () => {
     ))
   }
 
-  return (
-    <BasePage
-      title={t('sniffer.title')}
-      header={
-        changed && (
-          <Button
-            size="sm"
-            className="app-nodrag"
-            color="primary"
-            onPress={() =>
-              onSave({
-                sniffer: {
-                  enable: values.enable,
-                  'parse-pure-ip': values.parsePureIP,
-                  'force-dns-mapping': values.forceDNSMapping,
-                  'override-destination': values.overrideDestination,
-                  sniff: values.sniff,
-                  'skip-domain': values.skipDomain,
-                  'force-domain': values.forceDomain,
-                  'skip-dst-address': values.skipDstAddress,
-                  'skip-src-address': values.skipSrcAddress
-                }
-              })
-            }
-          >
-            {isLocalActive || controlSniff ? t('common.save') : t('sniffer.saveOnly')}
-          </Button>
-        )
+  const saveButton = changed ? (
+    <Button
+      size="sm"
+      className="app-nodrag"
+      color="primary"
+      onPress={() =>
+        onSave({
+          sniffer: {
+            enable: values.enable,
+            'parse-pure-ip': values.parsePureIP,
+            'force-dns-mapping': values.forceDNSMapping,
+            'override-destination': values.overrideDestination,
+            sniff: values.sniff,
+            'skip-domain': values.skipDomain,
+            'force-domain': values.forceDomain,
+            'skip-dst-address': values.skipDstAddress,
+            'skip-src-address': values.skipSrcAddress
+          }
+        })
       }
     >
-      <SettingCard>
+      {isLocalActive || controlSniff ? t('common.save') : t('sniffer.saveOnly')}
+    </Button>
+  ) : null
+
+  const content = (
+    <div className={embedded ? 'w-full flex flex-col gap-4' : 'mobile-page flex flex-col gap-4'}>
+      {embedded && saveButton && (
+        <div className="flex justify-end sticky top-0 z-10 bg-background/90 backdrop-blur-sm py-2 border-b border-divider/60">
+          {saveButton}
+        </div>
+      )}
+      <SettingCard title={t('sniffer.title')}>
         {!isLocalActive && (
           <SettingItem title={t('sniffer.enable')} divider>
             <Switch
@@ -199,7 +205,7 @@ const Sniffer: React.FC = () => {
         <SettingItem title={t('sniffer.sniff.title')} divider>
           <Input
             size="sm"
-            className="w-[50%]"
+            className="w-[155px] max-w-full"
             placeholder={t('sniffer.sniff.ports.placeholder')}
             value={values.sniff.HTTP?.ports.join(',')}
             onValueChange={(v) => handleSniffPortChange('HTTP', v)}
@@ -208,7 +214,7 @@ const Sniffer: React.FC = () => {
         <SettingItem title={t('sniffer.sniff.tls')} divider>
           <Input
             size="sm"
-            className="w-[50%]"
+            className="w-[155px] max-w-full"
             placeholder={t('sniffer.sniff.ports.placeholder')}
             value={values.sniff.TLS?.ports.join(',')}
             onValueChange={(v) => handleSniffPortChange('TLS', v)}
@@ -217,32 +223,48 @@ const Sniffer: React.FC = () => {
         <SettingItem title={t('sniffer.sniff.quic')} divider>
           <Input
             size="sm"
-            className="w-[50%]"
+            className="w-[155px] max-w-full"
             placeholder={t('sniffer.sniff.ports.placeholder')}
             value={values.sniff.QUIC?.ports.join(',')}
             onValueChange={(v) => handleSniffPortChange('QUIC', v)}
           />
         </SettingItem>
-        <div className="flex flex-col items-stretch">
-          <h3>{t('sniffer.skipDomain.title')}</h3>
+        <div className="flex flex-col items-stretch pt-2">
+          <h3 className="text-xs font-normal text-foreground/85 leading-5 mb-2">
+            {t('sniffer.skipDomain.title')}
+          </h3>
           {renderListInputs('skipDomain', t('sniffer.skipDomain.placeholder'))}
         </div>
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3 className="mb-2">{t('sniffer.forceDomain.title')}</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5 mb-2">
+            {t('sniffer.forceDomain.title')}
+          </h3>
           {renderListInputs('forceDomain', t('sniffer.forceDomain.placeholder'))}
         </div>
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3 className="mb-2">{t('sniffer.skipDstAddress.title')}</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5 mb-2">
+            {t('sniffer.skipDstAddress.title')}
+          </h3>
           {renderListInputs('skipDstAddress', t('sniffer.skipDstAddress.placeholder'))}
         </div>
         <Divider className="my-2" />
         <div className="flex flex-col items-stretch">
-          <h3 className="mb-2">{t('sniffer.skipSrcAddress.title')}</h3>
+          <h3 className="text-xs font-normal text-foreground/85 leading-5 mb-2">
+            {t('sniffer.skipSrcAddress.title')}
+          </h3>
           {renderListInputs('skipSrcAddress', t('sniffer.skipSrcAddress.placeholder'))}
         </div>
       </SettingCard>
+    </div>
+  )
+
+  return embedded ? (
+    content
+  ) : (
+    <BasePage title={t('sniffer.title')} header={saveButton}>
+      {content}
     </BasePage>
   )
 }

@@ -5,6 +5,7 @@ import { HeroUIProvider } from '@heroui/react'
 import '@renderer/assets/floating.css'
 import FloatingApp from '@renderer/FloatingApp'
 import BaseErrorBoundary from './components/base/base-error-boundary'
+import { TooltipProvider } from './components/ui/tooltip'
 import { AppConfigProvider } from './hooks/use-app-config'
 import { ControledMihomoConfigProvider } from './hooks/use-controled-mihomo-config'
 
@@ -15,7 +16,9 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
         <BaseErrorBoundary>
           <AppConfigProvider>
             <ControledMihomoConfigProvider>
-              <FloatingApp />
+              <TooltipProvider>
+                <FloatingApp />
+              </TooltipProvider>
             </ControledMihomoConfigProvider>
           </AppConfigProvider>
         </BaseErrorBoundary>

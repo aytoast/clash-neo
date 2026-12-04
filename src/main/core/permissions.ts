@@ -260,7 +260,10 @@ export async function grantTunPermissions(): Promise<void> {
   }
 }
 
-export async function restartAsAdmin(forTun: boolean = true): Promise<void> {
+export async function restartAsAdmin(
+  forTun: boolean = true,
+  extraArgs: string[] = []
+): Promise<void> {
   if (process.platform !== 'win32') {
     throw new Error('This function is only available on Windows')
   }
@@ -275,8 +278,9 @@ export async function restartAsAdmin(forTun: boolean = true): Promise<void> {
   }
 
   const exePath = process.execPath
-  const args = process.argv.slice(1).filter((arg) => arg !== '--admin-restart-for-tun')
-  const restartArgs = forTun ? [...args, '--admin-restart-for-tun'] : args
+  const blocked = new Set(['--admin-restart-for-tun', ...extraArgs])
+  const args = process.argv.slice(1).filter((arg) => !blocked.has(arg))
+  const restartArgs = [...args, ...(forTun ? ['--admin-restart-for-tun'] : []), ...extraArgs]
 
   const escapedExePath = exePath.replace(/'/g, "''")
   const argsString = restartArgs.map((arg) => arg.replace(/'/g, "''")).join("', '")

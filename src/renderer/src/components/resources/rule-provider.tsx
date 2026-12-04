@@ -1,6 +1,5 @@
 import {
   mihomoRuleProviders,
-  mihomoUpdateRuleProviders,
   getRuntimeConfig,
   getLocalRulesEditor,
   saveLocalRuleProvider
@@ -8,10 +7,13 @@ import {
 import { getHash } from '@renderer/utils/hash'
 import React, { Fragment, useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { Button, Chip, Input, Spinner } from '@heroui/react'
-import { toast } from '@renderer/components/base/toast'
-import { IoMdRefresh } from 'react-icons/io'
+import { Spinner } from '@heroui/react'
+import { Badge } from '@renderer/components/ui/badge'
+import { Button } from '@renderer/components/ui/button'
+import { Input } from '@renderer/components/ui/input'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { CgLoadbarDoc } from 'react-icons/cg'
+import { LuX } from 'react-icons/lu'
 import { MdEdit, MdEditDocument } from 'react-icons/md'
 import dayjs from '@renderer/utils/dayjs'
 import { useTranslation } from 'react-i18next'
@@ -106,31 +108,6 @@ const RuleProvider: React.FC<{ editing?: boolean }> = (props) => {
   const providers = useMemo(() => {
     return allProviders.filter((p) => !filter || includesIgnoreCase(p.name, filter))
   }, [allProviders, filter])
-  const [updating, setUpdating] = useState(Array(providers.length).fill(false))
-  const updatable = providers
-    .map((provider, index) => ({ provider, index }))
-    .filter(
-      ({ provider }) =>
-        !editing || (!!data?.providers?.[provider.name] && provider.vehicleType !== 'Inline')
-    )
-
-  const onUpdate = async (name: string, index: number): Promise<void> => {
-    setUpdating((prev) => {
-      prev[index] = true
-      return [...prev]
-    })
-    try {
-      await mihomoUpdateRuleProviders(name)
-      mutate()
-    } catch (e) {
-      toast.error(String(e))
-    } finally {
-      setUpdating((prev) => {
-        prev[index] = false
-        return [...prev]
-      })
-    }
-  }
   const view = (provider: IMihomoRuleProvider): void => {
     const current = data?.providers?.[provider.name] || provider
     setShowDetails({
@@ -148,8 +125,32 @@ const RuleProvider: React.FC<{ editing?: boolean }> = (props) => {
     return null
   }
 
+  const headerActions = (
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="relative w-28 sm:w-40">
+        <Input
+          value={filter}
+          placeholder={t('resources.ruleProviders.filter')}
+          onChange={(e) => setFilter(e.target.value)}
+          className={filter ? 'pr-7' : undefined}
+        />
+        {filter && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Clear filter"
+            className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            onClick={() => setFilter('')}
+          >
+            <LuX className="size-3" />
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+
   return (
-    <SettingCard>
+    <SettingCard title={t('resources.ruleProviders.title')} actions={headerActions}>
       {editing && editor && (
         <RuleProviderEditorModal
           name={editor.name}
@@ -182,71 +183,49 @@ const RuleProvider: React.FC<{ editing?: boolean }> = (props) => {
           }
         />
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider pb-2">
-        <h4 className="min-w-0 wrap-break-word text-md">{t('resources.ruleProviders.title')}</h4>
-        <div className="flex min-w-0 items-center gap-2">
-          <Input
-            size="sm"
-            className="w-28 sm:w-40"
-            value={filter}
-            placeholder={t('resources.ruleProviders.filter')}
-            isClearable
-            onValueChange={setFilter}
-          />
-          <Button
-            size="sm"
-            color="primary"
-            isDisabled={!updatable.length}
-            onPress={() => {
-              updatable.forEach(({ provider, index }) => {
-                onUpdate(provider.name, index)
-              })
-            }}
-          >
-            {t('resources.ruleProviders.updateAll')}
-          </Button>
-        </div>
-      </div>
       {editing && !editorData && !editorError && (
-        <div className="flex justify-center p-4">
-          <Spinner aria-label="加载规则集" />
+        <div className="flex justify-center p-4" aria-label="Loading rule providers">
+          <Spinner size="sm" />
         </div>
       )}
       {editing && editorError && (
-        <div role="alert" className="py-3 text-sm text-danger">
+        <div role="alert" className="py-3 text-sm text-destructive">
           {String(editorError)}
         </div>
       )}
       {editing ? (
         <>
-          {providers.map((provider, index) => (
+          {providers.map((provider) => (
             <div
               key={provider.name}
-              className="flex min-w-0 items-center gap-2 border-b border-divider py-3"
+              className="flex min-w-0 items-center gap-2 border-b border-border py-3"
             >
               <button
                 type="button"
                 className="min-w-0 flex-1 text-left"
                 onClick={() => editorData && setEditor({ name: provider.name, data: editorData })}
               >
-                <div className="truncate text-sm font-medium" title={provider.name}>
-                  {provider.name}
-                </div>
-                <div className="mt-1 truncate text-xs text-foreground-500">
+                <div className="truncate text-sm font-medium">{provider.name}</div>
+                <div className="mt-1 truncate text-xs text-muted-foreground">
                   {provider.vehicleType} · {provider.behavior} · {provider.format} ·{' '}
                   {provider.ruleCount}
                 </div>
               </button>
-              <Button
-                size="sm"
-                isIconOnly
-                variant="light"
-                title="编辑规则集"
-                aria-label={`编辑规则集 ${provider.name}`}
-                onPress={() => editorData && setEditor({ name: provider.name, data: editorData })}
-              >
-                <MdEdit className="text-lg" />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={`${t('common.edit')} ${provider.name}`}
+                    onClick={() =>
+                      editorData && setEditor({ name: provider.name, data: editorData })
+                    }
+                  >
+                    <MdEdit className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t('common.edit')}</TooltipContent>
+              </Tooltip>
               <DeleteResourceButton
                 label={`规则集 ${provider.name}`}
                 disabled={!editorData}
@@ -262,97 +241,78 @@ const RuleProvider: React.FC<{ editing?: boolean }> = (props) => {
                   await mutate()
                 }}
               />
-              <Button
-                size="sm"
-                isIconOnly
-                variant="light"
-                title="查看内容"
-                aria-label={`查看内容 ${provider.name}`}
-                isDisabled={!data?.providers?.[provider.name]}
-                onPress={() => view(provider)}
-              >
-                <CgLoadbarDoc className="text-lg" />
-              </Button>
-              <Button
-                size="sm"
-                isIconOnly
-                variant="light"
-                title={t('common.updater.update')}
-                isDisabled={!data?.providers?.[provider.name] || provider.vehicleType === 'Inline'}
-                onPress={() => onUpdate(provider.name, index)}
-              >
-                <IoMdRefresh className={`text-lg ${updating[index] ? 'animate-spin' : ''}`} />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={`${t('common.viewer.view')} ${provider.name}`}
+                    disabled={!data?.providers?.[provider.name]}
+                    onClick={() => view(provider)}
+                  >
+                    <CgLoadbarDoc className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t('common.viewer.view')}</TooltipContent>
+              </Tooltip>
             </div>
           ))}
           <Button
-            fullWidth
-            variant="light"
-            className="mt-2 h-14 text-foreground-500"
-            startContent={<FaPlus />}
-            isDisabled={!editorData || !!editorError}
-            onPress={() => editorData && setEditor({ data: editorData })}
+            variant="ghost"
+            className="mt-2 h-14 w-full text-muted-foreground"
+            disabled={!editorData || !!editorError}
+            onClick={() => editorData && setEditor({ data: editorData })}
           >
+            <FaPlus className="size-3.5" />
             添加规则集
           </Button>
         </>
       ) : providers.length ? (
-        providers.map((provider, index) => (
-          <Fragment key={provider.name}>
-            <SettingItem
-              title={provider.name}
-              actions={
-                <Chip className="ml-2" size="sm">
-                  {provider.ruleCount}
-                </Chip>
-              }
-            >
-              <div className="flex h-8 leading-8 text-foreground-500">
-                <div>{dayjs(provider.updatedAt).fromNow()}</div>
-                <Button
-                  isIconOnly
-                  title={
-                    provider.vehicleType === 'File'
-                      ? t('common.editor.edit')
-                      : t('common.viewer.view')
-                  }
-                  className="ml-2"
-                  size="sm"
-                  onPress={() => {
-                    view(provider)
-                  }}
-                >
-                  {provider.vehicleType === 'File' ? (
-                    <MdEditDocument className={`text-lg`} />
-                  ) : (
-                    <CgLoadbarDoc className={`text-lg`} />
-                  )}
-                </Button>
-                <Button
-                  isIconOnly
-                  title={t('common.updater.update')}
-                  className="ml-2"
-                  size="sm"
-                  onPress={() => {
-                    onUpdate(provider.name, index)
-                  }}
-                >
-                  <IoMdRefresh className={`text-lg ${updating[index] ? 'animate-spin' : ''}`} />
-                </Button>
-              </div>
-            </SettingItem>
-            <SettingItem
-              title={<div className="text-foreground-500">{provider.format}</div>}
-              divider={index !== providers.length - 1}
-            >
-              <div className="h-8 leading-8 text-foreground-500">
-                {provider.vehicleType}::{provider.behavior}
-              </div>
-            </SettingItem>
-          </Fragment>
-        ))
+        providers.map((provider, index) => {
+          const viewOrEditLabel =
+            provider.vehicleType === 'File' ? t('common.editor.edit') : t('common.viewer.view')
+          return (
+            <Fragment key={provider.name}>
+              <SettingItem
+                title={provider.name}
+                actions={<Badge variant="muted">{provider.ruleCount}</Badge>}
+              >
+                <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <span>{dayjs(provider.updatedAt).fromNow()}</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={viewOrEditLabel}
+                        onClick={() => {
+                          view(provider)
+                        }}
+                      >
+                        {provider.vehicleType === 'File' ? (
+                          <MdEditDocument className="size-4" />
+                        ) : (
+                          <CgLoadbarDoc className="size-4" />
+                        )}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{viewOrEditLabel}</TooltipContent>
+                  </Tooltip>
+                </div>
+              </SettingItem>
+              <SettingItem
+                title={<div className="text-muted-foreground">{provider.format}</div>}
+                divider={index !== providers.length - 1}
+              >
+                <div className="h-8 leading-8 text-muted-foreground">
+                  {provider.vehicleType}::{provider.behavior}
+                </div>
+              </SettingItem>
+            </Fragment>
+          )
+        })
       ) : (
-        <div className="py-6 text-center text-sm text-foreground/50">{t('traffic.noData')}</div>
+        <div className="py-6 text-center text-sm text-muted-foreground">{t('traffic.noData')}</div>
       )}
     </SettingCard>
   )

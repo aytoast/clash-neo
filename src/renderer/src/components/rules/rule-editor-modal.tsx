@@ -87,17 +87,16 @@ const RuleEditorModal: React.FC<Props> = (props) => {
   return (
     <Modal
       isOpen
-      hideCloseButton
-      size="2xl"
+      size="md"
       backdrop="blur"
       scrollBehavior="inside"
       isDismissable={!saving}
       isKeyboardDismissDisabled={saving}
       onClose={onClose}
-      classNames={{ backdrop: 'top-[48px]', base: 'max-h-[calc(100dvh-80px)]' }}
+      classNames={{ backdrop: 'top-[32px]' }}
     >
       <ModalContent>
-        <ModalHeader className="app-drag">{index === null ? '添加规则' : '编辑规则'}</ModalHeader>
+        <ModalHeader>{index === null ? '添加规则' : '编辑规则'}</ModalHeader>
         <ModalBody>
           <fieldset disabled={saving} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
             <Select

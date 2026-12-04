@@ -7,10 +7,17 @@ import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import EditModeMenu from '@renderer/components/local/edit-mode-menu'
 
-const Resources: React.FC = () => {
+/* eslint-disable react/prop-types */
+interface ResourcesProps {
+  embedded?: boolean
+}
+
+const Resources: React.FC<ResourcesProps> = ({ embedded = false }) => {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const { appConfig } = useAppConfig()
   const { core = 'mihomo' } = appConfig || {}
   const { isLocalActive: localMode } = useActiveProfile()
@@ -19,15 +26,39 @@ const Resources: React.FC = () => {
     if (!localMode) setEditing(false)
   }, [localMode])
 
+  const toolbarHeader = localMode ? (
+    <EditModeMenu enabled={editing} onChange={setEditing} />
+  ) : undefined
+
+  const bodyContent = (
+    <div className="flex flex-col h-full w-full">
+      {embedded && toolbarHeader && (
+        <div className="flex items-center justify-end px-4 py-2 border-b border-divider bg-background/50">
+          {toolbarHeader}
+        </div>
+      )}
+      <div className="flex-1 overflow-y-auto">
+        <div className="mobile-page space-y-4">
+          {core === 'mihomo-smart' && <SmartModel />}
+          <GeoData />
+          <ProxyProvider editing={localMode && editing} />
+          <RuleProvider editing={localMode && editing} />
+        </div>
+      </div>
+    </div>
+  )
+
+  if (embedded) {
+    return bodyContent
+  }
+
   return (
     <BasePage
       title={t('sider.cards.resources')}
-      header={localMode ? <EditModeMenu enabled={editing} onChange={setEditing} /> : undefined}
+      breadcrumb={{ parentLabel: 'Settings', onBack: () => navigate('/settings?tab=about') }}
+      header={toolbarHeader}
     >
-      {core === 'mihomo-smart' && <SmartModel />}
-      <GeoData />
-      <ProxyProvider editing={localMode && editing} />
-      <RuleProvider editing={localMode && editing} />
+      {bodyContent}
     </BasePage>
   )
 }

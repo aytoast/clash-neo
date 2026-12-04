@@ -1,34 +1,41 @@
+import PageTitleHelp from '@renderer/components/base/page-title-help'
 import {
   Button,
   Checkbox,
-  Chip,
-  Divider,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
-  Input
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  Select,
+  SelectItem
 } from '@heroui/react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@renderer/components/ui/dropdown-menu'
 import BasePage from '@renderer/components/base/base-page'
 import { toast } from '@renderer/components/base/toast'
 import ProfileItem from '@renderer/components/profiles/profile-item'
 import PluginItem from '@renderer/components/plugins/plugin-item'
 import PluginInstallModal from '@renderer/components/plugins/plugin-install-modal'
 import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
+import { isReviewCurrentVersion } from '@renderer/review/version'
+import { driver } from 'driver.js'
+import { useLocation } from 'react-router-dom'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
-import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { usePluginConfig } from '@renderer/hooks/use-plugin-config'
 import {
+  addProfileItem as addProfileItemIpc,
+  convertSubStoreContent,
   getFilePath,
   getLocalConfig,
-  readTextFile,
-  subStoreCollections,
-  subStoreSubs,
-  updatePluginProfile
+  getProfileStr,
+  readTextFile
 } from '@renderer/utils/ipc'
-import type { KeyboardEvent } from 'react'
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MdContentPaste } from 'react-icons/md'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TbPuzzle } from 'react-icons/tb'
 import {
   DndContext,
@@ -40,41 +47,118 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext } from '@dnd-kit/sortable'
 import { FaPlus } from 'react-icons/fa6'
-import { IoMdRefresh } from 'react-icons/io'
-import SubStoreIcon from '@renderer/components/base/substore-icon'
 import useSWR from 'swr'
-import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { parse } from 'yaml'
+import { mergeAndDedupProfiles } from '@renderer/utils/profile-merge'
 import { subscribePluginFile, takePendingPluginFile } from '@renderer/utils/plugin-file-open'
-import { DEFAULT_USE_SUB_STORE } from '../../../shared/appConfig'
 
-const Profiles: React.FC = () => {
+const EXPORT_FORMATS = [
+  {
+    key: 'yaml',
+    label: 'Clash / Mihomo (.yaml)',
+    target: null,
+    ext: 'yaml',
+    mime: 'text/yaml;charset=utf-8'
+  },
+  {
+    key: 'sing-box',
+    label: 'sing-box (.json)',
+    target: 'sing-box',
+    ext: 'json',
+    mime: 'application/json;charset=utf-8'
+  },
+  {
+    key: 'Surge',
+    label: 'Surge (.conf)',
+    target: 'Surge',
+    ext: 'conf',
+    mime: 'text/plain;charset=utf-8'
+  },
+  {
+    key: 'Loon',
+    label: 'Loon (.conf)',
+    target: 'Loon',
+    ext: 'conf',
+    mime: 'text/plain;charset=utf-8'
+  },
+  {
+    key: 'QuantumultX',
+    label: 'Quantumult X (.txt)',
+    target: 'QuantumultX',
+    ext: 'txt',
+    mime: 'text/plain;charset=utf-8'
+  },
+  {
+    key: 'Shadowrocket',
+    label: 'Shadowrocket (.txt)',
+    target: 'Shadowrocket',
+    ext: 'txt',
+    mime: 'text/plain;charset=utf-8'
+  },
+  {
+    key: 'Stash',
+    label: 'Stash (.yaml)',
+    target: 'Stash',
+    ext: 'yaml',
+    mime: 'text/yaml;charset=utf-8'
+  },
+  {
+    key: 'Surfboard',
+    label: 'Surfboard (.conf)',
+    target: 'Surfboard',
+    ext: 'conf',
+    mime: 'text/plain;charset=utf-8'
+  },
+  {
+    key: 'V2Ray',
+    label: 'V2Ray / Base64 (.txt)',
+    target: 'V2Ray',
+    ext: 'txt',
+    mime: 'text/plain;charset=utf-8'
+  },
+  {
+    key: 'URI',
+    label: 'URI List (.txt)',
+    target: 'URI',
+    ext: 'txt',
+    mime: 'text/plain;charset=utf-8'
+  },
+  {
+    key: 'JSON',
+    label: 'JSON (.json)',
+    target: 'JSON',
+    ext: 'json',
+    mime: 'application/json;charset=utf-8'
+  }
+] as const
+
+interface ProfilesProps {
+  embedded?: boolean
+}
+
+const Profiles: React.FC<ProfilesProps> = ({ embedded = false }: ProfilesProps) => {
   const { t } = useTranslation()
+  const location = useLocation()
   const {
     profileConfig,
     setProfileConfig,
     addProfileItem,
     updateProfileItem,
     removeProfileItem,
-    changeCurrentProfile,
     mutateProfileConfig
   } = useProfileConfig()
-  const { appConfig } = useAppConfig()
-  const {
-    useSubStore = DEFAULT_USE_SUB_STORE,
-    useCustomSubStore = false,
-    customSubStoreUrl = ''
-  } = appConfig || {}
   const { current, items = [] } = profileConfig || {}
-  const navigate = useNavigate()
   const [sortedItems, setSortedItems] = useState(items)
-  const [useProxy, setUseProxy] = useState(false)
+  const useProxy = true
   const [importItem, setImportItem] = useState<Partial<IProfileItem> | null>(null)
-  const [subStoreImporting, setSubStoreImporting] = useState(false)
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [guideDismissed, setGuideDismissed] = useState(false)
   const [updating, setUpdating] = useState(false)
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [exportSelectedIds, setExportSelectedIds] = useState<string[]>([])
+  const [exportFormat, setExportFormat] = useState<string>('yaml')
   const [fileOver, setFileOver] = useState(false)
-  const [url, setUrl] = useState('')
   const [, setNow] = useState(new Date())
   const { pluginConfig, mutatePluginConfig } = usePluginConfig()
   const { data: localConfig } = useSWR('getLocalConfig', getLocalConfig)
@@ -121,82 +205,86 @@ const Profiles: React.FC = () => {
   const [pluginFileData, setPluginFileData] = useState<IPluginFilePayload | null>(null)
   // bump per .cpx drop -> remount modal so it loads the new file even when open
   const [pluginDropSeq, setPluginDropSeq] = useState(0)
-  const isUrlEmpty = url.trim() === ''
   const sensors = useSensors(useSensor(PointerSensor))
-  const { data: subs = [], mutate: mutateSubs } = useSWR(
-    useSubStore ? 'subStoreSubs' : undefined,
-    useSubStore ? subStoreSubs : (): undefined => {}
-  )
-  const { data: collections = [], mutate: mutateCollections } = useSWR(
-    useSubStore ? 'subStoreCollections' : undefined,
-    useSubStore ? subStoreCollections : (): undefined => {}
-  )
-  const subStoreMenuItems = useMemo(() => {
-    const items: { icon?: ReactNode; key: string; children: ReactNode; divider: boolean }[] = [
-      {
-        key: 'open-substore',
-        children: t('profiles.substore.visit'),
-        icon: <SubStoreIcon className="text-lg" />,
-        divider:
-          (Boolean(subs) && subs.length > 0) || (Boolean(collections) && collections.length > 0)
+
+  const handleImportMultiUrls = async (urls: string[]): Promise<void> => {
+    setUpdating(true)
+    const createdIds: string[] = []
+    try {
+      const rawProfiles: string[] = []
+      for (const targetUrl of urls) {
+        const added = await addProfileItemIpc({
+          name: '',
+          type: 'remote',
+          url: targetUrl,
+          useProxy
+        })
+        createdIds.push(added.id)
+        const raw = await getProfileStr(added.id)
+        if (raw) rawProfiles.push(raw)
       }
-    ]
-    if (subs) {
-      subs.forEach((sub, index) => {
-        items.push({
-          key: `sub-${sub.name}`,
-          children: (
-            <div className="flex justify-between">
-              <div>{sub.displayName || sub.name}</div>
-              <div>
-                {sub.tag?.map((tag) => {
-                  return (
-                    <Chip key={tag} size="sm" className="ml-1" radius="sm">
-                      {tag}
-                    </Chip>
-                  )
-                })}
-              </div>
-            </div>
-          ),
-          icon: sub.icon ? <img src={sub.icon} className="h-4.5 w-4.5" /> : null,
-          divider: index === subs.length - 1 && Boolean(collections) && collections.length > 0
-        })
+      const { yamlStr, proxyCount, dedupedCount } = mergeAndDedupProfiles(rawProfiles, {
+        cleanNames: true
       })
-    }
-    if (collections) {
-      collections.forEach((sub) => {
-        items.push({
-          key: `collection-${sub.name}`,
-          children: (
-            <div className="flex justify-between">
-              <div>{sub.displayName || sub.name}</div>
-              <div>
-                {sub.tag?.map((tag) => {
-                  return (
-                    <Chip key={tag} size="sm" className="ml-1" radius="sm">
-                      {tag}
-                    </Chip>
-                  )
-                })}
-              </div>
-            </div>
-          ),
-          icon: sub.icon ? <img src={sub.icon} className="h-4.5 w-4.5" /> : null,
-          divider: false
-        })
+      await addProfileItemIpc({
+        name: `Merged Subscription (${urls.length})`,
+        type: 'local',
+        file: yamlStr
       })
+      for (const tempId of createdIds) {
+        await removeProfileItem(tempId)
+      }
+      mutateProfileConfig()
+      toast.success(`Merged ${proxyCount} proxies (${dedupedCount} duplicates removed)`)
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setUpdating(false)
     }
-    return items
-  }, [subs, collections, t])
-  const handleImport = async (): Promise<void> => {
-    setImportItem({
-      name: '',
-      type: 'remote',
-      url,
-      useProxy
-    })
   }
+
+  const openExportModal = (): void => {
+    setExportSelectedIds(items.map((item) => item.id))
+    setExportModalOpen(true)
+  }
+
+  const toggleExportId = (id: string): void => {
+    setExportSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    )
+  }
+
+  const handleMergeAndExport = async (): Promise<void> => {
+    const selectedItems = items.filter((item) => exportSelectedIds.includes(item.id))
+    if (selectedItems.length === 0) return
+    const fmt = EXPORT_FORMATS.find((f) => f.key === exportFormat) || EXPORT_FORMATS[0]
+    setUpdating(true)
+    try {
+      const rawProfiles = await Promise.all(selectedItems.map((item) => getProfileStr(item.id)))
+      const { yamlStr, proxyCount, dedupedCount } = mergeAndDedupProfiles(rawProfiles, {
+        cleanNames: true
+      })
+      const output = fmt.target ? await convertSubStoreContent(yamlStr, fmt.target) : yamlStr
+      const blob = new Blob([output], { type: fmt.mime })
+      const objectUrl = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = `clash-neo-merged.${fmt.ext}`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(objectUrl)
+      setExportModalOpen(false)
+      toast.success(
+        `Exported ${proxyCount} proxies from ${selectedItems.length} profiles as ${fmt.key} (${dedupedCount} duplicates removed)`
+      )
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setUpdating(false)
+    }
+  }
+
   const pageRef = useRef<HTMLDivElement>(null)
 
   const onDragEnd = async (event: DragEndEvent): Promise<void> => {
@@ -213,17 +301,6 @@ const Profiles: React.FC = () => {
       }
     }
   }
-
-  const handleImportRef = useRef(handleImport)
-  handleImportRef.current = handleImport
-
-  const tRef = useRef(t)
-  tRef.current = t
-
-  const handleInputKeyUp = useCallback((e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter' || e.currentTarget.value.trim() === '') return
-    handleImportRef.current()
-  }, [])
 
   const openPendingPluginFile = useCallback((): void => {
     const payload = takePendingPluginFile()
@@ -261,11 +338,16 @@ const Profiles: React.FC = () => {
       if (event.dataTransfer?.files) {
         const file = event.dataTransfer.files[0]
         const name = file?.name.toLowerCase() ?? ''
-        if (name.endsWith('.yml') || name.endsWith('.yaml')) {
+        if (['.yml', '.yaml', '.json', '.txt'].some((extension) => name.endsWith(extension))) {
           try {
             const path = window.api.webUtils.getPathForFile(file)
             const content = await readTextFile(path)
-            const item = { name: file.name, type: 'local' as const, file: content }
+            const item = {
+              name: file.name,
+              type: 'local' as const,
+              file: content,
+              sourcePath: path
+            }
             setImportItem(item)
           } catch (e) {
             toast.error(String(e))
@@ -277,7 +359,7 @@ const Profiles: React.FC = () => {
           setPluginDropSeq((n) => n + 1)
           setShowPluginImport(true)
         } else if (file) {
-          toast.warning(tRef.current('profiles.error.unsupportedFileType'))
+          toast.warning(t('profiles.error.unsupportedFileType'))
         }
       }
       setFileOver(false)
@@ -303,236 +385,180 @@ const Profiles: React.FC = () => {
     setSortedItems(items)
   }, [items])
 
-  return (
-    <BasePage
-      ref={pageRef}
-      title={t('profiles.title')}
-      header={
-        <>
-          <Button
-            size="sm"
-            title={t('plugins.title')}
-            isIconOnly
-            variant="light"
-            className="app-nodrag"
-            onPress={() => {
-              setPluginDropFile(null)
-              setPluginFileData(null)
-              setShowPluginImport(true)
+  useEffect(() => {
+    const state = location.state as { onboardingGuide?: boolean } | null
+    if (state?.onboardingGuide) {
+      setGuideDismissed(false)
+    }
+  }, [location.state])
+
+  useEffect(() => {
+    if (
+      isReviewCurrentVersion() ||
+      items.length > 0 ||
+      Boolean(importItem) ||
+      guideDismissed ||
+      embedded
+    ) {
+      return
+    }
+
+    let disposed = false
+    const guide = driver({
+      showProgress: false,
+      showButtons: ['close'],
+      allowClose: true,
+      overlayOpacity: 0.55,
+      stagePadding: 6,
+      onCloseClick: () => {
+        setGuideDismissed(true)
+        guide.destroy()
+      }
+    })
+
+    const timer = window.setTimeout(
+      () => {
+        if (disposed) return
+        if (addMenuOpen) {
+          const menuEl = document.querySelector('[data-tour="sources-import-menu"]')
+          if (menuEl) {
+            guide.highlight({
+              element: '[data-tour="sources-import-menu"]',
+              popover: {
+                title: 'Choose import method',
+                description:
+                  'Select URL import for a subscription link, or Open File for a local YAML/JSON config.',
+                side: 'left',
+                align: 'start'
+              }
+            })
+          }
+        } else {
+          const btnEl = document.querySelector('button.new-profile')
+          if (btnEl) {
+            guide.highlight({
+              element: 'button.new-profile',
+              popover: {
+                title: 'Import your first profile',
+                description: 'Click + to add a subscription URL or open a local config file.',
+                side: 'bottom',
+                align: 'end'
+              }
+            })
+          }
+        }
+      },
+      addMenuOpen ? 40 : 60
+    )
+
+    return (): void => {
+      disposed = true
+      window.clearTimeout(timer)
+      guide.destroy()
+    }
+  }, [items.length, importItem, addMenuOpen, guideDismissed, embedded])
+
+  const toolbarHeader = (
+    <div className="flex items-center gap-1.5 app-nodrag">
+      {items.length > 0 && (
+        <button
+          type="button"
+          disabled={updating}
+          onClick={openExportModal}
+          className="h-7 px-2 sm:px-2.5 text-xs font-medium rounded-[6px] border border-divider bg-content1 hover:bg-content2 text-foreground transition-colors disabled:opacity-50 shrink-0"
+        >
+          <span className="hidden sm:inline">Merge &amp; Export</span>
+          <span className="sm:hidden">Export</span>
+        </button>
+      )}
+      <button
+        type="button"
+        title={t('plugins.title')}
+        aria-label={t('plugins.title')}
+        onClick={() => {
+          setPluginDropFile(null)
+          setPluginFileData(null)
+          setShowPluginImport(true)
+        }}
+        className="h-7 w-7 inline-flex items-center justify-center rounded-[6px] text-default-500 hover:text-foreground hover:bg-default-200/50 transition-colors"
+      >
+        <TbPuzzle className="text-base" />
+      </button>
+      <DropdownMenu open={addMenuOpen} onOpenChange={setAddMenuOpen}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label="Add source"
+            className="new-profile h-7 w-7 inline-flex items-center justify-center rounded-[6px] bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shrink-0"
+          >
+            <FaPlus className="text-xs" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" data-tour="sources-import-menu">
+          <DropdownMenuItem
+            onSelect={() => {
+              setImportItem({
+                id: '',
+                name: '',
+                type: 'remote',
+                url: '',
+                override: [],
+                useProxy
+              })
             }}
           >
-            <TbPuzzle className="text-lg" />
-          </Button>
-          <Button
-            size="sm"
-            title={t('profiles.updateAll')}
-            className="app-nodrag"
-            variant="light"
-            isIconOnly
-            onPress={async () => {
-              setUpdating(true)
-              for (const item of items) {
-                if (item.id === current) continue
-                if (item.type === 'remote') await addProfileItem(item)
-                else if (item.pluginId) await updatePluginProfile(item.pluginId, true)
+            {t('profiles.import')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={async () => {
+              try {
+                const files = await getFilePath(['yml', 'yaml', 'json', 'txt'])
+                if (files?.length) {
+                  const content = await readTextFile(files[0])
+                  const fileName = files[0].split('/').pop()?.split('\\').pop()
+                  const item = {
+                    name: fileName,
+                    type: 'local' as const,
+                    file: content,
+                    sourcePath: files[0]
+                  }
+                  setImportItem(item)
+                }
+              } catch (e) {
+                toast.error(String(e))
               }
-              const currentItem = items.find((item) => item.id === current)
-              if (currentItem && currentItem.type === 'remote') {
-                await addProfileItem(currentItem)
-              } else if (currentItem?.pluginId) {
-                await updatePluginProfile(currentItem.pluginId, true)
-              }
-              setUpdating(false)
             }}
           >
-            <IoMdRefresh className={`text-lg ${updating ? 'animate-spin' : ''}`} />
-          </Button>
-        </>
+            {t('profiles.open')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+
+  const currentView = isReviewCurrentVersion()
+  const bodyContent = (
+    <div
+      className={
+        currentView ? 'flex flex-col h-full w-full p-4 space-y-3' : 'flex flex-col h-full w-full'
       }
     >
+      {embedded && (
+        <div className="flex items-center justify-end px-4 py-2 border-b border-divider bg-background/50">
+          {toolbarHeader}
+        </div>
+      )}
       {importItem && (
         <EditInfoModal
           mode="import"
           item={importItem as IProfileItem}
           addProfileItem={addProfileItem}
-          onImported={() => {
-            setUrl('')
-          }}
+          onImportMultiUrls={handleImportMultiUrls}
           onClose={() => {
             setImportItem(null)
           }}
         />
       )}
-      <div className="sticky profiles-sticky top-0 z-40 bg-background">
-        <div className="flex flex-col gap-2 p-2">
-          <div className="flex gap-2">
-            <Input
-              size="sm"
-              placeholder={t('profiles.input.placeholder')}
-              value={url}
-              onValueChange={setUrl}
-              onKeyUp={handleInputKeyUp}
-              className="flex-1"
-              endContent={
-                <>
-                  <Button
-                    size="md"
-                    isIconOnly
-                    variant="light"
-                    onPress={() => {
-                      navigator.clipboard.readText().then((text) => {
-                        setUrl(text)
-                      })
-                    }}
-                    className="mr-2"
-                  >
-                    <MdContentPaste className="text-lg" />
-                  </Button>
-                  {/* p-0 m-0 覆盖 HeroUI 默认的 `p-2 -m-2`：负外边距会把点击热区外扩 8px，
-                      正好盖住左边只有 mr-2 间距的粘贴按钮，导致点按钮变成切换代理开关 */}
-                  <Checkbox
-                    className="whitespace-nowrap p-0 m-0"
-                    isSelected={useProxy}
-                    onValueChange={setUseProxy}
-                  >
-                    {t('profiles.useProxy')}
-                  </Checkbox>
-                </>
-              }
-            />
-
-            <Button size="sm" color="primary" isDisabled={isUrlEmpty} onPress={handleImport}>
-              {t('profiles.import')}
-            </Button>
-            {useSubStore && (
-              <Dropdown
-                onOpenChange={() => {
-                  mutateSubs()
-                  mutateCollections()
-                }}
-              >
-                <DropdownTrigger>
-                  <Button
-                    isLoading={subStoreImporting}
-                    title="Sub-Store"
-                    className="substore-import"
-                    size="sm"
-                    isIconOnly
-                    color="primary"
-                  >
-                    <SubStoreIcon className="text-lg" />
-                  </Button>
-                </DropdownTrigger>
-                <DropdownMenu
-                  className="max-h-[calc(100vh-200px)] overflow-y-auto"
-                  onAction={async (key) => {
-                    if (key === 'open-substore') {
-                      navigate('/substore')
-                    } else if (key.toString().startsWith('sub-')) {
-                      setSubStoreImporting(true)
-                      try {
-                        const sub = subs.find(
-                          (sub) => sub.name === key.toString().replace('sub-', '')
-                        )
-                        const item: Partial<IProfileItem> = {
-                          name: sub?.displayName || sub?.name || '',
-                          substore: !useCustomSubStore,
-                          type: 'remote',
-                          url: useCustomSubStore
-                            ? `${customSubStoreUrl}/download/${key.toString().replace('sub-', '')}?target=ClashMeta`
-                            : `/download/${key.toString().replace('sub-', '')}`,
-                          useProxy
-                        }
-                        setImportItem(item)
-                      } catch (e) {
-                        toast.error(String(e))
-                      } finally {
-                        setSubStoreImporting(false)
-                      }
-                    } else if (key.toString().startsWith('collection-')) {
-                      setSubStoreImporting(true)
-                      try {
-                        const collection = collections.find(
-                          (collection) =>
-                            collection.name === key.toString().replace('collection-', '')
-                        )
-                        const item: Partial<IProfileItem> = {
-                          name: collection?.displayName || collection?.name || '',
-                          type: 'remote',
-                          substore: !useCustomSubStore,
-                          url: useCustomSubStore
-                            ? `${customSubStoreUrl}/download/collection/${key.toString().replace('collection-', '')}?target=ClashMeta`
-                            : `/download/collection/${key.toString().replace('collection-', '')}`,
-                          useProxy
-                        }
-                        setImportItem(item)
-                      } catch (e) {
-                        toast.error(String(e))
-                      } finally {
-                        setSubStoreImporting(false)
-                      }
-                    }
-                  }}
-                >
-                  {subStoreMenuItems.map((item) => (
-                    <DropdownItem
-                      startContent={item?.icon}
-                      key={item.key}
-                      showDivider={item.divider}
-                    >
-                      {item.children}
-                    </DropdownItem>
-                  ))}
-                </DropdownMenu>
-              </Dropdown>
-            )}
-            <Dropdown>
-              <DropdownTrigger>
-                <Button className="new-profile" size="sm" isIconOnly color="primary">
-                  <FaPlus />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu
-                onAction={async (key) => {
-                  if (key === 'open') {
-                    try {
-                      const files = await getFilePath(['yml', 'yaml'])
-                      if (files?.length) {
-                        const content = await readTextFile(files[0])
-                        const fileName = files[0].split('/').pop()?.split('\\').pop()
-                        const item = { name: fileName, type: 'local' as const, file: content }
-                        setImportItem(item)
-                      }
-                    } catch (e) {
-                      toast.error(String(e))
-                    }
-                  } else if (key === 'new') {
-                    await addProfileItem({
-                      name: t('profiles.newProfile'),
-                      type: 'local',
-                      file: 'proxies: []\nproxy-groups: []\nrules: []'
-                    })
-                  } else if (key === 'import') {
-                    setImportItem({
-                      id: '',
-                      name: '',
-                      type: 'remote',
-                      url: '',
-                      override: [],
-                      useProxy
-                    })
-                  }
-                }}
-              >
-                <DropdownItem key="import">{t('profiles.import')}</DropdownItem>
-                <DropdownItem key="open">{t('profiles.open')}</DropdownItem>
-                <DropdownItem key="new">{t('profiles.new')}</DropdownItem>
-              </DropdownMenu>
-            </Dropdown>
-          </div>
-        </div>
-        <Divider />
-      </div>
 
       {showPluginImport && (
         <PluginInstallModal
@@ -548,15 +574,38 @@ const Profiles: React.FC = () => {
         />
       )}
       {(pluginConfig?.items?.length ?? 0) > 0 && (
-        <div className="px-2 mt-2 mb-3 grid grid-cols-1 gap-2">
+        <div
+          className={
+            currentView
+              ? 'grid grid-cols-1 gap-3'
+              : 'divide-y divide-divider/60 border-b border-divider/60'
+          }
+        >
           {pluginConfig?.items?.map((p) => (
             <PluginItem key={p.id} item={p} onChanged={mutatePluginConfig} />
           ))}
         </div>
       )}
+      {!currentView && sortedItems.length === 0 && (
+        <div
+          data-review-target="onboarding-card"
+          className="px-4 py-2.5 flex items-center justify-between gap-3 border-b border-divider/60 bg-content1/30 text-xs"
+        >
+          <span className="font-medium text-foreground shrink-0">
+            Step 1: Import your first profile
+          </span>
+          <span className="text-muted-foreground truncate">
+            Paste a subscription URL, drag a YAML/JSON file here, or click + to open a local file.
+          </span>
+        </div>
+      )}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <div
-          className={`${fileOver ? 'blur-sm' : ''} grid sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 m-2`}
+          className={`${fileOver ? 'blur-sm' : ''} ${
+            currentView
+              ? 'grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3'
+              : 'divide-y divide-divider/60 border-b border-divider/60'
+          }`}
         >
           <SortableContext
             items={sortedItems.map((item) => {
@@ -566,25 +615,95 @@ const Profiles: React.FC = () => {
             {sortedItems.map((item) => (
               <ProfileItem
                 key={item.id}
-                isCurrent={item.id === current && !localSourceIds.has(item.id)}
+                isCurrent={false}
                 isSource={localSourceIds.has(item.id)}
                 addProfileItem={addProfileItem}
                 removeProfileItem={removeProfileItem}
                 mutateProfileConfig={mutateProfileConfig}
                 updateProfileItem={updateProfileItem}
                 info={item}
-                onPress={
-                  localSourceIds.has(item.id)
-                    ? undefined
-                    : async () => {
-                        await changeCurrentProfile(item.id)
-                      }
-                }
+                onPress={undefined}
               />
             ))}
           </SortableContext>
         </div>
       </DndContext>
+      <Modal isOpen={exportModalOpen} onOpenChange={setExportModalOpen} size="md">
+        <ModalContent>
+          <ModalHeader>Merge & Export</ModalHeader>
+          <ModalBody className="gap-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-default-500">
+                Profiles ({exportSelectedIds.length}/{items.length})
+              </span>
+              <Button
+                size="sm"
+                variant="light"
+                onPress={() =>
+                  setExportSelectedIds(
+                    exportSelectedIds.length === items.length ? [] : items.map((item) => item.id)
+                  )
+                }
+              >
+                {exportSelectedIds.length === items.length ? 'Clear' : 'Select all'}
+              </Button>
+            </div>
+            <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1">
+              {items.map((item) => (
+                <Checkbox
+                  key={item.id}
+                  size="sm"
+                  isSelected={exportSelectedIds.includes(item.id)}
+                  onValueChange={() => toggleExportId(item.id)}
+                >
+                  <span className="text-sm">{item.name || item.id}</span>
+                </Checkbox>
+              ))}
+            </div>
+            <Select
+              label="Format"
+              size="sm"
+              selectedKeys={[exportFormat]}
+              onSelectionChange={(keys) => {
+                const next = Array.from(keys)[0]
+                if (next) setExportFormat(String(next))
+              }}
+            >
+              {EXPORT_FORMATS.map((fmt) => (
+                <SelectItem key={fmt.key}>{fmt.label}</SelectItem>
+              ))}
+            </Select>
+          </ModalBody>
+          <ModalFooter>
+            <Button size="sm" variant="light" onPress={() => setExportModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              color="primary"
+              isLoading={updating}
+              isDisabled={exportSelectedIds.length === 0}
+              onPress={handleMergeAndExport}
+            >
+              Export ({exportSelectedIds.length})
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
+    </div>
+  )
+
+  if (embedded) {
+    return bodyContent
+  }
+
+  return (
+    <BasePage
+      ref={pageRef}
+      title={<PageTitleHelp kind="sources" title={t('sources.title')} />}
+      header={toolbarHeader}
+    >
+      {bodyContent}
     </BasePage>
   )
 }

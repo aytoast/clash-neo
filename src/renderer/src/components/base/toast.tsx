@@ -139,15 +139,15 @@ const ToastItem: React.FC<{
             >
               <div className="relative w-4 h-4">
                 <IoCopy
-                  className={`absolute inset-0 text-base text-foreground-500 transition-all duration-200 ${copied ? 'opacity-0 scale-50' : 'opacity-100 scale-100'}`}
+                  className={`absolute inset-0 text-base text-foreground-500 transition-[opacity,transform] duration-150 ease-[var(--ease-out)] ${copied ? 'opacity-0 scale-90' : 'opacity-100 scale-100'}`}
                 />
                 <IoCheckmark
-                  className={`absolute inset-0 text-base text-success transition-all duration-200 ${copied ? 'opacity-100 scale-100' : 'opacity-0 scale-50'}`}
+                  className={`absolute inset-0 text-base text-success transition-[opacity,transform] duration-150 ease-[var(--ease-out)] ${copied ? 'opacity-100 scale-100' : 'opacity-0 scale-90'}`}
                 />
               </div>
             </button>
             <div
-              className={`absolute top-full mt-1 left-1/2 -translate-x-1/2 px-2 py-1 text-xs text-foreground bg-content2 border border-default-200 rounded shadow-md whitespace-nowrap transition-all duration-200 ${copied ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'}`}
+              className={`absolute top-full mt-1 left-1/2 -translate-x-1/2 px-2 py-1 text-xs text-foreground bg-content2 border border-default-200 rounded shadow-md whitespace-nowrap transition-[opacity,transform] duration-150 ease-[var(--ease-out)] ${copied ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'}`}
               style={{ zIndex: 99999 }}
             >
               {i18next.t('common.copied')}

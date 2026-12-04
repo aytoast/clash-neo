@@ -1,16 +1,22 @@
+import { createHash } from 'node:crypto'
 import { Cron } from 'croner'
 import {
-  addProfileItem,
+  refreshExistingProfileItem,
   getAppConfig,
   getCurrentProfileItem,
   getProfileConfig,
   getProfileItem
 } from '../config'
 import { logger } from '../utils/logger'
+import { watchLocalProfile } from './local-profile-watcher'
 
 const intervalPool: Record<string, Cron | NodeJS.Timeout> = {}
 const delayedUpdatePool: Record<string, NodeJS.Timeout> = {}
 const updatingProfileIds = new Set<string>()
+const localWatchers = new Map<
+  string,
+  { path: string; watcher: ReturnType<typeof watchLocalProfile> }
+>()
 
 // 定时触发的订阅刷新至少间隔 1 分钟
 const MIN_INTERVAL_MS = 60 * 1000
@@ -34,11 +40,11 @@ async function updateProfile(id: string): Promise<void> {
   try {
     const item = await getProfileItem(id)
     if (item && item.type === 'remote') {
-      await addProfileItem(item)
+      const updated = await refreshExistingProfileItem(item)
       // 后台定时更新完成后主动通知渲染层，否则订阅列表的更新时间/流量要等窗口重新聚焦才刷新（#1570）
       // 动态 import 避免与 window.ts 形成静态循环依赖
       const { mainWindow } = await import('../window')
-      mainWindow?.webContents.send('profileConfigUpdated')
+      if (updated) mainWindow?.webContents.send('profileConfigUpdated')
     } else if (item?.pluginId) {
       const { updatePluginProfile } = await import('../resolve/plugin')
       await updatePluginProfile(item.pluginId)
@@ -118,12 +124,22 @@ export async function initProfileUpdater(): Promise<void> {
   for (const item of items.filter((i) => i.id !== current)) {
     await auditPluginProfileVault(item)
 
+    if (item.type === 'local' && item.sourcePath && !item.pluginId) {
+      await addProfileUpdater(item)
+      void localWatchers
+        .get(item.id)
+        ?.watcher.refresh()
+        .catch((error) =>
+          logger.warn(`[ProfileUpdater] Failed to refresh local profile ${item.id}:`, error)
+        )
+    }
+
     if (item.type === 'remote' && item.autoUpdate && item.interval) {
       await addProfileUpdater(item)
 
       if (autoUpdateProfileOnStart) {
         try {
-          await addProfileItem(item)
+          await refreshExistingProfileItem(item)
         } catch (e) {
           await logger.warn(`[ProfileUpdater] Failed to init profile ${item.name}:`, e)
         }
@@ -137,13 +153,23 @@ export async function initProfileUpdater(): Promise<void> {
 
   await auditPluginProfileVault(currentItem)
 
+  if (currentItem?.type === 'local' && currentItem.sourcePath && !currentItem.pluginId) {
+    await addProfileUpdater(currentItem)
+    void localWatchers
+      .get(currentItem.id)
+      ?.watcher.refresh()
+      .catch((error) =>
+        logger.warn(`[ProfileUpdater] Failed to refresh local profile ${currentItem.id}:`, error)
+      )
+  }
+
   if (currentItem?.type === 'remote' && currentItem.autoUpdate && currentItem.interval) {
     const currentId = currentItem.id
     await addProfileUpdater(currentItem)
 
     if (autoUpdateProfileOnStart) {
       try {
-        await addProfileItem(currentItem)
+        await refreshExistingProfileItem(currentItem)
       } catch (e) {
         await logger.warn(`[ProfileUpdater] Failed to init current profile:`, e)
       }
@@ -161,14 +187,55 @@ export async function initProfileUpdater(): Promise<void> {
   ) {
     await addProfileUpdater(currentItem)
   }
+  void import('../local/proxy-location-service')
+    .then(({ scheduleProxyLocationRefresh }) => scheduleProxyLocationRefresh())
+    .catch((error) =>
+      logger.warn('[ProfileUpdater] Failed to schedule proxy location checks:', error)
+    )
 }
 
 export async function addProfileUpdater(item: IProfileItem): Promise<void> {
+  const existing = localWatchers.get(item.id)
+  if (
+    item.type === 'local' &&
+    item.sourcePath &&
+    !item.pluginId &&
+    existing?.path === item.sourcePath
+  )
+    return
   await removeProfileUpdater(item.id)
+  if (item.type === 'local' && item.sourcePath && !item.pluginId) {
+    try {
+      const sourcePath = item.sourcePath
+      const watcher = watchLocalProfile(
+        sourcePath,
+        async (content) => {
+          const latest = await getProfileItem(item.id)
+          if (!latest || latest.type !== 'local' || latest.sourcePath !== sourcePath) return
+          if (latest.sourceHash === createHash('sha256').update(content, 'utf8').digest('hex'))
+            return
+          const updated = await refreshExistingProfileItem({ ...latest, file: content })
+          const { mainWindow } = await import('../window')
+          if (updated) mainWindow?.webContents.send('profileConfigUpdated')
+        },
+        {
+          onError: (error) => {
+            void logger.warn(`[ProfileUpdater] Failed to refresh local profile ${item.id}:`, error)
+          }
+        }
+      )
+      localWatchers.set(item.id, { path: sourcePath, watcher })
+    } catch (error) {
+      await logger.warn(`[ProfileUpdater] Failed to watch local profile ${item.id}:`, error)
+    }
+    return
+  }
   scheduleProfileUpdate(item)
 }
 
 export async function removeProfileUpdater(id: string): Promise<void> {
+  localWatchers.get(id)?.watcher.close()
+  localWatchers.delete(id)
   if (intervalPool[id]) {
     if (intervalPool[id] instanceof Cron) {
       ;(intervalPool[id] as Cron).stop()
@@ -181,4 +248,9 @@ export async function removeProfileUpdater(id: string): Promise<void> {
     clearTimeout(delayedUpdatePool[id])
     delete delayedUpdatePool[id]
   }
+}
+
+/** Catch changes that happened before the watcher was installed. */
+export async function refreshLocalProfileWatcher(id: string): Promise<void> {
+  await localWatchers.get(id)?.watcher.refresh()
 }
