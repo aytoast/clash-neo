@@ -106,11 +106,6 @@ import {
 } from '@renderer/utils/ipc'
 import { toast } from '@renderer/components/base/toast'
 import {
-  getReviewVersion,
-  isProxyKindReview,
-  isReviewCurrentVersion
-} from '@renderer/review/version'
-import {
   classifyRuleOrigin,
   isCustomRulesFile,
   sameRule,
@@ -214,10 +209,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const { appConfig } = useAppConfig()
   const routingRulesEnabled = appConfig?.disableRoutingRules !== true
   const [togglingRoutingRules, setTogglingRoutingRules] = useState(false)
-  const showRuleFilters = getReviewVersion() === null || isProxyKindReview()
-  const [filter, setFilter] = useState(() =>
-    isProxyKindReview() ? '' : localStorage.getItem(RULES_FILTER_KEY) || ''
-  )
+  const [filter, setFilter] = useState(() => localStorage.getItem(RULES_FILTER_KEY) || '')
   const [notionRuleFilters, setNotionRuleFilters] = useState<NotionFilterRule[]>([])
   const {
     isBarOpen: isRuleFilterBarOpen,
@@ -236,8 +228,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [searchOpen, setSearchOpen] = useState(false)
   const [originFilter, setOriginFilter] = useState<RuleOriginFilter>('all')
   const isEditorFiltered =
-    Boolean(filter.trim()) ||
-    (showRuleFilters && (originFilter !== 'all' || notionRuleFilters.some(isNotionRuleActive)))
+    Boolean(filter.trim()) || originFilter !== 'all' || notionRuleFilters.some(isNotionRuleActive)
   const { addProfileItem, updateProfileItem, removeProfileItem, mutateProfileConfig } =
     useProfileConfig()
   const { ruleSources, profileRulesMap, mutateCapabilities } = useSources()
@@ -448,7 +439,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   }, [localMode])
 
   useEffect(() => {
-    if (!isProxyKindReview()) localStorage.setItem(RULES_FILTER_KEY, filter)
+    localStorage.setItem(RULES_FILTER_KEY, filter)
   }, [filter])
 
   const allRules = useMemo<IMihomoRulesDetail[]>(() => {
@@ -790,7 +781,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
   const filterByNotionRules = useCallback(
     (list: IMihomoRulesDetail[]) => {
-      if (!showRuleFilters || activeRuleFilterCount === 0) return list
+      if (activeRuleFilterCount === 0) return list
       return list.filter((rule) =>
         matchesAllNotionRules(rule, notionRuleFilters, ruleKindMap, (entry, propId) => {
           if (propId === 'payload') return entry.payload
@@ -800,7 +791,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         })
       )
     },
-    [showRuleFilters, activeRuleFilterCount, notionRuleFilters, ruleKindMap]
+    [activeRuleFilterCount, notionRuleFilters, ruleKindMap]
   )
 
   const filteredRules = useMemo(
@@ -828,10 +819,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       originFilter === 'all' ? [...baseOverrideRules, ...baseFilteredRules] : baseFilteredRules,
     [originFilter, baseOverrideRules, baseFilteredRules]
   )
-  const filterChoices = useMemo(
-    () => (showRuleFilters ? getRuleFilterChoices(filterDataset) : { types: [], targets: [] }),
-    [showRuleFilters, filterDataset]
-  )
+  const filterChoices = useMemo(() => getRuleFilterChoices(filterDataset), [filterDataset])
   const filterCounts = useMemo(
     () => getRuleFilterCounts(filterDataset, activeTypeForCounts, activeTargetForCounts),
     [filterDataset, activeTypeForCounts, activeTargetForCounts]
@@ -858,13 +846,11 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       ...customEntries,
       ...filteredRules.map((rule, listIndex) => ({ kind: 'rule' as const, rule, listIndex }))
     ]
-    return showRuleFilters
-      ? sortRuleEntriesForDisplay(entries, ruleSortBy, ruleSortDirection)
-      : entries
-  }, [filteredRules, overrideRules, originFilter, showRuleFilters, ruleSortBy, ruleSortDirection])
+    return sortRuleEntriesForDisplay(entries, ruleSortBy, ruleSortDirection)
+  }, [filteredRules, overrideRules, originFilter, ruleSortBy, ruleSortDirection])
 
   const groupedRuleSections = useMemo(() => {
-    if (ruleGroupBy === 'none' || isReviewCurrentVersion()) return null
+    if (ruleGroupBy === 'none') return null
     const map = new Map<
       string,
       { key: string; label: string; items: UnifiedListEntry[]; totalHits: number }
@@ -1046,7 +1032,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         onChange={setFilter}
         placeholder={t('rules.filter')}
       />
-      {showRuleFilters && !editing && (
+      {!editing && (
         <NotionFilterTriggerButtons
           hasActiveFilters={activeRuleFilterCount > 0}
           isFilterBarOpen={isRuleFilterBarOpen}
@@ -1063,89 +1049,87 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           sortLabel={t('rules.toolbar.sort', 'Sort')}
         />
       )}
-      {(!isReviewCurrentVersion() || localMode) && (
-        <Popover
-          placement="bottom-end"
-          isOpen={isDisplayMenuOpen}
-          onOpenChange={setIsDisplayMenuOpen}
-        >
-          <PopoverTrigger>
-            <button
-              type="button"
-              title="Display options"
-              aria-label="Display options"
-              data-active={ruleGroupBy !== 'none' || editing ? 'true' : undefined}
-              className="page-icon-button"
-            >
-              <HiOutlineAdjustmentsHorizontal className="size-4" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-56 p-2.5 items-stretch justify-start">
-            <div className="space-y-2.5">
-              {!editing && !isReviewCurrentVersion() && (
-                <div className="space-y-1.5">
-                  <div className="px-1 text-2xs font-medium text-default-500">Group by</div>
-                  <div className="flex flex-wrap gap-1">
-                    {(
-                      [
-                        { key: 'none', label: 'None' },
-                        { key: 'route', label: 'Route' },
-                        { key: 'type', label: 'Type' },
-                        { key: 'origin', label: 'Origin' }
-                      ] as const
-                    ).map((opt) => {
-                      const selected = ruleGroupBy === opt.key
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => {
-                            setRuleGroupBy(opt.key)
-                            setCollapsedRuleGroups(new Set())
-                          }}
-                          className={`min-h-7 px-2.5 rounded-lg text-xs transition-colors ${
-                            selected
-                              ? 'bg-primary/14 text-primary font-medium'
-                              : 'bg-content2/60 text-default-600 hover:bg-default-100 hover:text-foreground'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+      <Popover
+        placement="bottom-end"
+        isOpen={isDisplayMenuOpen}
+        onOpenChange={setIsDisplayMenuOpen}
+      >
+        <PopoverTrigger>
+          <button
+            type="button"
+            title="Display options"
+            aria-label="Display options"
+            data-active={ruleGroupBy !== 'none' || editing ? 'true' : undefined}
+            className="page-icon-button"
+          >
+            <HiOutlineAdjustmentsHorizontal className="size-4" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent className="w-56 p-2.5 items-stretch justify-start">
+          <div className="space-y-2.5">
+            {!editing && (
+              <div className="space-y-1.5">
+                <div className="px-1 text-2xs font-medium text-default-500">Group by</div>
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      { key: 'none', label: 'None' },
+                      { key: 'route', label: 'Route' },
+                      { key: 'type', label: 'Type' },
+                      { key: 'origin', label: 'Origin' }
+                    ] as const
+                  ).map((opt) => {
+                    const selected = ruleGroupBy === opt.key
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setRuleGroupBy(opt.key)
+                          setCollapsedRuleGroups(new Set())
+                        }}
+                        className={`min-h-7 px-2.5 rounded-lg text-xs transition-colors ${
+                          selected
+                            ? 'bg-primary/14 text-primary font-medium'
+                            : 'bg-content2/60 text-default-600 hover:bg-default-100 hover:text-foreground'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
                 </div>
-              )}
-              {localMode && (
-                <button
-                  type="button"
-                  disabled={savingOrder}
-                  onClick={() => {
-                    setEditMode(!editing)
-                    setEditor(undefined)
-                  }}
-                  className={`w-full flex items-center justify-between gap-2 px-1.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-default-100 disabled:opacity-50 ${
-                    !editing && !isReviewCurrentVersion() ? 'border-t border-divider/60 pt-2.5' : ''
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 font-medium text-foreground">
-                    <MdEdit className="size-4 text-default-500" />
-                    <span>{t('rules.actions.editMode', 'Edit mode')}</span>
-                  </span>
-                  <Switch
-                    size="sm"
-                    aria-label={t('rules.actions.editMode', 'Edit mode')}
-                    isSelected={editing}
-                    isReadOnly
-                    tabIndex={-1}
-                    className="pointer-events-none"
-                  />
-                </button>
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
-      )}
+              </div>
+            )}
+            {localMode && (
+              <button
+                type="button"
+                disabled={savingOrder}
+                onClick={() => {
+                  setEditMode(!editing)
+                  setEditor(undefined)
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-1.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-default-100 disabled:opacity-50 ${
+                  !editing ? 'border-t border-divider/60 pt-2.5' : ''
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                  <MdEdit className="size-4 text-default-500" />
+                  <span>{t('rules.actions.editMode', 'Edit mode')}</span>
+                </span>
+                <Switch
+                  size="sm"
+                  aria-label={t('rules.actions.editMode', 'Edit mode')}
+                  isSelected={editing}
+                  isReadOnly
+                  tabIndex={-1}
+                  className="pointer-events-none"
+                />
+              </button>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
       {localMode && (
         <Button
           size="sm"
@@ -1176,14 +1160,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {!isReviewCurrentVersion() && (
-            <>
-              <DropdownMenuItem onSelect={() => setShowQuickRule(true)}>
-                {t('rules.actions.addOverrideRule', 'Add Override Rule')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-            </>
-          )}
+          <DropdownMenuItem onSelect={() => setShowQuickRule(true)}>
+            {t('rules.actions.addOverrideRule', 'Add Override Rule')}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => {
               setImportItem({
@@ -1263,7 +1243,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         </div>
       )}
 
-      {showRuleFilters && !editing && (ruleSortBy !== 'current' || ruleGroupBy !== 'none') && (
+      {!editing && (ruleSortBy !== 'current' || ruleGroupBy !== 'none') && (
         <p className="text-2xs text-default-500 truncate">
           {t('rules.banner.sortedNotice', 'Sorted for display; routing order is unchanged.')}
         </p>
@@ -1408,7 +1388,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         </ScrollableChipStrip>
       )}
 
-      {showRuleFilters && !editing && isRuleFilterBarOpen && (
+      {!editing && isRuleFilterBarOpen && (
         <NotionFilterBar
           open={isRuleFilterBarOpen}
           properties={notionRuleProperties}
@@ -1430,6 +1410,73 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       )}
     </div>
   )
+
+  const renderTargetSelectOptions = (currentTarget?: string): React.JSX.Element => (
+    <>
+      <optgroup label={t('rules.form.builtIn', 'Built-in')}>
+        {quickRuleTargets.builtIn.map((target) => (
+          <option key={target} value={target}>
+            {target}
+          </option>
+        ))}
+      </optgroup>
+      {quickRuleTargets.groups.length > 0 && (
+        <optgroup label={t('rules.form.proxyGroups', 'Proxy Groups')}>
+          {quickRuleTargets.groups.map((target) => (
+            <option key={target} value={target}>
+              {target}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {quickRuleTargets.nodes.length > 0 && (
+        <optgroup label={t('rules.form.singleNodes', 'Single Nodes')}>
+          {quickRuleTargets.nodes.map((target) => (
+            <option key={target} value={target}>
+              {cleanNodeName(target)}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {currentTarget &&
+        !quickRuleTargets.builtIn.includes(currentTarget) &&
+        !quickRuleTargets.groups.includes(currentTarget) &&
+        !quickRuleTargets.nodes.includes(currentTarget) && (
+          <option value={currentTarget}>{cleanNodeName(currentTarget)}</option>
+        )}
+    </>
+  )
+
+  const renderRuleRow = (
+    entry: UnifiedListEntry,
+    striped: boolean,
+    grouped = false
+  ): React.JSX.Element => {
+    const overrideRow = Boolean(entry.forceOverride)
+    return (
+      <RuleItem
+        index={entry.rule.index ?? entry.listIndex}
+        type={entry.rule.type}
+        payload={entry.rule.payload}
+        proxy={entry.rule.proxy}
+        size={entry.rule.size}
+        extra={entry.rule.extra}
+        isOverride={overrideRow}
+        striped={striped}
+        grouped={grouped}
+        originLabel={getRuleOriginLabel(entry.rule)}
+        onInspect={() =>
+          setRuleToInspect({
+            rule: entry.rule,
+            isOverride: overrideRow,
+            listIndex: entry.listIndex
+          })
+        }
+        onEdit={() => openEditModal(entry.rule, overrideRow)}
+        onDelete={overrideRow ? () => handleDeleteOverrideRule(entry.rule) : undefined}
+      />
+    )
+  }
 
   const bodyContent = (
     <div className="flex flex-1 min-h-0 flex-col w-full">
@@ -1740,37 +1787,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                 onChange={(e) => setEditRuleTarget(e.target.value)}
                 className="w-full h-9 px-2.5 text-xs font-medium rounded-lg border border-divider bg-background text-foreground outline-none focus:border-primary"
               >
-                <optgroup label={t('rules.form.builtIn', 'Built-in')}>
-                  {quickRuleTargets.builtIn.map((target) => (
-                    <option key={target} value={target}>
-                      {target}
-                    </option>
-                  ))}
-                </optgroup>
-                {quickRuleTargets.groups.length > 0 && (
-                  <optgroup label={t('rules.form.proxyGroups', 'Proxy Groups')}>
-                    {quickRuleTargets.groups.map((target) => (
-                      <option key={target} value={target}>
-                        {target}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {quickRuleTargets.nodes.length > 0 && (
-                  <optgroup label={t('rules.form.singleNodes', 'Single Nodes')}>
-                    {quickRuleTargets.nodes.map((target) => (
-                      <option key={target} value={target}>
-                        {cleanNodeName(target)}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {editRuleTarget &&
-                  !quickRuleTargets.builtIn.includes(editRuleTarget) &&
-                  !quickRuleTargets.groups.includes(editRuleTarget) &&
-                  !quickRuleTargets.nodes.includes(editRuleTarget) && (
-                    <option value={editRuleTarget}>{cleanNodeName(editRuleTarget)}</option>
-                  )}
+                {renderTargetSelectOptions(editRuleTarget)}
               </select>
             </div>
 
@@ -1812,7 +1829,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
       {/* BottomSheet: Add Override Rule */}
       <BottomSheet
-        open={!isReviewCurrentVersion() && showQuickRule}
+        open={showQuickRule}
         onClose={() => setShowQuickRule(false)}
         title={t('rules.addSheet.title', 'Add Override Rule')}
         subtitle={t(
@@ -1872,31 +1889,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
               onChange={(e) => setQuickRuleTarget(e.target.value)}
               className="w-full h-9 px-2.5 text-xs font-medium rounded-lg border border-divider bg-background text-foreground outline-none focus:border-primary"
             >
-              <optgroup label={t('rules.form.builtIn', 'Built-in')}>
-                {quickRuleTargets.builtIn.map((target) => (
-                  <option key={target} value={target}>
-                    {target}
-                  </option>
-                ))}
-              </optgroup>
-              {quickRuleTargets.groups.length > 0 && (
-                <optgroup label={t('rules.form.proxyGroups', 'Proxy Groups')}>
-                  {quickRuleTargets.groups.map((target) => (
-                    <option key={target} value={target}>
-                      {target}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {quickRuleTargets.nodes.length > 0 && (
-                <optgroup label={t('rules.form.singleNodes', 'Single Nodes')}>
-                  {quickRuleTargets.nodes.map((target) => (
-                    <option key={target} value={target}>
-                      {cleanNodeName(target)}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              {renderTargetSelectOptions()}
             </select>
           </div>
 
@@ -2039,26 +2032,22 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             </div>
           ) : (
             <>
-              {!isReviewCurrentVersion() && (
-                <div className="flex h-7 shrink-0 items-center gap-2 px-2.5 border-b border-divider/60 bg-content1/50 text-2xs font-medium text-default-500">
-                  <div className="flex-1 min-w-0 truncate">
-                    {t('rules.filterBy.payload', 'Rule')}
-                  </div>
-                  <div className="hidden @[760px]:block w-[112px] shrink-0 truncate">
-                    {t('rules.filterBy.type', 'Type')}
-                  </div>
-                  <div className="hidden @[540px]:block w-[96px] @[760px]:w-[104px] shrink-0 truncate">
-                    {t('rules.origin.source', 'Source')}
-                  </div>
-                  <div className="w-[92px] @[540px]:w-[116px] shrink-0 truncate text-right @[540px]:text-left">
-                    {t('rules.filterBy.destination', 'Route')}
-                  </div>
-                  <div className="hidden @[640px]:block w-[64px] shrink-0 text-left whitespace-nowrap">
-                    Hits
-                  </div>
-                  <div className="w-6 shrink-0" aria-hidden="true" />
+              <div className="flex h-7 shrink-0 items-center gap-2 px-2.5 border-b border-divider/60 bg-content1/50 text-2xs font-medium text-default-500">
+                <div className="flex-1 min-w-0 truncate">{t('rules.filterBy.payload', 'Rule')}</div>
+                <div className="hidden @[760px]:block w-[112px] shrink-0 truncate">
+                  {t('rules.filterBy.type', 'Type')}
                 </div>
-              )}
+                <div className="hidden @[540px]:block w-[96px] @[760px]:w-[104px] shrink-0 truncate">
+                  {t('rules.origin.source', 'Source')}
+                </div>
+                <div className="w-[92px] @[540px]:w-[116px] shrink-0 truncate text-right @[540px]:text-left">
+                  {t('rules.filterBy.destination', 'Route')}
+                </div>
+                <div className="hidden @[640px]:block w-[64px] shrink-0 text-left whitespace-nowrap">
+                  Hits
+                </div>
+                <div className="w-6 shrink-0" aria-hidden="true" />
+              </div>
               <div className="flex-1 min-h-0">
                 {groupedRuleSections ? (
                   <GroupedVirtuoso
@@ -2114,33 +2103,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                       if (!group) return null
                       const innerIndex = index - groupedRuleSections.groupOffsets[groupIndex]
                       const entry = group.items[innerIndex]
-                      if (!entry) return null
-                      const overrideRow = Boolean(entry.forceOverride)
-                      return (
-                        <RuleItem
-                          index={entry.rule.index ?? entry.listIndex}
-                          type={entry.rule.type}
-                          payload={entry.rule.payload}
-                          proxy={entry.rule.proxy}
-                          size={entry.rule.size}
-                          extra={entry.rule.extra}
-                          isOverride={overrideRow}
-                          striped={innerIndex % 2 === 1}
-                          grouped
-                          originLabel={getRuleOriginLabel(entry.rule)}
-                          onInspect={() =>
-                            setRuleToInspect({
-                              rule: entry.rule,
-                              isOverride: overrideRow,
-                              listIndex: entry.listIndex
-                            })
-                          }
-                          onEdit={() => openEditModal(entry.rule, overrideRow)}
-                          onDelete={
-                            overrideRow ? () => handleDeleteOverrideRule(entry.rule) : undefined
-                          }
-                        />
-                      )
+                      return entry ? renderRuleRow(entry, innerIndex % 2 === 1, true) : null
                     }}
                   />
                 ) : (
@@ -2149,68 +2112,36 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                     className="h-full"
                     data={unifiedListItems}
                     defaultItemHeight={30}
-                    itemContent={(i, entry) => {
-                      const overrideRow = Boolean(entry.forceOverride)
-                      return (
-                        <div className={isReviewCurrentVersion() && i === 0 ? 'pt-3' : ''}>
-                          <RuleItem
-                            index={entry.rule.index ?? entry.listIndex}
-                            type={entry.rule.type}
-                            payload={entry.rule.payload}
-                            proxy={entry.rule.proxy}
-                            size={entry.rule.size}
-                            extra={entry.rule.extra}
-                            isOverride={overrideRow}
-                            striped={i % 2 === 1}
-                            originLabel={getRuleOriginLabel(entry.rule)}
-                            onInspect={() =>
-                              setRuleToInspect({
-                                rule: entry.rule,
-                                isOverride: overrideRow,
-                                listIndex: entry.listIndex
-                              })
-                            }
-                            onEdit={() => openEditModal(entry.rule, overrideRow)}
-                            onDelete={
-                              overrideRow ? () => handleDeleteOverrideRule(entry.rule) : undefined
-                            }
-                          />
-                        </div>
-                      )
-                    }}
+                    itemContent={(i, entry) => renderRuleRow(entry, i % 2 === 1)}
                   />
                 )}
               </div>
-              {!isReviewCurrentVersion() && (
-                <footer className="shrink-0 h-6 px-2.5 border-t border-divider bg-content1/50 flex items-center justify-between gap-2 text-2xs font-mono tabular-nums text-default-500">
-                  <span className="truncate">
-                    {groupedRuleSections
-                      ? `${groupedRuleSections.groupsList.length} groups · `
-                      : ''}
-                    {unifiedListItems.length.toLocaleString()} rules
-                    {overrideRules.length > 0 ? ` · ${overrideRules.length} overrides` : ''}
-                  </span>
-                  <span className="shrink-0">
-                    {ruleGroupBy !== 'none'
-                      ? `Grouped: ${
-                          { none: 'None', route: 'Route', type: 'Type', origin: 'Origin' }[
-                            ruleGroupBy
-                          ]
-                        }`
-                      : ruleSortBy === 'current'
-                        ? 'Match order'
-                        : `Sorted: ${
-                            {
-                              current: 'Match order',
-                              payload: 'Rule',
-                              type: 'Type',
-                              proxy: 'Route',
-                              origin: 'Origin'
-                            }[ruleSortBy]
-                          } (${ruleSortDirection === 'asc' ? 'A→Z' : 'Z→A'})`}
-                  </span>
-                </footer>
-              )}
+              <footer className="shrink-0 h-6 px-2.5 border-t border-divider bg-content1/50 flex items-center justify-between gap-2 text-2xs font-mono tabular-nums text-default-500">
+                <span className="truncate">
+                  {groupedRuleSections ? `${groupedRuleSections.groupsList.length} groups · ` : ''}
+                  {unifiedListItems.length.toLocaleString()} rules
+                  {overrideRules.length > 0 ? ` · ${overrideRules.length} overrides` : ''}
+                </span>
+                <span className="shrink-0">
+                  {ruleGroupBy !== 'none'
+                    ? `Grouped: ${
+                        { none: 'None', route: 'Route', type: 'Type', origin: 'Origin' }[
+                          ruleGroupBy
+                        ]
+                      }`
+                    : ruleSortBy === 'current'
+                      ? 'Match order'
+                      : `Sorted: ${
+                          {
+                            current: 'Match order',
+                            payload: 'Rule',
+                            type: 'Type',
+                            proxy: 'Route',
+                            origin: 'Origin'
+                          }[ruleSortBy]
+                        } (${ruleSortDirection === 'asc' ? 'A→Z' : 'Z→A'})`}
+                </span>
+              </footer>
             </>
           )}
         </div>

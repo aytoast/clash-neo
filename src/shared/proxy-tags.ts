@@ -94,14 +94,3 @@ export function computeProxyTags(
 
   return { country, tags }
 }
-
-/** Return Tailwind badge classes for a proxy tag. */
-export function tagBadgeClass(tag: string): string {
-  if (tag === 'ad-free') {
-    return 'text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/30'
-  }
-  if (tag === 'residential') {
-    return 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/30'
-  }
-  return 'text-default-500 bg-content2 border-divider'
-}

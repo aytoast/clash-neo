@@ -2,7 +2,6 @@ import { LuEllipsis } from 'react-icons/lu'
 import React, { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { mihomoRulesDisable } from '@renderer/utils/ipc'
-import { isReviewCurrentVersion } from '@renderer/review/version'
 import { isGeoRuleType } from '../../utils/sources'
 import InlineSpinner from '../base/inline-spinner'
 import RoutePill from '../base/route-pill'
@@ -191,42 +190,6 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
       </DropdownMenu>
     </div>
   ) : null
-
-  if (isReviewCurrentVersion()) {
-    return (
-      <div className="page-frame page-gutter pb-2">
-        <div
-          className={`flex flex-col gap-1.5 rounded-2xl bg-content1 p-3 transition-opacity duration-150 ${
-            !isEnabled ? 'opacity-50' : ''
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <span
-              title={displayPayload}
-              className="text-sm font-medium text-foreground flex-1 min-w-0 truncate select-text"
-            >
-              {displayPayload}
-            </span>
-            {actionsMenu}
-          </div>
-          <div className="row-secondary flex items-center gap-2 min-w-0 whitespace-nowrap">
-            <span className="font-mono shrink-0">{type}</span>
-            <span className="shrink-0">·</span>
-            <span
-              title={resolvedOriginLabel}
-              className={`truncate min-w-0 ${originStyle.className}`}
-            >
-              {resolvedOriginLabel}
-            </span>
-            <span className="shrink-0">·</span>
-            <span className="truncate min-w-0 max-w-[120px]" title={proxy}>
-              → {proxy}
-            </span>
-          </div>
-        </div>
-      </div>
-    )
-  }
 
   const rowClick = onInspect ?? onEdit
 

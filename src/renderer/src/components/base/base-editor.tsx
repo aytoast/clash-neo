@@ -1,4 +1,7 @@
-import React, { useMemo, useRef } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@heroui/react'
+import { useTranslation } from 'react-i18next'
+import { toast } from '@renderer/components/base/toast'
 type Language = 'yaml' | 'javascript' | 'css' | 'json' | 'text'
 
 interface Props {
@@ -89,5 +92,74 @@ export const BaseEditor: React.FC<Props> = ({ value, readOnly = false, language,
         className="h-full min-w-0 flex-1 resize-none overflow-auto bg-transparent px-3 py-2.5 font-mono text-xs leading-5 text-foreground outline-none select-text custom-scrollbar"
       />
     </div>
+  )
+}
+
+interface EditFileModalProps {
+  language: Language
+  header: React.ReactNode
+  headerClassName?: string
+  load: () => Promise<string>
+  save: (content: string) => Promise<void>
+  onClose: () => void
+}
+
+export const BaseEditFileModal: React.FC<EditFileModalProps> = ({
+  language,
+  header,
+  headerClassName = 'flex pb-0 app-drag',
+  load,
+  save,
+  onClose
+}) => {
+  const [currData, setCurrData] = useState('')
+  const [saving, setSaving] = useState(false)
+  const { t } = useTranslation()
+
+  useEffect(() => {
+    void load().then(setCurrData)
+  }, [load])
+
+  return (
+    <Modal
+      backdrop="blur"
+      classNames={{ backdrop: 'top-[32px]' }}
+      size="5xl"
+      hideCloseButton
+      isOpen={true}
+      onOpenChange={onClose}
+      scrollBehavior="inside"
+    >
+      <ModalContent className="h-full w-[calc(100%-100px)]">
+        <ModalHeader className={headerClassName}>{header}</ModalHeader>
+        <ModalBody className="h-full">
+          <BaseEditor language={language} value={currData} onChange={setCurrData} />
+        </ModalBody>
+        <ModalFooter className="pt-0">
+          <Button size="sm" variant="light" isDisabled={saving} onPress={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            size="sm"
+            color="primary"
+            isLoading={saving}
+            onPress={async () => {
+              if (saving) return
+              setSaving(true)
+              try {
+                await save(currData)
+                onClose()
+              } catch (e) {
+                toast.error(String(e))
+              } finally {
+                setSaving(false)
+              }
+            }}
+          >
+            {t('common.confirm')}
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
   )
 }

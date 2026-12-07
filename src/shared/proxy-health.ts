@@ -71,25 +71,6 @@ export function computeIpapiHealth(raw: Record<string, unknown>): ProxyHealthInf
   }
 }
 
-export function healthBadgeLabel(health: ProxyHealthInfo): string {
-  if (health.isAbuser && health.isTor) return 'abuser/tor'
-  if (health.isAbuser) return 'abuser'
-  if (health.isTor) return 'tor'
-  if (health.isDatacenter) return 'datacenter'
-  if (health.isProxy || health.isVpn) return 'vpn'
-  return 'clean'
-}
-
-export function healthBadgeClass(score: number): string {
-  if (score >= 80) {
-    return 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
-  }
-  if (score >= 50) {
-    return 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/30'
-  }
-  return 'text-danger bg-danger/10 border-danger/30'
-}
-
 /** Parse http://ip-api.com/json/ + ipinfo.io into a normalized 0-100 proxy health score. */
 export function computeIpApiComHealth(
   ip: string,

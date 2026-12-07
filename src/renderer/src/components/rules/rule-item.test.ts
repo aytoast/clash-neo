@@ -49,10 +49,6 @@ vi.mock('@renderer/utils/ipc', () => ({
   mihomoRulesDisable: vi.fn()
 }))
 
-vi.mock('@renderer/review/version', () => ({
-  isReviewCurrentVersion: () => false
-}))
-
 describe('RuleItem payload truncation and translations', () => {
   it('truncates long compound payload on a single line with title attribute', () => {
     activeTranslations = enUS as unknown as Record<string, string>

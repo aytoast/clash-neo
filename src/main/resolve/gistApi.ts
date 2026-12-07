@@ -39,19 +39,23 @@ function assertGithubOk(res: chromeRequest.Response, action: string): void {
   }
 }
 
-async function listGists(token: string): Promise<GistInfo[]> {
+const GIST_DESCRIPTION = 'Auto Synced Clash Party Runtime Config'
+
+async function githubRequestOptions(token: string) {
   const { 'mixed-port': port = DEFAULT_MIHOMO_PORTS.mixed } = await getControledMihomoConfig()
-  const res = await chromeRequest.get('https://api.github.com/gists', {
+  return {
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${token}`,
       'X-GitHub-Api-Version': '2022-11-28'
     },
-    proxy: {
-      protocol: 'http',
-      host: '127.0.0.1',
-      port
-    },
+    proxy: { protocol: 'http' as const, host: '127.0.0.1', port }
+  }
+}
+
+async function listGists(token: string): Promise<GistInfo[]> {
+  const res = await chromeRequest.get('https://api.github.com/gists', {
+    ...(await githubRequestOptions(token)),
     responseType: 'json'
   })
   assertGithubOk(res, 'list gists')
@@ -59,50 +63,26 @@ async function listGists(token: string): Promise<GistInfo[]> {
 }
 
 async function createGist(token: string, content: string): Promise<void> {
-  const { 'mixed-port': port = DEFAULT_MIHOMO_PORTS.mixed } = await getControledMihomoConfig()
   const res = await chromeRequest.post(
     'https://api.github.com/gists',
     {
-      description: 'Auto Synced Clash Party Runtime Config',
+      description: GIST_DESCRIPTION,
       public: false,
       files: { 'clash-party.yaml': { content } }
     },
-    {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${token}`,
-        'X-GitHub-Api-Version': '2022-11-28'
-      },
-      proxy: {
-        protocol: 'http',
-        host: '127.0.0.1',
-        port
-      }
-    }
+    await githubRequestOptions(token)
   )
   assertGithubOk(res, 'create gist')
 }
 
 async function updateGist(token: string, id: string, content: string): Promise<void> {
-  const { 'mixed-port': port = DEFAULT_MIHOMO_PORTS.mixed } = await getControledMihomoConfig()
   const res = await chromeRequest.patch(
     `https://api.github.com/gists/${id}`,
     {
-      description: 'Auto Synced Clash Party Runtime Config',
+      description: GIST_DESCRIPTION,
       files: { 'clash-party.yaml': { content } }
     },
-    {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${token}`,
-        'X-GitHub-Api-Version': '2022-11-28'
-      },
-      proxy: {
-        protocol: 'http',
-        host: '127.0.0.1',
-        port
-      }
-    }
+    await githubRequestOptions(token)
   )
   assertGithubOk(res, 'update gist')
 }
@@ -110,24 +90,19 @@ async function updateGist(token: string, id: string, content: string): Promise<v
 export async function getGistUrl(): Promise<string> {
   const { githubToken } = await getAppConfig()
   if (!githubToken) return ''
-  const gists = await listGists(githubToken)
-  const gist = gists.find((gist) => gist.description === 'Auto Synced Clash Party Runtime Config')
-  if (gist) {
-    return gist.html_url
-  } else {
+  let gist = (await listGists(githubToken)).find((g) => g.description === GIST_DESCRIPTION)
+  if (!gist) {
     await uploadRuntimeConfig()
-    const gists = await listGists(githubToken)
-    const gist = gists.find((gist) => gist.description === 'Auto Synced Clash Party Runtime Config')
+    gist = (await listGists(githubToken)).find((g) => g.description === GIST_DESCRIPTION)
     if (!gist) throw new Error('Gist not found')
-    return gist.html_url
   }
+  return gist.html_url
 }
 
 async function uploadRuntimeConfigContent(runtimeConfig: string): Promise<boolean> {
   const { githubToken, gistAgeEncrypt = false, gistAgeRecipient } = await getAppConfig()
   if (!githubToken) return false
-  const gists = await listGists(githubToken)
-  const gist = gists.find((gist) => gist.description === 'Auto Synced Clash Party Runtime Config')
+  const gist = (await listGists(githubToken)).find((g) => g.description === GIST_DESCRIPTION)
   const config = gistAgeEncrypt
     ? await encryptAgeContent(runtimeConfig, gistAgeRecipient, 'gist runtime config')
     : runtimeConfig

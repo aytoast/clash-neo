@@ -30,9 +30,7 @@ interface IpcApi {
   mihomoProxies: () => Promise<IMihomoProxies>
   mihomoGroups: (includeHidden?: boolean) => Promise<IMihomoMixedGroup[]>
   mihomoProxyProviders: () => Promise<IMihomoProxyProviders>
-  mihomoUpdateProxyProviders: (name: string) => Promise<void>
   mihomoRuleProviders: () => Promise<IMihomoRuleProviders>
-  mihomoUpdateRuleProviders: (name: string) => Promise<void>
   mihomoChangeProxy: (group: string, proxy: string) => Promise<IMihomoProxy>
   mihomoUnfixedProxy: (group: string) => Promise<IMihomoProxy>
   mihomoUpgradeGeo: () => Promise<void>
@@ -41,8 +39,6 @@ interface IpcApi {
   mihomoProxyDelay: (proxy: string, url?: string, provider?: string) => Promise<IMihomoDelay>
   mihomoGroupDelay: (group: string, url?: string) => Promise<IMihomoGroupDelay>
   patchMihomoConfig: (patch: Partial<IMihomoConfig>) => Promise<void>
-  mihomoSmartGroupWeights: (groupName: string) => Promise<Record<string, number>>
-  mihomoSmartFlushCache: (configName?: string) => Promise<void>
   queryTrafficUsageOverview: (
     type: TrafficUsageDimension,
     startTime: number,
@@ -99,11 +95,9 @@ interface IpcApi {
   ) => Promise<void>
   changeCurrentProfile: (id: string) => Promise<void>
   addProfileUpdater: (item: IProfileItem) => Promise<void>
-  removeProfileUpdater: (id: string) => Promise<void>
   // Override
   getOverrideConfig: (force?: boolean) => Promise<IOverrideConfig>
   setOverrideConfig: (config: IOverrideConfig) => Promise<void>
-  getOverrideItem: (id: string) => Promise<IOverrideItem | undefined>
   addOverrideItem: (item: Partial<IOverrideItem>) => Promise<void>
   removeOverrideItem: (id: string) => Promise<void>
   updateOverrideItem: (item: IOverrideItem) => Promise<void>
@@ -114,21 +108,9 @@ interface IpcApi {
   setFileStr: (path: string, str: string) => Promise<void>
   convertMrsRuleset: (path: string, behavior: string) => Promise<string>
   getRuntimeConfig: () => Promise<IMihomoConfig>
-  getRuntimeConfigStr: () => Promise<string>
-  getRuleStr: (id: string) => Promise<string>
-  setRuleStr: (id: string, str: string) => Promise<void>
   getLocalConfig: () => Promise<import('../../../shared/local-config').LocalState>
   getLocalNode: (name?: string) => Promise<import('../../../shared/local-config').LocalObject>
   createLocalNodes: (values: import('../../../shared/local-config').LocalObject[]) => Promise<void>
-  saveLocalNode: (
-    name: string,
-    value: import('../../../shared/local-config').LocalObject,
-    expected: import('../../../shared/local-config').LocalObject
-  ) => Promise<void>
-  removeLocalNode: (
-    name: string,
-    expected: import('../../../shared/local-config').LocalObject
-  ) => Promise<void>
   getLocalRulesEditor: () => Promise<import('../../../shared/local-config').LocalRuleEditor>
   saveLocalRules: (
     change: import('../../../shared/local-config').LocalRuleChange,
@@ -166,15 +148,6 @@ interface IpcApi {
   exportLocalConfig: () => Promise<
     import('../../../shared/local-config').LocalPreview & { path?: string }
   >
-  exportUnifiedProxies: (
-    target: import('../../../main/local/proxy-format-converter').ProxyExportFormat
-  ) => Promise<{ path?: string; usedSavedSnapshot?: boolean }>
-  exportCurrentConfiguration: (format?: 'Clash' | 'sing-box') => Promise<{ path?: string }>
-  convertSourceContent: (
-    input: string,
-    target: import('../../../main/local/proxy-format-converter').ProxyExportFormat
-  ) => Promise<{ text: string; omittedConfig: string[] }>
-  getUnifiedProxyCatalog: () => Promise<import('../../../shared/proxy-catalog').UnifiedProxyCatalog>
   getProxyTags: () => Promise<Record<string, string[]>>
   setProxyTags: (tags: Record<string, string[]>) => Promise<void>
   getProxyHealth: () => Promise<
@@ -183,9 +156,6 @@ interface IpcApi {
   probeProxyHealth: (
     proxyName: string
   ) => Promise<import('../../../shared/proxy-health').ProxyHealthInfo>
-  refreshProxyLocations: () => Promise<{ checked: number; failed: number }>
-  refreshLocalSource: (id: string) => Promise<import('../../../shared/local-config').LocalPreview>
-  removeLocalSource: (id: string) => Promise<import('../../../shared/local-config').LocalPreview>
   getFilePath: (ext: string[], title?: string, filterName?: string) => Promise<string[] | undefined>
   readTextFile: (filePath: string) => Promise<string>
   readImageFileDataURL: (filePath: string) => Promise<string>
@@ -198,13 +168,10 @@ interface IpcApi {
   startMonitor: () => Promise<void>
   quitWithoutCore: () => Promise<void>
   // System
-  checkTunPermissions: () => Promise<boolean>
   grantTunPermissions: () => Promise<void>
-  manualGrantCorePermition: () => Promise<void>
   checkAdminPrivileges: () => Promise<boolean>
   restartAsAdmin: () => Promise<void>
   checkMihomoCorePermissions: () => Promise<boolean>
-  checkHighPrivilegeCore: () => Promise<boolean>
   showTunPermissionDialog: () => Promise<boolean>
   showErrorDialog: (title: string, message: string) => Promise<void>
   setupFirewall: () => Promise<void>
@@ -220,7 +187,6 @@ interface IpcApi {
     forceRefresh?: boolean
   ) => Promise<{ name: string; zipball_url: string; tarball_url: string }[]>
   installSpecificMihomoCore: (version: string) => Promise<void>
-  clearMihomoVersionCache: () => Promise<void>
   // Backup
   webdavBackup: () => Promise<boolean>
   webdavRestore: (filename: string) => Promise<void>
@@ -243,8 +209,6 @@ interface IpcApi {
   subStoreFrontendPort: () => Promise<number>
   subStoreSubs: () => Promise<ISubStoreSub[]>
   subStoreCollections: () => Promise<ISubStoreSub[]>
-  subStoreFiles: () => Promise<ISubStoreSub[]>
-  exportSubStoreFile: (name: string) => Promise<{ path?: string; downloadStarted?: boolean }>
   convertSubStoreContent: (content: string, target: string) => Promise<string>
   // Theme
   resolveThemes: () => Promise<{ key: string; label: string; content: string }[]>
@@ -256,7 +220,6 @@ interface IpcApi {
   showTrayIcon: () => Promise<void>
   closeTrayIcon: () => Promise<void>
   updateTrayIcon: () => Promise<void>
-  getTrayTrafficStyle: () => Promise<ITrayTrafficStyle>
   // Window
   showMainWindow: () => Promise<void>
   closeMainWindow: () => Promise<void>
@@ -312,9 +275,7 @@ export const {
   mihomoProxies,
   mihomoGroups,
   mihomoProxyProviders,
-  mihomoUpdateProxyProviders,
   mihomoRuleProviders,
-  mihomoUpdateRuleProviders,
   mihomoChangeProxy,
   mihomoUnfixedProxy,
   mihomoUpgradeGeo,
@@ -323,8 +284,6 @@ export const {
   mihomoProxyDelay,
   mihomoGroupDelay,
   patchMihomoConfig,
-  mihomoSmartGroupWeights,
-  mihomoSmartFlushCache,
   queryTrafficUsageOverview,
   queryTrafficUsageBreakdown,
   importTrafficUsage,
@@ -357,11 +316,9 @@ export const {
   updateProfileItem,
   changeCurrentProfile,
   addProfileUpdater,
-  removeProfileUpdater,
   // Override
   getOverrideConfig,
   setOverrideConfig,
-  getOverrideItem,
   addOverrideItem,
   removeOverrideItem,
   updateOverrideItem,
@@ -372,14 +329,9 @@ export const {
   setFileStr,
   convertMrsRuleset,
   getRuntimeConfig,
-  getRuntimeConfigStr,
-  getRuleStr,
-  setRuleStr,
   getLocalConfig,
   getLocalNode,
   createLocalNodes,
-  saveLocalNode,
-  removeLocalNode,
   getLocalProxyGroup,
   getLocalRulesEditor,
   saveLocalRules,
@@ -392,17 +344,10 @@ export const {
   previewLocalConfig,
   publishLocalConfig,
   exportLocalConfig,
-  exportUnifiedProxies,
-  exportCurrentConfiguration,
-  convertSourceContent,
-  getUnifiedProxyCatalog,
   getProxyTags,
   setProxyTags,
   getProxyHealth,
   probeProxyHealth,
-  refreshProxyLocations,
-  refreshLocalSource,
-  removeLocalSource,
   getFilePath,
   readTextFile,
   readImageFileDataURL,
@@ -415,13 +360,10 @@ export const {
   startMonitor,
   quitWithoutCore,
   // System
-  checkTunPermissions,
   grantTunPermissions,
-  manualGrantCorePermition,
   checkAdminPrivileges,
   restartAsAdmin,
   checkMihomoCorePermissions,
-  checkHighPrivilegeCore,
   showTunPermissionDialog,
   showErrorDialog,
   setupFirewall,
@@ -434,7 +376,6 @@ export const {
   getVersion,
   fetchMihomoTags,
   installSpecificMihomoCore,
-  clearMihomoVersionCache,
   // Backup
   webdavBackup,
   webdavRestore,
@@ -454,8 +395,6 @@ export const {
   subStoreFrontendPort,
   subStoreSubs,
   subStoreCollections,
-  subStoreFiles,
-  exportSubStoreFile,
   convertSubStoreContent,
   // Theme
   resolveThemes,
@@ -467,7 +406,6 @@ export const {
   showTrayIcon,
   closeTrayIcon,
   updateTrayIcon,
-  getTrayTrafficStyle,
   // Window
   showMainWindow,
   closeMainWindow,

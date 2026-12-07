@@ -1,5 +1,6 @@
 import { Button, Tab, Input, Switch, Tabs, Divider } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
+import { EditableStringList } from '@renderer/components/base/editable-list'
 import { showErrorSync } from '@renderer/utils/error-display'
 import { MdDeleteForever } from 'react-icons/md'
 import SettingCard from '@renderer/components/base/base-setting-card'
@@ -99,47 +100,24 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
     setChanged(true)
   }
 
-  const handleListChange = (type: string, value: string, index: number): void => {
-    const list = [...values[type]]
-    if (value.trim()) {
-      if (index < list.length) {
-        list[index] = value
-      } else {
-        list.push(value)
-      }
-    } else {
-      list.splice(index, 1)
-    }
-    setValues({ ...values, [type]: list })
-  }
-
-  const renderListInputs = (type: string, placeholder: string): ReactNode => {
-    const currentItems = values[type]
-    const showNewLine = currentItems.every((item: string) => item.trim() !== '')
-
-    return [...currentItems, ...(showNewLine ? [''] : [])].map((item, index) => (
-      <div key={index} className="mt-2 flex">
-        <Input
-          fullWidth
-          size="sm"
-          placeholder={placeholder}
-          value={typeof item === 'string' ? item : item.domain}
-          onValueChange={(v) => handleListChange(type, v, index)}
-        />
-        {index < values[type].length && (
-          <Button
-            className="ml-2"
-            size="sm"
-            variant="flat"
-            color="warning"
-            onPress={() => handleListChange(type, '', index)}
-          >
-            <MdDeleteForever className="text-lg" />
-          </Button>
-        )}
-      </div>
-    ))
-  }
+  const renderListInputs = (
+    type:
+      | 'fakeIPFilter'
+      | 'defaultNameserver'
+      | 'nameserver'
+      | 'proxyServerNameserver'
+      | 'directNameserver'
+      | 'fallback'
+      | 'fallbackIpcidr'
+      | 'fallbackDomain',
+    placeholder: string
+  ): ReactNode => (
+    <EditableStringList
+      items={Array.isArray(values[type]) ? (values[type] as string[]) : []}
+      placeholder={placeholder}
+      onChange={(next) => setValues({ ...values, [type]: next })}
+    />
+  )
 
   const handleSubkeyChange = (type: string, domain: string, value: string, index: number): void => {
     const list = [...values[type]]

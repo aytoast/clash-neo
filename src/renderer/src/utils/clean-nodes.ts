@@ -45,16 +45,3 @@ export function cleanNodeName(name: string): string {
 
   return cleaned.length > 0 ? cleaned : name
 }
-
-export function cleanProxiesList<T extends { name: string }>(proxies: T[]): T[] {
-  if (!Array.isArray(proxies)) return proxies
-  return proxies.map((proxy) => {
-    if (proxy && typeof proxy.name === 'string') {
-      return {
-        ...proxy,
-        name: cleanNodeName(proxy.name)
-      }
-    }
-    return proxy
-  })
-}

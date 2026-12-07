@@ -3,7 +3,6 @@ import { motion, useReducedMotion } from 'motion/react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import BasePage from '@renderer/components/base/base-page'
 import { InlineSearchButton } from '@renderer/components/base/inline-search-button'
-import SettingsHubV2 from '@renderer/components/settings-v2/settings-hub-v2'
 import Actions from '@renderer/components/settings/actions'
 import GeneralConfig from '@renderer/components/settings/general-config'
 import LocalBackupConfig from '@renderer/components/settings/local-backup-config'
@@ -14,7 +13,6 @@ import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { version } from '@renderer/utils/init'
 import { useResizableSidebar } from '@renderer/hooks/use-resizable-sidebar'
-import { getReviewVersion } from '@renderer/review/version'
 import { IoLogoGithub } from 'react-icons/io5'
 import {
   LuChevronRight,
@@ -220,16 +218,6 @@ const CATEGORIES: ReadonlyArray<CategoryItem> = [
 ]
 
 const SettingsHub: React.FC = () => {
-  if (
-    getReviewVersion() === 'new' &&
-    new URLSearchParams(window.location.search).get('reviewCandidate') !== 'proxy-kind'
-  ) {
-    return <SettingsHubV2 />
-  }
-  return <MobileSettingsHub />
-}
-
-const MobileSettingsHub: React.FC = () => {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const reducedMotion = useReducedMotion()

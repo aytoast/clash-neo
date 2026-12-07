@@ -87,241 +87,179 @@ export function buildDemoLiveConnections(
   const now = Date.now()
   const wave = Math.sin(tick * 0.9) * 0.45 + 0.55
   const burst = tick % 3 === 0 ? 1.35 : 0.72 + wave * 0.4
+  const mkConn = (
+    id: string,
+    ip: string,
+    geo: string,
+    asn: string,
+    srcPort: string,
+    host: string,
+    process: string,
+    processPath: string,
+    uploadSpeed: number,
+    downloadSpeed: number,
+    upload: number,
+    download: number,
+    ageMs: number,
+    chains: string[],
+    providerChains: string[],
+    rule: string,
+    rulePayload: string,
+    network: 'tcp' | 'udp' = 'tcp'
+  ): DemoMockConnection => ({
+    id,
+    isActive: true,
+    metadata: {
+      network,
+      type: 'HTTPS',
+      sourceIP: '127.0.0.1',
+      sourceGeoIP: ['LAN'],
+      sourceIPASN: '',
+      destinationIP: ip,
+      destinationGeoIP: [geo],
+      destinationIPASN: asn,
+      sourcePort: srcPort,
+      destinationPort: '443',
+      inboundIP: '127.0.0.1',
+      inboundPort: '7890',
+      inboundName: 'mixed-in',
+      inboundUser: '',
+      host,
+      dnsMode: 'normal',
+      uid: 1000,
+      process,
+      processPath,
+      specialProxy: '',
+      specialRules: '',
+      remoteDestination: `${ip}:443`,
+      dscp: 0,
+      sniffHost: host
+    },
+    uploadSpeed,
+    downloadSpeed,
+    upload,
+    download,
+    start: new Date(now - ageMs).toISOString(),
+    chains,
+    providerChains,
+    rule,
+    rulePayload
+  })
   const rawConns: DemoMockConnection[] = [
-    {
-      id: 'conn-1',
-      isActive: true,
-      metadata: {
-        network: 'tcp',
-        type: 'HTTPS',
-        sourceIP: '127.0.0.1',
-        sourceGeoIP: ['LAN'],
-        sourceIPASN: '',
-        destinationIP: '142.250.198.10',
-        destinationGeoIP: ['SG'],
-        destinationIPASN: 'AS15169',
-        sourcePort: '52140',
-        destinationPort: '443',
-        inboundIP: '127.0.0.1',
-        inboundPort: '7890',
-        inboundName: 'mixed-in',
-        inboundUser: '',
-        host: 'daily-cloudcode-pa.googleapis.com',
-        dnsMode: 'normal',
-        uid: 1000,
-        process: 'language_server.exe',
-        processPath: 'C:\\Users\\user\\AppData\\Local\\Programs\\language_server.exe',
-        specialProxy: '',
-        specialRules: '',
-        remoteDestination: '142.250.198.10:443',
-        dscp: 0,
-        sniffHost: 'daily-cloudcode-pa.googleapis.com'
-      },
-      uploadSpeed: Math.round(1024 * (28 + 34 * burst)),
-      downloadSpeed: Math.round(1024 * (110 + 180 * wave)),
-      upload: 110_018_545 + tick * 1024 * 32,
-      download: 891_660 + tick * 1024 * 120,
-      start: new Date(now - 1000 * 180).toISOString(),
-      chains: ['🇸🇬 新加坡01[直连]', 'Auto', 'Proxy'],
-      providerChains: ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
-      rule: 'DOMAIN-SUFFIX',
-      rulePayload: 'googleapis.com'
-    },
-    {
-      id: 'conn-2',
-      isActive: true,
-      metadata: {
-        network: 'tcp',
-        type: 'HTTPS',
-        sourceIP: '127.0.0.1',
-        sourceGeoIP: ['LAN'],
-        sourceIPASN: '',
-        destinationIP: '104.18.32.47',
-        destinationGeoIP: ['US'],
-        destinationIPASN: 'AS13335',
-        sourcePort: '52182',
-        destinationPort: '443',
-        inboundIP: '127.0.0.1',
-        inboundPort: '7890',
-        inboundName: 'mixed-in',
-        inboundUser: '',
-        host: 'chatgpt.com',
-        dnsMode: 'normal',
-        uid: 1000,
-        process: 'ChatGPT.exe',
-        processPath: 'C:\\Program Files\\WindowsApps\\OpenAI.ChatGPT\\ChatGPT.exe',
-        specialProxy: '',
-        specialRules: '',
-        remoteDestination: '104.18.32.47:443',
-        dscp: 0,
-        sniffHost: 'chatgpt.com'
-      },
-      uploadSpeed: Math.round(1024 * (6 + (tick % 5) * 3)),
-      downloadSpeed: Math.round(1024 * (140 + 260 * burst)),
-      upload: 1_038_287 + tick * 1024 * 8,
-      download: 692_310 + tick * 1024 * 190,
-      start: new Date(now - 1000 * 420).toISOString(),
-      chains: ['🇯🇵 日本01[直连]', 'JP', 'Proxy'],
-      providerChains: ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
-      rule: 'DOMAIN-SUFFIX',
-      rulePayload: 'chatgpt.com'
-    },
-    {
-      id: 'conn-3',
-      isActive: true,
-      metadata: {
-        network: 'tcp',
-        type: 'HTTPS',
-        sourceIP: '127.0.0.1',
-        sourceGeoIP: ['LAN'],
-        sourceIPASN: '',
-        destinationIP: '185.199.108.154',
-        destinationGeoIP: ['JP'],
-        destinationIPASN: 'AS54113',
-        sourcePort: '52204',
-        destinationPort: '443',
-        inboundIP: '127.0.0.1',
-        inboundPort: '7890',
-        inboundName: 'mixed-in',
-        inboundUser: '',
-        host: 'release-assets.githubusercontent.com',
-        dnsMode: 'normal',
-        uid: 1000,
-        process: 'Clash Neo.exe',
-        processPath: 'C:\\Program Files\\Clash Neo\\Clash Neo.exe',
-        specialProxy: '',
-        specialRules: '',
-        remoteDestination: '185.199.108.154:443',
-        dscp: 0,
-        sniffHost: 'release-assets.githubusercontent.com'
-      },
-      uploadSpeed: Math.round(1024 * (3 + (tick % 4) * 2)),
-      downloadSpeed: Math.round(1024 * (95 + 185 * (1 - wave))),
-      upload: 3_136 + tick * 1024 * 4,
-      download: 5_161_859 + tick * 1024 * 120,
-      start: new Date(now - 1000 * 300).toISOString(),
-      chains: ['🇯🇵 日本01[直连]', 'JP', 'Proxy'],
-      providerChains: ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
-      rule: 'DOMAIN-SUFFIX',
-      rulePayload: 'githubusercontent.com'
-    },
-    {
-      id: 'conn-4',
-      isActive: true,
-      metadata: {
-        network: 'tcp',
-        type: 'HTTPS',
-        sourceIP: '127.0.0.1',
-        sourceGeoIP: ['LAN'],
-        sourceIPASN: '',
-        destinationIP: '208.103.161.1',
-        destinationGeoIP: ['SG'],
-        destinationIPASN: 'AS13335',
-        sourcePort: '52240',
-        destinationPort: '443',
-        inboundIP: '127.0.0.1',
-        inboundPort: '7890',
-        inboundName: 'mixed-in',
-        inboundUser: '',
-        host: 'msgstore.app.notion.com',
-        dnsMode: 'normal',
-        uid: 1000,
-        process: 'Notion.exe',
-        processPath: 'C:\\Users\\user\\AppData\\Local\\Programs\\Notion\\Notion.exe',
-        specialProxy: '',
-        specialRules: '',
-        remoteDestination: '208.103.161.1:443',
-        dscp: 0,
-        sniffHost: 'msgstore.app.notion.com'
-      },
-      uploadSpeed: Math.round(1024 * (9 + (tick % 6) * 2)),
-      downloadSpeed: Math.round(1024 * (38 + 64 * burst)),
-      upload: 268_896 + tick * 1024 * 10,
-      download: 283_489 + tick * 1024 * 48,
-      start: new Date(now - 1000 * 120).toISOString(),
-      chains: ['🇸🇬 新加坡01[直连]', 'SG', 'Proxy'],
-      providerChains: ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
-      rule: 'DOMAIN-SUFFIX',
-      rulePayload: 'notion.com'
-    },
-    {
-      id: 'conn-5',
-      isActive: true,
-      metadata: {
-        network: 'tcp',
-        type: 'HTTPS',
-        sourceIP: '127.0.0.1',
-        sourceGeoIP: ['LAN'],
-        sourceIPASN: '',
-        destinationIP: '47.110.22.18',
-        destinationGeoIP: ['CN'],
-        destinationIPASN: 'AS37963',
-        sourcePort: '52290',
-        destinationPort: '443',
-        inboundIP: '127.0.0.1',
-        inboundPort: '7890',
-        inboundName: 'mixed-in',
-        inboundUser: '',
-        host: 'er.ns.aliyuncs.com',
-        dnsMode: 'normal',
-        uid: 1000,
-        process: 'Unknown',
-        processPath: '',
-        specialProxy: '',
-        specialRules: '',
-        remoteDestination: '47.110.22.18:443',
-        dscp: 0,
-        sniffHost: 'er.ns.aliyuncs.com'
-      },
-      uploadSpeed: 1024 * (2 + (tick % 3)),
-      downloadSpeed: 1024 * (14 + ((tick * 3) % 18)),
-      upload: 51_619 + tick * 1024 * 2,
-      download: 398_014 + tick * 1024 * 16,
-      start: new Date(now - 1000 * 90).toISOString(),
-      chains: ['DIRECT'],
-      providerChains: [],
-      rule: 'GEOIP',
-      rulePayload: 'CN'
-    },
-    {
-      id: 'conn-6',
-      isActive: true,
-      metadata: {
-        network: 'tcp',
-        type: 'HTTPS',
-        sourceIP: '127.0.0.1',
-        sourceGeoIP: ['LAN'],
-        sourceIPASN: '',
-        destinationIP: '150.171.22.12',
-        destinationGeoIP: ['SG'],
-        destinationIPASN: 'AS8075',
-        sourcePort: '52310',
-        destinationPort: '443',
-        inboundIP: '127.0.0.1',
-        inboundPort: '7890',
-        inboundName: 'mixed-in',
-        inboundUser: '',
-        host: 'www.linkedin.com',
-        dnsMode: 'normal',
-        uid: 1000,
-        process: 'chrome.exe',
-        processPath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-        specialProxy: '',
-        specialRules: '',
-        remoteDestination: '150.171.22.12:443',
-        dscp: 0,
-        sniffHost: 'www.linkedin.com'
-      },
-      uploadSpeed: Math.round(1024 * (7 + (tick % 4) * 3)),
-      downloadSpeed: Math.round(1024 * (52 + 88 * wave)),
-      upload: 135_424 + tick * 1024 * 7,
-      download: 122_493 + tick * 1024 * 60,
-      start: new Date(now - 1000 * 210).toISOString(),
-      chains: ['🇸🇬 新加坡01[直连]', 'SG', 'Proxy'],
-      providerChains: ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
-      rule: 'MATCH',
-      rulePayload: 'Proxy'
-    }
+    mkConn(
+      'conn-1',
+      '142.250.198.10',
+      'SG',
+      'AS15169',
+      '52140',
+      'daily-cloudcode-pa.googleapis.com',
+      'language_server.exe',
+      'C:\\Users\\user\\AppData\\Local\\Programs\\language_server.exe',
+      Math.round(1024 * (28 + 34 * burst)),
+      Math.round(1024 * (110 + 180 * wave)),
+      110_018_545 + tick * 1024 * 32,
+      891_660 + tick * 1024 * 120,
+      180_000,
+      ['🇸🇬 新加坡01[直连]', 'Auto', 'Proxy'],
+      ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
+      'DOMAIN-SUFFIX',
+      'googleapis.com'
+    ),
+    mkConn(
+      'conn-2',
+      '104.18.32.47',
+      'US',
+      'AS13335',
+      '52182',
+      'chatgpt.com',
+      'ChatGPT.exe',
+      'C:\\Program Files\\WindowsApps\\OpenAI.ChatGPT\\ChatGPT.exe',
+      Math.round(1024 * (6 + (tick % 5) * 3)),
+      Math.round(1024 * (140 + 260 * burst)),
+      1_038_287 + tick * 1024 * 8,
+      692_310 + tick * 1024 * 190,
+      420_000,
+      ['🇯🇵 日本01[直连]', 'JP', 'Proxy'],
+      ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
+      'DOMAIN-SUFFIX',
+      'chatgpt.com'
+    ),
+    mkConn(
+      'conn-3',
+      '185.199.108.154',
+      'JP',
+      'AS54113',
+      '52204',
+      'release-assets.githubusercontent.com',
+      'Clash Neo.exe',
+      'C:\\Program Files\\Clash Neo\\Clash Neo.exe',
+      Math.round(1024 * (3 + (tick % 4) * 2)),
+      Math.round(1024 * (95 + 185 * (1 - wave))),
+      3_136 + tick * 1024 * 4,
+      5_161_859 + tick * 1024 * 120,
+      300_000,
+      ['🇯🇵 日本01[直连]', 'JP', 'Proxy'],
+      ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
+      'DOMAIN-SUFFIX',
+      'githubusercontent.com'
+    ),
+    mkConn(
+      'conn-4',
+      '208.103.161.1',
+      'SG',
+      'AS13335',
+      '52240',
+      'msgstore.app.notion.com',
+      'Notion.exe',
+      'C:\\Users\\user\\AppData\\Local\\Programs\\Notion\\Notion.exe',
+      Math.round(1024 * (9 + (tick % 6) * 2)),
+      Math.round(1024 * (38 + 64 * burst)),
+      268_896 + tick * 1024 * 10,
+      283_489 + tick * 1024 * 48,
+      120_000,
+      ['🇸🇬 新加坡01[直连]', 'SG', 'Proxy'],
+      ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
+      'DOMAIN-SUFFIX',
+      'notion.com'
+    ),
+    mkConn(
+      'conn-5',
+      '47.110.22.18',
+      'CN',
+      'AS37963',
+      '52290',
+      'er.ns.aliyuncs.com',
+      'Unknown',
+      '',
+      1024 * (2 + (tick % 3)),
+      1024 * (14 + ((tick * 3) % 18)),
+      51_619 + tick * 1024 * 2,
+      398_014 + tick * 1024 * 16,
+      90_000,
+      ['DIRECT'],
+      [],
+      'GEOIP',
+      'CN'
+    ),
+    mkConn(
+      'conn-6',
+      '150.171.22.12',
+      'SG',
+      'AS8075',
+      '52310',
+      'www.linkedin.com',
+      'chrome.exe',
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      Math.round(1024 * (7 + (tick % 4) * 3)),
+      Math.round(1024 * (52 + 88 * wave)),
+      135_424 + tick * 1024 * 7,
+      122_493 + tick * 1024 * 60,
+      210_000,
+      ['🇸🇬 新加坡01[直连]', 'SG', 'Proxy'],
+      ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'],
+      'MATCH',
+      'Proxy'
+    )
   ]
   if (isHuge) {
     const hugeHosts = [
@@ -346,19 +284,14 @@ export function buildDemoLiveConnections(
       'WeChat.exe',
       'curl.exe'
     ]
-    // 144 staggered concurrent sessions across the past 180s (proxy / direct / blocked mix)
-    // plus a rotating burst cohort so closed spans also accumulate over ticks
-    const steadyCount = 132
     const burstCohort = Math.floor(tick / 2)
-    for (let i = 0; i < steadyCount; i++) {
+    for (let i = 0; i < 132; i++) {
       const routeKind = i % 10 === 0 ? 'blocked' : i % 4 === 0 ? 'direct' : 'proxy'
       const baseHost = hugeHosts[i % hugeHosts.length]
       const shard = Math.floor(i / hugeHosts.length)
       const host = shard === 0 ? baseHost : `s${shard}.${baseHost}`
       const proc = hugeProcesses[(i + shard) % hugeProcesses.length]
-      // Cluster starts into 6 realistic burst waves over the last 180s
-      const waveIdx = i % 6
-      const ageMs = 175_000 - waveIdx * 28_000 - ((i * 7919) % 14_000)
+      const ageMs = 175_000 - (i % 6) * 28_000 - ((i * 7919) % 14_000)
       const isHeavy = i % 7 === 0
       const downSpeed =
         routeKind === 'blocked'
@@ -368,101 +301,60 @@ export function buildDemoLiveConnections(
         routeKind === 'blocked'
           ? 0
           : Math.round(1024 * ((isHeavy ? 18 : 4) + ((i * 7) % 11) * burst))
-      rawConns.push({
-        id: `huge-conn-${i}`,
-        isActive: true,
-        metadata: {
-          network: i % 5 === 0 ? 'udp' : 'tcp',
-          type: 'HTTPS',
-          sourceIP: '127.0.0.1',
-          sourceGeoIP: ['LAN'],
-          sourceIPASN: '',
-          destinationIP: `198.51.${100 + (i % 40)}.${(i % 200) + 10}`,
-          destinationGeoIP: [routeKind === 'direct' ? 'CN' : 'SG'],
-          destinationIPASN: routeKind === 'direct' ? 'AS45090' : 'AS15169',
-          sourcePort: String(40000 + i),
-          destinationPort: '443',
-          inboundIP: '127.0.0.1',
-          inboundPort: '7890',
-          inboundName: 'mixed-in',
-          inboundUser: '',
+      rawConns.push(
+        mkConn(
+          `huge-conn-${i}`,
+          `198.51.${100 + (i % 40)}.${(i % 200) + 10}`,
+          routeKind === 'direct' ? 'CN' : 'SG',
+          routeKind === 'direct' ? 'AS45090' : 'AS15169',
+          String(40000 + i),
           host,
-          dnsMode: 'normal',
-          uid: 1000,
-          process: proc,
-          processPath: `C:\\Program Files\\App\\${proc}`,
-          specialProxy: '',
-          specialRules: '',
-          remoteDestination: `198.51.${100 + (i % 40)}.${(i % 200) + 10}:443`,
-          dscp: 0,
-          sniffHost: host
-        },
-        uploadSpeed: upSpeed,
-        downloadSpeed: downSpeed,
-        upload: upSpeed * (6 + (i % 12)) + tick * 2048,
-        download: downSpeed * (8 + (i % 18)) + tick * 12288,
-        start: new Date(now - Math.max(1500, ageMs)).toISOString(),
-        chains:
+          proc,
+          `C:\\Program Files\\App\\${proc}`,
+          upSpeed,
+          downSpeed,
+          upSpeed * (6 + (i % 12)) + tick * 2048,
+          downSpeed * (8 + (i % 18)) + tick * 12288,
+          Math.max(1500, ageMs),
           routeKind === 'blocked'
             ? ['REJECT']
             : routeKind === 'direct'
               ? ['DIRECT']
               : ['🇸🇬 新加坡 01', 'Proxy'],
-        providerChains: routeKind === 'proxy' ? ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'] : [],
-        rule:
+          routeKind === 'proxy' ? ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'] : [],
           routeKind === 'blocked' ? 'DOMAIN-KEYWORD' : routeKind === 'direct' ? 'GEOIP' : 'MATCH',
-        rulePayload: routeKind === 'blocked' ? 'ads' : routeKind === 'direct' ? 'CN' : 'Proxy'
-      })
+          routeKind === 'blocked' ? 'ads' : routeKind === 'direct' ? 'CN' : 'Proxy',
+          i % 5 === 0 ? 'udp' : 'tcp'
+        )
+      )
     }
     for (let j = 0; j < 18; j++) {
       const routeKind = j % 6 === 0 ? 'blocked' : j % 3 === 0 ? 'direct' : 'proxy'
-      const host = hugeHosts[(j + burstCohort) % hugeHosts.length]
-      rawConns.push({
-        id: `huge-burst-${burstCohort}-${j}`,
-        isActive: true,
-        metadata: {
-          network: 'tcp',
-          type: 'HTTPS',
-          sourceIP: '127.0.0.1',
-          sourceGeoIP: ['LAN'],
-          sourceIPASN: '',
-          destinationIP: `203.0.113.${20 + j}`,
-          destinationGeoIP: [routeKind === 'direct' ? 'CN' : 'JP'],
-          destinationIPASN: 'AS13335',
-          sourcePort: String(55000 + j),
-          destinationPort: '443',
-          inboundIP: '127.0.0.1',
-          inboundPort: '7890',
-          inboundName: 'mixed-in',
-          inboundUser: '',
-          host,
-          dnsMode: 'normal',
-          uid: 1000,
-          process: 'chrome.exe',
-          processPath: 'C:\\Program Files\\Google\\Chrome\\chrome.exe',
-          specialProxy: '',
-          specialRules: '',
-          remoteDestination: `203.0.113.${20 + j}:443`,
-          dscp: 0,
-          sniffHost: host
-        },
-        uploadSpeed: routeKind === 'blocked' ? 0 : Math.round(1024 * (12 + j * 3)),
-        downloadSpeed: routeKind === 'blocked' ? 0 : Math.round(1024 * (64 + j * 14)),
-        upload: 18_432 + j * 4096,
-        download: 145_000 + j * 24_576,
-        start: new Date(now - (1200 + j * 350)).toISOString(),
-        chains:
+      rawConns.push(
+        mkConn(
+          `huge-burst-${burstCohort}-${j}`,
+          `203.0.113.${20 + j}`,
+          routeKind === 'direct' ? 'CN' : 'JP',
+          'AS13335',
+          String(55000 + j),
+          hugeHosts[(j + burstCohort) % hugeHosts.length],
+          'chrome.exe',
+          'C:\\Program Files\\Google\\Chrome\\chrome.exe',
+          routeKind === 'blocked' ? 0 : Math.round(1024 * (12 + j * 3)),
+          routeKind === 'blocked' ? 0 : Math.round(1024 * (64 + j * 14)),
+          18_432 + j * 4096,
+          145_000 + j * 24_576,
+          1200 + j * 350,
           routeKind === 'blocked'
             ? ['REJECT']
             : routeKind === 'direct'
               ? ['DIRECT']
               : ['🇯🇵 日本 01', 'Proxy'],
-        providerChains: routeKind === 'proxy' ? ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'] : [],
-        rule:
+          routeKind === 'proxy' ? ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'] : [],
           routeKind === 'blocked' ? 'DOMAIN-SUFFIX' : routeKind === 'direct' ? 'GEOIP' : 'MATCH',
-        rulePayload:
           routeKind === 'blocked' ? 'doubleclick.net' : routeKind === 'direct' ? 'CN' : 'Proxy'
-      })
+        )
+      )
     }
   }
   const conns = rawConns.filter((c) => !closedIds.has(c.id))
@@ -796,118 +688,64 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
             all: [{ name: 'A', type: 'VLESS', delay: 1 }]
           }
         ],
-        baseRules: [
-          {
-            type: 'IP-CIDR',
-            payload: '2001:0db8:85a3:0000:0000:8a2e:0370:7334/128',
-            proxy: 'REJECT',
-            size: 1000000,
-            extra: { disabled: false, hitCount: 1000000 }
-          },
-          {
-            type: 'PROCESS-NAME',
-            payload: 'Q3 Board Deck — FINAL (revised) v12 [approved by legal].exe',
-            proxy: longGroupName,
-            size: 1284,
-            extra: { disabled: false, hitCount: 1284 }
-          },
-          {
-            type: 'DOMAIN',
-            payload: 'a.b',
-            proxy: 'DIRECT',
-            size: 1,
-            extra: { disabled: true, hitCount: 1 }
-          },
-          {
-            type: 'DOMAIN-KEYWORD',
-            payload: 'Benachrichtigungseinstellungen',
-            proxy: longGroupName,
-            size: 0,
-            extra: { disabled: false, hitCount: 0 }
-          },
-          {
-            type: 'GEOIP',
-            payload: 'CN',
-            proxy: 'DIRECT',
-            size: 940,
-            extra: { disabled: false, hitCount: 940 }
-          },
-          {
-            type: 'GEOSITE',
-            payload: 'category-ads-all',
-            proxy: 'REJECT',
-            size: 512,
-            extra: { disabled: false, hitCount: 512 }
-          },
-          {
-            type: 'IP-ASN',
-            payload: '13335',
-            proxy: 'Proxy',
-            size: 128,
-            extra: { disabled: false, hitCount: 128 }
-          },
-          {
-            type: 'MATCH',
-            payload: 'FINAL',
-            proxy: 'Proxy',
-            size: 42,
-            extra: { disabled: false, hitCount: 42 }
-          }
-        ],
-        proxyHealth: {
-          [longNodeName]: {
-            ip: '203.0.113.42',
-            country: 'HK',
-            isAbuser: true,
-            isDatacenter: true,
-            isTor: false,
-            isProxy: false,
-            isVpn: false,
-            companyType: 'hosting',
-            score: 0,
-            checkedAt: Date.now() - 180_000,
-            source: 'ipapi.is'
-          },
-          '👩🏽‍💻 Đặng Thị Ngọc Hân Edge': {
-            ip: '198.51.100.77',
-            country: 'VN',
-            isAbuser: false,
-            isDatacenter: true,
-            isTor: false,
-            isProxy: false,
-            isVpn: false,
-            companyType: 'hosting',
-            score: 50,
-            checkedAt: Date.now() - 180_000,
-            source: 'ipapi.is'
-          },
-          '🦊 Fox Tunnel': {
-            ip: '192.0.2.88',
-            country: 'JP',
-            isAbuser: false,
-            isDatacenter: false,
-            isTor: false,
-            isProxy: false,
-            isVpn: false,
-            companyType: 'isp',
-            score: 100,
-            checkedAt: Date.now() - 180_000,
-            source: 'ipapi.is'
-          },
-          A: {
-            ip: '45.77.181.33',
-            country: 'US',
-            isAbuser: false,
-            isDatacenter: false,
-            isTor: false,
-            isProxy: false,
-            isVpn: true,
-            companyType: 'business',
-            score: 85,
-            checkedAt: Date.now() - 180_000,
-            source: 'ipapi.is'
-          }
-        }
+        baseRules: (
+          [
+            ['IP-CIDR', '2001:0db8:85a3:0000:0000:8a2e:0370:7334/128', 'REJECT', 1000000, false],
+            [
+              'PROCESS-NAME',
+              'Q3 Board Deck — FINAL (revised) v12 [approved by legal].exe',
+              longGroupName,
+              1284,
+              false
+            ],
+            ['DOMAIN', 'a.b', 'DIRECT', 1, true],
+            ['DOMAIN-KEYWORD', 'Benachrichtigungseinstellungen', longGroupName, 0, false],
+            ['GEOIP', 'CN', 'DIRECT', 940, false],
+            ['GEOSITE', 'category-ads-all', 'REJECT', 512, false],
+            ['IP-ASN', '13335', 'Proxy', 128, false],
+            ['MATCH', 'FINAL', 'Proxy', 42, false]
+          ] as const
+        ).map(([type, payload, proxy, size, disabled]) => ({
+          type,
+          payload,
+          proxy,
+          size,
+          extra: { disabled, hitCount: size }
+        })),
+        proxyHealth: Object.fromEntries(
+          (
+            [
+              [longNodeName, '203.0.113.42', 'HK', true, true, false, 'hosting', 0],
+              [
+                '👩🏽‍💻 Đặng Thị Ngọc Hân Edge',
+                '198.51.100.77',
+                'VN',
+                false,
+                true,
+                false,
+                'hosting',
+                50
+              ],
+              ['🦊 Fox Tunnel', '192.0.2.88', 'JP', false, false, false, 'isp', 100],
+              ['A', '45.77.181.33', 'US', false, false, true, 'business', 85]
+            ] as const
+          ).map(([name, ip, country, isAbuser, isDatacenter, isVpn, companyType, score]) => [
+            name,
+            {
+              ip,
+              country,
+              isAbuser,
+              isDatacenter,
+              isTor: false,
+              isProxy: false,
+              isVpn,
+              companyType,
+              score,
+              checkedAt: Date.now() - 180_000,
+              source: 'ipapi.is' as const
+            }
+          ])
+        )
       }
     }
     return createInitialMockState('routing')
@@ -976,40 +814,23 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
     })
   }
 
+  const defaultLocalModules = {
+    general: 'mode: rule\n',
+    proxies: '[]\n',
+    'proxy-providers': '{}\n',
+    'proxy-groups': '[]\n',
+    rules: '[]\n',
+    'rule-providers': '{}\n',
+    'sub-rules': '{}\n',
+    dns: '{}\n',
+    hosts: '{}\n',
+    tun: '{}\n',
+    sniffer: '{}\n'
+  }
   const defaultLocalConfig = {
     revision: 1,
-    draft: {
-      sources: [],
-      modules: {
-        general: 'mode: rule\n',
-        proxies: '[]\n',
-        'proxy-providers': '{}\n',
-        'proxy-groups': '[]\n',
-        rules: '[]\n',
-        'rule-providers': '{}\n',
-        'sub-rules': '{}\n',
-        dns: '{}\n',
-        hosts: '{}\n',
-        tun: '{}\n',
-        sniffer: '{}\n'
-      }
-    },
-    published: {
-      sources: [],
-      modules: {
-        general: 'mode: rule\n',
-        proxies: '[]\n',
-        'proxy-providers': '{}\n',
-        'proxy-groups': '[]\n',
-        rules: '[]\n',
-        'rule-providers': '{}\n',
-        'sub-rules': '{}\n',
-        dns: '{}\n',
-        hosts: '{}\n',
-        tun: '{}\n',
-        sniffer: '{}\n'
-      }
-    }
+    draft: { sources: [], modules: { ...defaultLocalModules } },
+    published: { sources: [], modules: { ...defaultLocalModules } }
   }
 
   const emitAllConfigUpdates = (): void => {
@@ -1494,231 +1315,231 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
 
       const upper = activeLeaf.toUpperCase()
       const seededHealth = state.proxyHealth[activeLeaf]
-      const countryProfiles: Record<
-        string,
-        {
-          ip: string
-          country: string
-          country_code: string
-          city: string
-          latitude: number
-          longitude: number
-          asn: number
-          asn_organization: string
-        }
-      > = {
-        AE: {
-          ip: '185.107.56.31',
-          country: 'United Arab Emirates',
-          country_code: 'AE',
-          city: 'Dubai',
-          latitude: 25.2048,
-          longitude: 55.2708,
-          asn: 5384,
-          asn_organization: 'Emirates Telecom'
-        },
-        MD: {
-          ip: '185.181.229.18',
-          country: 'Moldova',
-          country_code: 'MD',
-          city: 'Chisinau',
-          latitude: 47.0105,
-          longitude: 28.8638,
-          asn: 8926,
-          asn_organization: 'Moldtelecom'
-        },
-        TH: {
-          ip: '203.150.19.44',
-          country: 'Thailand',
-          country_code: 'TH',
-          city: 'Bangkok',
-          latitude: 13.7563,
-          longitude: 100.5018,
-          asn: 132061,
-          asn_organization: 'CS Loxinfo'
-        },
-        MY: {
-          ip: '103.252.118.21',
-          country: 'Malaysia',
-          country_code: 'MY',
-          city: 'Kuala Lumpur',
-          latitude: 3.139,
-          longitude: 101.6869,
-          asn: 4788,
-          asn_organization: 'TM Net'
-        },
-        ID: {
-          ip: '103.147.92.35',
-          country: 'Indonesia',
-          country_code: 'ID',
-          city: 'Jakarta',
-          latitude: -6.2088,
-          longitude: 106.8456,
-          asn: 7713,
-          asn_organization: 'Telkom Indonesia'
-        },
-        PH: {
-          ip: '122.54.180.17',
-          country: 'Philippines',
-          country_code: 'PH',
-          city: 'Manila',
-          latitude: 14.5995,
-          longitude: 120.9842,
-          asn: 9299,
-          asn_organization: 'PLDT'
-        },
-        TR: {
-          ip: '185.85.190.42',
-          country: 'Turkey',
-          country_code: 'TR',
-          city: 'Istanbul',
-          latitude: 41.0082,
-          longitude: 28.9784,
-          asn: 9121,
-          asn_organization: 'Turk Telekom'
-        },
-        AU: {
-          ip: '139.99.212.14',
-          country: 'Australia',
-          country_code: 'AU',
-          city: 'Sydney',
-          latitude: -33.8688,
-          longitude: 151.2093,
-          asn: 16276,
-          asn_organization: 'OVH Sydney'
-        },
-        US: {
-          ip: '104.244.78.15',
-          country: 'United States',
-          country_code: 'US',
-          city: 'Los Angeles',
-          latitude: 34.0522,
-          longitude: -118.2437,
-          asn: 25820,
-          asn_organization: 'IT7 Networks'
-        },
-        JP: {
-          ip: '45.76.198.64',
-          country: 'Japan',
-          country_code: 'JP',
-          city: 'Tokyo',
-          latitude: 35.6762,
-          longitude: 139.6503,
-          asn: 20473,
-          asn_organization: 'Vultr Tokyo'
-        },
-        KR: {
-          ip: '13.125.98.42',
-          country: 'South Korea',
-          country_code: 'KR',
-          city: 'Seoul',
-          latitude: 37.5665,
-          longitude: 126.978,
-          asn: 16509,
-          asn_organization: 'Amazon Seoul'
-        },
-        DE: {
-          ip: '172.104.132.18',
-          country: 'Germany',
-          country_code: 'DE',
-          city: 'Frankfurt',
-          latitude: 50.1109,
-          longitude: 8.6821,
-          asn: 63949,
-          asn_organization: 'Akamai Frankfurt'
-        },
-        GB: {
-          ip: '178.79.138.22',
-          country: 'United Kingdom',
-          country_code: 'GB',
-          city: 'London',
-          latitude: 51.5074,
-          longitude: -0.1278,
-          asn: 63949,
-          asn_organization: 'Akamai London'
-        },
-        SG: {
-          ip: '103.216.122.18',
-          country: 'Singapore',
-          country_code: 'SG',
-          city: 'Singapore',
-          latitude: 1.3521,
-          longitude: 103.8198,
-          asn: 45102,
-          asn_organization: 'Alibaba Cloud SG'
-        },
-        HK: {
-          ip: '203.198.23.41',
-          country: 'Hong Kong',
-          country_code: 'HK',
-          city: 'Hong Kong',
-          latitude: 22.3193,
-          longitude: 114.1694,
-          asn: 4760,
-          asn_organization: 'HKT Limited'
-        }
+      const mkProfile = (
+        ip: string,
+        country: string,
+        country_code: string,
+        city: string,
+        latitude: number,
+        longitude: number,
+        asn: number,
+        asn_organization: string
+      ) => ({ ip, country, country_code, city, latitude, longitude, asn, asn_organization })
+      const countryProfiles: Record<string, ReturnType<typeof mkProfile>> = {
+        AE: mkProfile(
+          '185.107.56.31',
+          'United Arab Emirates',
+          'AE',
+          'Dubai',
+          25.2048,
+          55.2708,
+          5384,
+          'Emirates Telecom'
+        ),
+        MD: mkProfile(
+          '185.181.229.18',
+          'Moldova',
+          'MD',
+          'Chisinau',
+          47.0105,
+          28.8638,
+          8926,
+          'Moldtelecom'
+        ),
+        TH: mkProfile(
+          '203.150.19.44',
+          'Thailand',
+          'TH',
+          'Bangkok',
+          13.7563,
+          100.5018,
+          132061,
+          'CS Loxinfo'
+        ),
+        MY: mkProfile(
+          '103.252.118.21',
+          'Malaysia',
+          'MY',
+          'Kuala Lumpur',
+          3.139,
+          101.6869,
+          4788,
+          'TM Net'
+        ),
+        ID: mkProfile(
+          '103.147.92.35',
+          'Indonesia',
+          'ID',
+          'Jakarta',
+          -6.2088,
+          106.8456,
+          7713,
+          'Telkom Indonesia'
+        ),
+        PH: mkProfile(
+          '122.54.180.17',
+          'Philippines',
+          'PH',
+          'Manila',
+          14.5995,
+          120.9842,
+          9299,
+          'PLDT'
+        ),
+        TR: mkProfile(
+          '185.85.190.42',
+          'Turkey',
+          'TR',
+          'Istanbul',
+          41.0082,
+          28.9784,
+          9121,
+          'Turk Telekom'
+        ),
+        AU: mkProfile(
+          '139.99.212.14',
+          'Australia',
+          'AU',
+          'Sydney',
+          -33.8688,
+          151.2093,
+          16276,
+          'OVH Sydney'
+        ),
+        US: mkProfile(
+          '104.244.78.15',
+          'United States',
+          'US',
+          'Los Angeles',
+          34.0522,
+          -118.2437,
+          25820,
+          'IT7 Networks'
+        ),
+        JP: mkProfile(
+          '45.76.198.64',
+          'Japan',
+          'JP',
+          'Tokyo',
+          35.6762,
+          139.6503,
+          20473,
+          'Vultr Tokyo'
+        ),
+        KR: mkProfile(
+          '13.125.98.42',
+          'South Korea',
+          'KR',
+          'Seoul',
+          37.5665,
+          126.978,
+          16509,
+          'Amazon Seoul'
+        ),
+        DE: mkProfile(
+          '172.104.132.18',
+          'Germany',
+          'DE',
+          'Frankfurt',
+          50.1109,
+          8.6821,
+          63949,
+          'Akamai Frankfurt'
+        ),
+        GB: mkProfile(
+          '178.79.138.22',
+          'United Kingdom',
+          'GB',
+          'London',
+          51.5074,
+          -0.1278,
+          63949,
+          'Akamai London'
+        ),
+        SG: mkProfile(
+          '103.216.122.18',
+          'Singapore',
+          'SG',
+          'Singapore',
+          1.3521,
+          103.8198,
+          45102,
+          'Alibaba Cloud SG'
+        ),
+        HK: mkProfile(
+          '203.198.23.41',
+          'Hong Kong',
+          'HK',
+          'Hong Kong',
+          22.3193,
+          114.1694,
+          4760,
+          'HKT Limited'
+        )
       }
       const baseSeeded = seededHealth?.country ? countryProfiles[seededHealth.country] : undefined
+      const matchers: Array<[RegExp, ReturnType<typeof mkProfile>]> = [
+        [
+          /SAN\s*JOSE/i,
+          mkProfile(
+            '198.18.42.91',
+            'United States',
+            'US',
+            'San Jose',
+            37.3382,
+            -121.8863,
+            13335,
+            'Cloudflare Edge'
+          )
+        ],
+        [
+          /SEATTLE/i,
+          mkProfile(
+            '198.18.55.12',
+            'United States',
+            'US',
+            'Seattle',
+            47.6062,
+            -122.3321,
+            16509,
+            'Amazon AWS'
+          )
+        ],
+        [/\bUS\b|LOS\s*ANGELES|UNITED\s*STATES|美国|🇺🇸/i, countryProfiles.US],
+        [
+          /OSAKA/i,
+          mkProfile(
+            '153.127.84.19',
+            'Japan',
+            'JP',
+            'Osaka',
+            34.6937,
+            135.5023,
+            9370,
+            'Sakura Internet'
+          )
+        ],
+        [/\bJP\b|TOKYO|JAPAN|日本|🇯🇵/i, countryProfiles.JP],
+        [/\bKR\b|SEOUL|KOREA|韩国|🇰🇷/i, countryProfiles.KR],
+        [/\bDE\b|GERMANY|FRANKFURT|德国|🇩🇪/i, countryProfiles.DE],
+        [/\bGB\b|\bUK\b|LONDON|英国|🇬🇧/i, countryProfiles.GB],
+        [/\bSG\b|SINGAPORE|新加坡|🇸🇬/i, countryProfiles.SG]
+      ]
       const profile =
         upper === 'DIRECT'
-          ? {
-              ip: '116.228.89.14',
-              country: 'China',
-              country_code: 'CN',
-              city: 'Shanghai',
-              latitude: 31.2304,
-              longitude: 121.4737,
-              asn: 4134,
-              asn_organization: 'ChinaNet'
-            }
+          ? mkProfile(
+              '116.228.89.14',
+              'China',
+              'CN',
+              'Shanghai',
+              31.2304,
+              121.4737,
+              4134,
+              'ChinaNet'
+            )
           : baseSeeded
             ? { ...baseSeeded, ip: seededHealth.ip || baseSeeded.ip }
-            : /SAN\s*JOSE/i.test(activeLeaf)
-              ? {
-                  ip: '198.18.42.91',
-                  country: 'United States',
-                  country_code: 'US',
-                  city: 'San Jose',
-                  latitude: 37.3382,
-                  longitude: -121.8863,
-                  asn: 13335,
-                  asn_organization: 'Cloudflare Edge'
-                }
-              : /SEATTLE/i.test(activeLeaf)
-                ? {
-                    ip: '198.18.55.12',
-                    country: 'United States',
-                    country_code: 'US',
-                    city: 'Seattle',
-                    latitude: 47.6062,
-                    longitude: -122.3321,
-                    asn: 16509,
-                    asn_organization: 'Amazon AWS'
-                  }
-                : /\bUS\b|LOS\s*ANGELES|UNITED\s*STATES|美国|🇺🇸/i.test(activeLeaf)
-                  ? countryProfiles.US
-                  : /OSAKA/i.test(activeLeaf)
-                    ? {
-                        ip: '153.127.84.19',
-                        country: 'Japan',
-                        country_code: 'JP',
-                        city: 'Osaka',
-                        latitude: 34.6937,
-                        longitude: 135.5023,
-                        asn: 9370,
-                        asn_organization: 'Sakura Internet'
-                      }
-                    : /\bJP\b|TOKYO|JAPAN|日本|🇯🇵/i.test(activeLeaf)
-                      ? countryProfiles.JP
-                      : /\bKR\b|SEOUL|KOREA|韩国|🇰🇷/i.test(activeLeaf)
-                        ? countryProfiles.KR
-                        : /\bDE\b|GERMANY|FRANKFURT|德国|🇩🇪/i.test(activeLeaf)
-                          ? countryProfiles.DE
-                          : /\bGB\b|\bUK\b|LONDON|英国|🇬🇧/i.test(activeLeaf)
-                            ? countryProfiles.GB
-                            : /\bSG\b|SINGAPORE|新加坡|🇸🇬/i.test(activeLeaf)
-                              ? countryProfiles.SG
-                              : countryProfiles.HK
+            : (matchers.find(([re]) => re.test(activeLeaf))?.[1] ?? countryProfiles.HK)
 
       return {
         ...profile,

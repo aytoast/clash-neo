@@ -9,7 +9,6 @@ import 'flag-icons/css/flag-icons.min.css'
 import App from '@renderer/App'
 import PreviewStage from './components/base/preview-stage'
 import BaseErrorBoundary from './components/base/base-error-boundary'
-import { getReviewVersion } from './review/version'
 import { TooltipProvider } from './components/ui/tooltip'
 import { openDevTools, quitApp } from './utils/ipc'
 import { AppConfigProvider } from './hooks/use-app-config'
@@ -88,8 +87,7 @@ export async function mountApp(): Promise<void> {
     (window.electron as { __isBrowserShim?: boolean } | undefined)?.__isBrowserShim
   )
   const isDemoFrame = new URLSearchParams(window.location.search).get('demoFrame') === '1'
-  const isReviewMode = getReviewVersion() !== null || window.location.hash.startsWith('#/review')
-  const showPreviewStage = isBrowserShim && !isDemoFrame && !isReviewMode
+  const showPreviewStage = isBrowserShim && !isDemoFrame
 
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     showPreviewStage ? (

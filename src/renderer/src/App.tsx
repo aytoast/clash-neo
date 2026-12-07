@@ -1,6 +1,6 @@
 import { useTheme } from '@renderer/hooks/use-theme'
 import { MotionConfig } from 'motion/react'
-import { Suspense, lazy, useCallback, useEffect, useRef } from 'react'
+import { Suspense, useCallback, useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
 import routes, { useDeferredRoutePreload } from '@renderer/routes'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
@@ -19,9 +19,6 @@ import MobileShell from './components/mobile/mobile-shell'
 import CommandPalette from './components/base/command-palette'
 import { getSiderCardByPath } from './utils/sider'
 import { markInitialContentPartReady } from './utils/startup'
-import { getReviewVersion, isReviewCurrentVersion } from './review/version'
-
-const ReviewPage = lazy(() => import('./review/ReviewPage'))
 
 export { getDriver }
 
@@ -45,15 +42,10 @@ const App: React.FC = () => {
   const { appConfig, patchAppConfig } = useAppConfig()
   const { profileConfig } = useProfileConfig()
   const location = useLocation()
-  const isReviewRoute = location.pathname.startsWith('/review')
   const hasAppConfig = Boolean(appConfig)
   const hasProfileConfig = Boolean(profileConfig)
   const needsProfileOnboarding =
-    !isReviewRoute &&
-    !isReviewCurrentVersion() &&
-    hasAppConfig &&
-    hasProfileConfig &&
-    (profileConfig?.items?.length ?? 0) === 0
+    hasAppConfig && hasProfileConfig && (profileConfig?.items?.length ?? 0) === 0
   const {
     enableTrafficLogger = DEFAULT_ENABLE_TRAFFIC_LOGGER,
     appTheme = 'system',
@@ -131,19 +123,12 @@ const App: React.FC = () => {
   ])
 
   useEffect(() => {
-    if (
-      !ready ||
-      !hasAppConfig ||
-      !hasProfileConfig ||
-      needsProfileOnboarding ||
-      isReviewRoute ||
-      getReviewVersion() !== null
-    ) {
+    if (!ready || !hasAppConfig || !hasProfileConfig || needsProfileOnboarding) {
       return
     }
     createTourDriver(t, navigate)
     startTourIfNeeded()
-  }, [t, ready, navigate, hasAppConfig, hasProfileConfig, needsProfileOnboarding, isReviewRoute])
+  }, [t, ready, navigate, hasAppConfig, hasProfileConfig, needsProfileOnboarding])
 
   useEffect(() => {
     setNativeTheme(appTheme)
@@ -175,16 +160,6 @@ const App: React.FC = () => {
       // ignore cross-origin restrictions if embedded externally
     }
   }, [isDemoFrame, location.pathname, location.search])
-
-  if (isReviewRoute) {
-    return (
-      <MotionConfig reducedMotion="user">
-        <Suspense fallback={null}>
-          <ReviewPage />
-        </Suspense>
-      </MotionConfig>
-    )
-  }
 
   const shellContent = (
     <MobileShell>

@@ -1,12 +1,7 @@
-import {
-  clearTrafficUsage,
-  queryTrafficUsageBreakdown,
-  queryTrafficUsageOverview
-} from '@renderer/utils/ipc'
+import { clearTrafficUsage, queryTrafficUsageOverview } from '@renderer/utils/ipc'
 import { legacyTrafficUsageDatabase } from '@renderer/utils/legacy-traffic-db'
 import type {
   TrafficUsageAggregate,
-  TrafficUsageBreakdownQuery,
   TrafficUsageDimension,
   TrafficUsageOverview,
   TrafficUsageTrendPoint
@@ -32,79 +27,19 @@ function fillTrend(
   return result
 }
 
-async function overview(
-  type: DataUsageType,
-  startTime: number,
-  endTime: number,
-  bucketSizeMs: number
-): Promise<TrafficUsageOverview> {
-  if (__LEGACY_BUILD__) {
-    return legacyTrafficUsageDatabase.overview(type, startTime, endTime, bucketSizeMs)
-  }
-  return queryTrafficUsageOverview(type, startTime, endTime, bucketSizeMs)
-}
-
-async function breakdown(query: TrafficUsageBreakdownQuery): Promise<AggregatedData[]> {
-  if (__LEGACY_BUILD__) return legacyTrafficUsageDatabase.breakdown(query)
-  return queryTrafficUsageBreakdown(query)
-}
-
 export async function getTrafficOverview(
   type: DataUsageType,
   startTime: number,
   endTime: number,
   bucketSizeMs: number
 ): Promise<TrafficUsageOverview> {
-  const result = await overview(type, startTime, endTime, bucketSizeMs)
+  const result = __LEGACY_BUILD__
+    ? await legacyTrafficUsageDatabase.overview(type, startTime, endTime, bucketSizeMs)
+    : await queryTrafficUsageOverview(type, startTime, endTime, bucketSizeMs)
   return {
     ...result,
     trend: fillTrend(result.trend, startTime, endTime, bucketSizeMs)
   }
-}
-
-export function getTrafficBreakdown(
-  groupBy: DataUsageType,
-  filters: Partial<Record<DataUsageType, string>>,
-  startTime: number,
-  endTime: number
-): Promise<AggregatedData[]> {
-  return breakdown({ groupBy, filters, startTime, endTime })
-}
-
-export function getSubStatsByHost(
-  dimension: Exclude<DataUsageType, 'host'>,
-  label: string,
-  startTime: number,
-  endTime: number
-): Promise<AggregatedData[]> {
-  return breakdown({ groupBy: 'host', filters: { [dimension]: label }, startTime, endTime })
-}
-
-export function getDevicesByHost(
-  host: string,
-  startTime: number,
-  endTime: number
-): Promise<AggregatedData[]> {
-  return breakdown({ groupBy: 'sourceIP', filters: { host }, startTime, endTime })
-}
-
-export function getProxyStatsByHost(
-  dimension: DataUsageType,
-  parentLabel: string,
-  host: string,
-  startTime: number,
-  endTime: number
-): Promise<AggregatedData[]> {
-  const filters =
-    dimension === 'host'
-      ? { host: parentLabel, sourceIP: host }
-      : { [dimension]: parentLabel, host }
-  return breakdown({
-    groupBy: 'outbound',
-    filters,
-    startTime,
-    endTime
-  })
 }
 
 export async function clearTrafficUsageData(): Promise<void> {

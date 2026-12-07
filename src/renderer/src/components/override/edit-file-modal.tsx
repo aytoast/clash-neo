@@ -1,81 +1,37 @@
-import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button } from '@heroui/react'
-import { toast } from '@renderer/components/base/toast'
-import React, { useEffect, useState } from 'react'
+import React, { useCallback } from 'react'
 import { getOverride, mihomoHotReloadConfig, setOverride } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
-import { BaseEditor } from '../base/base-editor'
+import { BaseEditFileModal } from '../base/base-editor'
 
 interface Props {
   id: string
   language: 'javascript' | 'yaml'
   onClose: () => void
 }
-const EditFileModal: React.FC<Props> = (props) => {
-  const { id, language, onClose } = props
-  const [currData, setCurrData] = useState('')
-  const [saving, setSaving] = useState(false)
-  const { t } = useTranslation()
 
-  useEffect(() => {
-    const loadContent = async (): Promise<void> => {
-      setCurrData(await getOverride(id, language === 'javascript' ? 'js' : 'yaml'))
-    }
-    loadContent()
-  }, [id, language])
+const EditFileModal: React.FC<Props> = ({ id, language, onClose }) => {
+  const { t } = useTranslation()
+  const ext = language === 'javascript' ? 'js' : 'yaml'
+  const load = useCallback(() => getOverride(id, ext), [id, ext])
+  const save = useCallback(
+    async (content: string) => {
+      await setOverride(id, ext, content)
+      await mihomoHotReloadConfig()
+    },
+    [id, ext]
+  )
 
   return (
-    <Modal
-      backdrop="blur"
-      classNames={{ backdrop: 'top-[32px]' }}
-      size="5xl"
-      hideCloseButton
-      isOpen={true}
-      onOpenChange={onClose}
-      scrollBehavior="inside"
-    >
-      <ModalContent className="h-full w-[calc(100%-100px)]">
-        <ModalHeader className="flex pb-0 app-drag">
-          {t('override.editFile.title', {
-            type:
-              language === 'javascript'
-                ? t('override.editFile.script')
-                : t('override.editFile.config')
-          })}
-        </ModalHeader>
-        <ModalBody className="h-full">
-          <BaseEditor
-            language={language}
-            value={currData}
-            onChange={(value) => setCurrData(value)}
-          />
-        </ModalBody>
-        <ModalFooter className="pt-0">
-          <Button size="sm" variant="light" isDisabled={saving} onPress={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button
-            size="sm"
-            color="primary"
-            isLoading={saving}
-            onPress={async () => {
-              if (saving) return
-              setSaving(true)
-              try {
-                await setOverride(id, language === 'javascript' ? 'js' : 'yaml', currData)
-                await mihomoHotReloadConfig()
-                onClose()
-              } catch (e) {
-                toast.error(String(e))
-              } finally {
-                setSaving(false)
-              }
-            }}
-          >
-            {t('common.confirm')}
-          </Button>
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
+    <BaseEditFileModal
+      language={language}
+      header={t('override.editFile.title', {
+        type:
+          language === 'javascript' ? t('override.editFile.script') : t('override.editFile.config')
+      })}
+      load={load}
+      save={save}
+      onClose={onClose}
+    />
   )
 }
 

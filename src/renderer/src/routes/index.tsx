@@ -3,11 +3,8 @@ import { Navigate } from 'react-router-dom'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { getInitialSiderRoute } from '@renderer/utils/sider'
-import { isReviewCurrentVersion } from '@renderer/review/version'
 import {
   Dashboard,
-  ProxiesHub,
-  RoutingHub,
   SettingsHub,
   NetworkPageComponent,
   Override,
@@ -30,7 +27,7 @@ const HomeRedirect: React.FC = () => {
   const { appConfig } = useAppConfig()
   const { profileConfig } = useProfileConfig()
   if (!appConfig || !profileConfig) return null
-  if (!isReviewCurrentVersion() && (profileConfig.items?.length ?? 0) === 0) {
+  if ((profileConfig.items?.length ?? 0) === 0) {
     return <Navigate to="/dashboard" replace />
   }
   return (
@@ -51,7 +48,7 @@ const routes = [
   },
   {
     path: '/proxies',
-    element: <ProxiesHub />
+    element: <Proxies />
   },
   {
     path: '/proxies/nodes',
@@ -71,7 +68,7 @@ const routes = [
   },
   {
     path: '/routing',
-    element: <RoutingHub />
+    element: <Rules />
   },
   {
     path: '/rules',

@@ -1,5 +1,6 @@
 import { Button, Divider, Input, Switch } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
+import { EditableStringList } from '@renderer/components/base/editable-list'
 import { showErrorSync } from '@renderer/utils/error-display'
 import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
@@ -8,7 +9,6 @@ import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
 import { mihomoHotReloadConfig } from '@renderer/utils/ipc'
 import React, { ReactNode, useState } from 'react'
-import { MdDeleteForever } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
 import { DEFAULT_CONTROL_SNIFF, DEFAULT_MIHOMO_SNIFFER_CONFIG } from '../../../shared/appConfig'
 
@@ -84,46 +84,16 @@ const Sniffer: React.FC<SnifferProps> = ({ embedded = false }) => {
       }
     })
   }
-  const handleListChange = (type: string, value: string, index: number): void => {
-    const list = [...values[type]]
-    if (value.trim()) {
-      if (index < list.length) {
-        list[index] = value
-      } else {
-        list.push(value)
-      }
-    } else {
-      list.splice(index, 1)
-    }
-    setValues({ ...values, [type]: list })
-  }
-  const renderListInputs = (type: string, placeholder: string): ReactNode => {
-    const currentItems = values[type]
-    const showNewLine = currentItems.every((item: string) => item.trim() !== '')
-
-    return [...currentItems, ...(showNewLine ? [''] : [])].map((item, index) => (
-      <div key={index} className="mt-2 flex">
-        <Input
-          fullWidth
-          size="sm"
-          placeholder={placeholder}
-          value={typeof item === 'string' ? item : item.domain}
-          onValueChange={(v) => handleListChange(type, v, index)}
-        />
-        {index < values[type].length && (
-          <Button
-            className="ml-2"
-            size="sm"
-            variant="flat"
-            color="warning"
-            onPress={() => handleListChange(type, '', index)}
-          >
-            <MdDeleteForever className="text-lg" />
-          </Button>
-        )}
-      </div>
-    ))
-  }
+  const renderListInputs = (
+    type: 'skipDomain' | 'forceDomain' | 'skipDstAddress' | 'skipSrcAddress',
+    placeholder: string
+  ): ReactNode => (
+    <EditableStringList
+      items={values[type]}
+      placeholder={placeholder}
+      onChange={(next) => setValues({ ...values, [type]: next })}
+    />
+  )
 
   const saveButton = changed ? (
     <Button

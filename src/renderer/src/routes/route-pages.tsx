@@ -3,15 +3,12 @@ import { onInitialContentReady } from '@renderer/utils/startup'
 import { createPreloadablePage } from './preloadable-page'
 
 const DashboardPage = createPreloadablePage(() => import('@renderer/pages/dashboard'))
-const ProxiesHubPage = createPreloadablePage(() => import('@renderer/pages/proxies-hub'))
-const RoutingHubPage = createPreloadablePage(() => import('@renderer/pages/routing-hub'))
 const SettingsHubPage = createPreloadablePage(() => import('@renderer/pages/settings-hub'))
 const NetworkPage = createPreloadablePage(() => import('@renderer/pages/network'))
 const OverridePage = createPreloadablePage(() => import('@renderer/pages/override'))
 const ProxiesPage = createPreloadablePage(() => import('@renderer/pages/proxies'))
 const RulesPage = createPreloadablePage(() => import('@renderer/pages/rules'))
 const SettingsPage = createPreloadablePage(() => import('@renderer/pages/settings'))
-const ProfilesPage = createPreloadablePage(() => import('@renderer/pages/profiles'))
 const LogsPage = createPreloadablePage(() => import('@renderer/pages/logs'))
 const ConnectionsPage = createPreloadablePage(() => import('@renderer/pages/connections'))
 const MihomoPage = createPreloadablePage(() => import('@renderer/pages/mihomo'))
@@ -20,18 +17,14 @@ const ResourcesPage = createPreloadablePage(() => import('@renderer/pages/resour
 const DNSPage = createPreloadablePage(() => import('@renderer/pages/dns'))
 const SnifferPage = createPreloadablePage(() => import('@renderer/pages/sniffer'))
 const SubStorePage = createPreloadablePage(() => import('@renderer/pages/substore'))
-const TrafficPage = createPreloadablePage(() => import('@renderer/pages/traffic'))
 
 export const Dashboard = DashboardPage.Page
-export const ProxiesHub = ProxiesHubPage.Page
-export const RoutingHub = RoutingHubPage.Page
 export const SettingsHub = SettingsHubPage.Page
 export const NetworkPageComponent = NetworkPage.Page
 export const Override = OverridePage.Page
 export const Proxies = ProxiesPage.Page
 export const Rules = RulesPage.Page
 export const Settings = SettingsPage.Page
-export const Profiles = ProfilesPage.Page
 export const Logs = LogsPage.Page
 export const Connections = ConnectionsPage.Page
 export const Mihomo = MihomoPage.Page
@@ -40,15 +33,13 @@ export const Resources = ResourcesPage.Page
 export const DNS = DNSPage.Page
 export const Sniffer = SnifferPage.Page
 export const SubStore = SubStorePage.Page
-export const Traffic = TrafficPage.Page
 
 // Preload default landing pages immediately
 void DashboardPage.preload().catch(() => {})
 void ProxiesPage.preload().catch(() => {})
 
 const remainingPageLoaders: Array<() => Promise<unknown>> = [
-  SettingsPage.preload,
-  ProfilesPage.preload,
+  SettingsHubPage.preload,
   ConnectionsPage.preload,
   RulesPage.preload,
   MihomoPage.preload,
@@ -59,8 +50,7 @@ const remainingPageLoaders: Array<() => Promise<unknown>> = [
   OverridePage.preload,
   LogsPage.preload,
   SubStorePage.preload,
-  NetworkPage.preload,
-  TrafficPage.preload
+  NetworkPage.preload
 ]
 const routePreloadStartDelay = 1000
 const routePreloadInterval = 250

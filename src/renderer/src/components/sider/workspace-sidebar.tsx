@@ -10,7 +10,6 @@ import { resolveFlagCode, stripLeadingFlagEmoji } from '@renderer/utils/clean-no
 import { useProxyRuntimeStatus } from '@renderer/hooks/use-proxy-runtime-status'
 import { ROUTE_COLORS } from '@renderer/utils/route-colors'
 import { markInitialContentPartReady } from '@renderer/utils/startup'
-import { isReviewCurrentVersion } from '@renderer/review/version'
 import { fetchIPInfo } from '@renderer/utils/ipc'
 import {
   formatRouteLabel,
@@ -132,10 +131,7 @@ const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     .filter(Boolean)
     .join(' · ')
   const needsProfileOnboarding =
-    !isReviewCurrentVersion() &&
-    Boolean(appConfig) &&
-    Boolean(profileConfig) &&
-    (profileConfig?.items?.length ?? 0) === 0
+    Boolean(appConfig) && Boolean(profileConfig) && (profileConfig?.items?.length ?? 0) === 0
   useEffect(() => {
     markInitialContentPartReady('sider')
   }, [])

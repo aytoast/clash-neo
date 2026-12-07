@@ -80,19 +80,6 @@ export function dataDir(): string {
   }
 }
 
-export function taskDir(): string {
-  const baseDir = dataDir()
-  if (!existsSync(baseDir)) {
-    mkdirSync(baseDir, { recursive: true })
-  }
-
-  const dir = path.join(baseDir, 'tasks')
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true })
-  }
-  return dir
-}
-
 export function subStoreDir(): string {
   return path.join(dataDir(), 'substore')
 }

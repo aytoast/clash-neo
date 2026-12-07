@@ -1,8 +1,6 @@
-import { Button, Input, Select, SelectItem, Switch, Textarea } from '@heroui/react'
+import { Input, Select, SelectItem, Switch } from '@heroui/react'
 import { useState } from 'react'
 import { IoMdEye, IoMdEyeOff } from 'react-icons/io'
-import { MdAdd, MdClose } from 'react-icons/md'
-import { parse, stringify } from 'yaml'
 import type { LocalNodeField } from '../../../../shared/local-node'
 import { listLocalNodeOptions } from '../../../../shared/local-node'
 /* eslint-disable react/prop-types */
@@ -12,89 +10,6 @@ interface Props {
   value: unknown
   disabled?: boolean
   onChange: (value: unknown) => void
-}
-
-export const KeyValueEditor: React.FC<{
-  value: Record<string, string>
-  disabled?: boolean
-  onChange: (value: Record<string, string>) => void
-}> = ({ value, disabled, onChange }) => {
-  const entries = Object.entries(value)
-  const update = (index: number, key: string, entry: string): void => {
-    const next = entries.map(([currentKey, currentValue], i) =>
-      i === index ? [key, entry] : [currentKey, currentValue]
-    )
-    onChange(
-      Object.fromEntries(next.filter(([itemKey, itemValue]) => itemKey !== '' && itemValue !== ''))
-    )
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      {entries.map(([key, entry], index) => (
-        <div key={index} className="flex items-center gap-2">
-          <Input
-            size="sm"
-            className="flex-1"
-            value={key}
-            isDisabled={disabled}
-            onValueChange={(next) => update(index, next, entry)}
-          />
-          <Input
-            size="sm"
-            className="flex-1"
-            value={entry}
-            isDisabled={disabled}
-            onValueChange={(next) => update(index, key, next)}
-          />
-          <Button
-            size="sm"
-            isIconOnly
-            variant="light"
-            aria-label="删除条目"
-            isDisabled={disabled}
-            onPress={() => onChange(Object.fromEntries(entries.filter((_, i) => i !== index)))}
-          >
-            <MdClose className="text-lg text-foreground-500" />
-          </Button>
-        </div>
-      ))}
-      <Button
-        size="sm"
-        variant="flat"
-        className="self-start"
-        startContent={<MdAdd className="text-lg" />}
-        isDisabled={disabled}
-        onPress={() => onChange({ ...value, [`key${entries.length + 1}`]: '' })}
-      >
-        添加条目
-      </Button>
-    </div>
-  )
-}
-
-export const ListYamlEditor: React.FC<{
-  value: unknown
-  disabled?: boolean
-  onChange: (value: unknown) => void
-}> = ({ value, disabled, onChange }) => {
-  const [text, setText] = useState(() => stringify(value ?? []))
-  return (
-    <Textarea
-      size="sm"
-      minRows={4}
-      className="font-mono"
-      value={text}
-      isDisabled={disabled}
-      onValueChange={(next) => {
-        setText(next)
-        try {
-          onChange(parse(next))
-        } catch {
-          // 保留未完成输入，等用户补全
-        }
-      }}
-    />
-  )
 }
 
 const NodeFieldEditor: React.FC<Props> = ({ field, value, disabled, onChange }) => {

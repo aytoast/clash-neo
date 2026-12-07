@@ -91,7 +91,6 @@ import PluginItem from '@renderer/components/plugins/plugin-item'
 import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
 import EditFileModal from '@renderer/components/profiles/edit-file-modal'
 import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
-import { isProxyKindReview, isReviewCurrentVersion } from '@renderer/review/version'
 import { driver } from 'driver.js'
 import { subscribePluginFile, takePendingPluginFile } from '@renderer/utils/plugin-file-open'
 import { MdCheck, MdAdd, MdEdit, MdVisibilityOff } from 'react-icons/md'
@@ -147,7 +146,6 @@ interface GroupExpandState {
 }
 
 const loadGroupExpandState = (): GroupExpandState => {
-  if (isProxyKindReview()) return { byName: { Auto: true } }
   try {
     const savedState = localStorage.getItem(GROUP_EXPAND_STATE_KEY)
     if (!savedState) return { byName: {} }
@@ -225,7 +223,7 @@ const useProxyState = (
   }, [groups, expandState.legacy])
 
   useEffect(() => {
-    if (expandState.legacy !== undefined || isProxyKindReview()) return
+    if (expandState.legacy !== undefined) return
     try {
       localStorage.setItem(GROUP_EXPAND_STATE_KEY, JSON.stringify(expandState.byName))
     } catch (error) {
@@ -345,13 +343,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   }, [openPendingPluginFile])
 
   useEffect(() => {
-    if (
-      embedded ||
-      profileItems.length > 0 ||
-      importItem ||
-      guideDismissed ||
-      isReviewCurrentVersion()
-    ) {
+    if (embedded || profileItems.length > 0 || importItem || guideDismissed) {
       return
     }
     let disposed = false
@@ -696,8 +688,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
 
   const [cols, setCols] = useState(2)
   const { virtuosoRef, isOpen, setIsOpen } = useProxyState(groups)
-  const showProxyKind =
-    isProxyKindReview() || new URLSearchParams(window.location.search).get('data') === 'demo'
+  const showProxyKind = new URLSearchParams(window.location.search).get('data') === 'demo'
   const { data: proxyHealthMap = {}, mutate: mutateProxyHealth } = useSWR(
     'getProxyHealth',
     getProxyHealth
@@ -1634,7 +1625,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                     · {autoSelectionLabel}
                   </span>
                 )}
-                {!isActiveRouteGroup && canSelectRegion && !editing && !isProxyKindReview() && (
+                {!isActiveRouteGroup && canSelectRegion && !editing && (
                   <button
                     type="button"
                     aria-label={`Set ${grp.name} as default route`}

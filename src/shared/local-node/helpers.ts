@@ -58,27 +58,6 @@ export function listLocalNodeOptions(field: LocalNodeField): LocalNodeOptionEntr
   )
 }
 
-export function listVisibleLocalNodeFields(type: string, added: readonly string[]): Set<string> {
-  const paths = new Set(added)
-  const ancestors = (path: string): string[] => {
-    const parts = path.split('.')
-    return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join('.'))
-  }
-  const result = new Set<string>()
-  for (const entry of listLocalNodeFields(type)) {
-    if (entry.field.hidden) continue
-    if (
-      entry.required ||
-      paths.has(entry.path) ||
-      ancestors(entry.path).some((item) => paths.has(item)) ||
-      added.some((item) => item.startsWith(`${entry.path}.`))
-    ) {
-      result.add(entry.path)
-    }
-  }
-  return result
-}
-
 export function isLocalNodeValueEmpty(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return true
   if (Array.isArray(value)) return value.length === 0

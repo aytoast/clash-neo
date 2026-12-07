@@ -50,245 +50,55 @@ export interface GeoCoordinatesResult {
   isApproximate: boolean
 }
 
-const CITY_COORDS: Array<{
-  pattern: RegExp
-  latitude: number
-  longitude: number
-  countryCode: string
-  label: string
-}> = [
-  {
-    pattern: /hong\s*kong|\bhkg?\b|香港/i,
-    latitude: 22.3193,
-    longitude: 114.1694,
-    countryCode: 'HK',
-    label: 'Hong Kong'
-  },
-  {
-    pattern: /taipei|taiwan|\btpe\b|台北|台湾|台灣/i,
-    latitude: 25.033,
-    longitude: 121.5654,
-    countryCode: 'TW',
-    label: 'Taipei'
-  },
-  {
-    pattern: /tokyo|\btyo\b|\bnrt\b|东京/i,
-    latitude: 35.6762,
-    longitude: 139.6503,
-    countryCode: 'JP',
-    label: 'Tokyo'
-  },
-  {
-    pattern: /osaka|\bkix\b|大阪/i,
-    latitude: 34.6937,
-    longitude: 135.5023,
-    countryCode: 'JP',
-    label: 'Osaka'
-  },
-  {
-    pattern: /singapore|\bsin\b|新加坡|狮城/i,
-    latitude: 1.3521,
-    longitude: 103.8198,
-    countryCode: 'SG',
-    label: 'Singapore'
-  },
-  {
-    pattern: /seoul|\bicn\b|首尔/i,
-    latitude: 37.5665,
-    longitude: 126.978,
-    countryCode: 'KR',
-    label: 'Seoul'
-  },
-  {
-    pattern: /los\s*angeles|\blax\b|洛杉矶/i,
-    latitude: 34.0522,
-    longitude: -118.2437,
-    countryCode: 'US',
-    label: 'Los Angeles'
-  },
-  {
-    pattern: /san\s*jose|silicon\s*valley|san\s*francisco|\bsjc\b|\bsfo\b|圣何塞|硅谷|旧金山/i,
-    latitude: 37.3382,
-    longitude: -121.8863,
-    countryCode: 'US',
-    label: 'San Jose'
-  },
-  {
-    pattern: /seattle|\bsea\b|西雅图/i,
-    latitude: 47.6062,
-    longitude: -122.3321,
-    countryCode: 'US',
-    label: 'Seattle'
-  },
-  {
-    pattern: /new\s*york|\bnyc\b|\bjfk\b|纽约/i,
-    latitude: 40.7128,
-    longitude: -74.006,
-    countryCode: 'US',
-    label: 'New York'
-  },
-  {
-    pattern: /dallas|\bdfw\b/i,
-    latitude: 32.7767,
-    longitude: -96.797,
-    countryCode: 'US',
-    label: 'Dallas'
-  },
-  {
-    pattern: /chicago|\bord\b/i,
-    latitude: 41.8781,
-    longitude: -87.6298,
-    countryCode: 'US',
-    label: 'Chicago'
-  },
-  {
-    pattern: /miami|\bmia\b/i,
-    latitude: 25.7617,
-    longitude: -80.1918,
-    countryCode: 'US',
-    label: 'Miami'
-  },
-  {
-    pattern: /london|\blhr\b|伦敦/i,
-    latitude: 51.5072,
-    longitude: -0.1276,
-    countryCode: 'GB',
-    label: 'London'
-  },
-  {
-    pattern: /frankfurt|\bfra\b|法兰克福/i,
-    latitude: 50.1109,
-    longitude: 8.6821,
-    countryCode: 'DE',
-    label: 'Frankfurt'
-  },
-  {
-    pattern: /amsterdam|\bams\b/i,
-    latitude: 52.3676,
-    longitude: 4.9041,
-    countryCode: 'NL',
-    label: 'Amsterdam'
-  },
-  {
-    pattern: /paris|\bcdg\b|巴黎/i,
-    latitude: 48.8566,
-    longitude: 2.3522,
-    countryCode: 'FR',
-    label: 'Paris'
-  },
-  {
-    pattern: /zurich|\bzrh\b/i,
-    latitude: 47.3769,
-    longitude: 8.5417,
-    countryCode: 'CH',
-    label: 'Zurich'
-  },
-  {
-    pattern: /sydney|\bsyd\b|悉尼/i,
-    latitude: -33.8688,
-    longitude: 151.2093,
-    countryCode: 'AU',
-    label: 'Sydney'
-  },
-  {
-    pattern: /melbourne|\bmel\b|墨尔本/i,
-    latitude: -37.8136,
-    longitude: 144.9631,
-    countryCode: 'AU',
-    label: 'Melbourne'
-  },
-  {
-    pattern: /toronto|\byyz\b|多伦多/i,
-    latitude: 43.6532,
-    longitude: -79.3832,
-    countryCode: 'CA',
-    label: 'Toronto'
-  },
-  {
-    pattern: /vancouver|\byvr\b|温哥华/i,
-    latitude: 49.2827,
-    longitude: -123.1207,
-    countryCode: 'CA',
-    label: 'Vancouver'
-  },
-  {
-    pattern: /mumbai|\bbom\b/i,
-    latitude: 19.076,
-    longitude: 72.8777,
-    countryCode: 'IN',
-    label: 'Mumbai'
-  },
-  {
-    pattern: /istanbul|\bist\b/i,
-    latitude: 41.0082,
-    longitude: 28.9784,
-    countryCode: 'TR',
-    label: 'Istanbul'
-  },
-  {
-    pattern: /moscow|\bsvo\b/i,
-    latitude: 55.7558,
-    longitude: 37.6173,
-    countryCode: 'RU',
-    label: 'Moscow'
-  },
-  {
-    pattern: /bangkok|\bbkk\b/i,
-    latitude: 13.7563,
-    longitude: 100.5018,
-    countryCode: 'TH',
-    label: 'Bangkok'
-  },
-  {
-    pattern: /ho\s*chi\s*minh|\bsgn\b/i,
-    latitude: 10.8231,
-    longitude: 106.6297,
-    countryCode: 'VN',
-    label: 'Ho Chi Minh'
-  },
-  {
-    pattern: /kuala\s*lumpur|\bkul\b/i,
-    latitude: 3.139,
-    longitude: 101.6869,
-    countryCode: 'MY',
-    label: 'Kuala Lumpur'
-  },
-  {
-    pattern: /jakarta|\bcgk\b/i,
-    latitude: -6.2088,
-    longitude: 106.8456,
-    countryCode: 'ID',
-    label: 'Jakarta'
-  },
-  {
-    pattern: /manila|\bmnl\b/i,
-    latitude: 14.5995,
-    longitude: 120.9842,
-    countryCode: 'PH',
-    label: 'Manila'
-  },
-  {
-    pattern: /shanghai|上海/i,
-    latitude: 31.2304,
-    longitude: 121.4737,
-    countryCode: 'CN',
-    label: 'Shanghai'
-  },
-  {
-    pattern: /beijing|北京/i,
-    latitude: 39.9042,
-    longitude: 116.4074,
-    countryCode: 'CN',
-    label: 'Beijing'
-  },
-  {
-    pattern: /sao\s*paulo|\bgru\b/i,
-    latitude: -23.5505,
-    longitude: -46.6333,
-    countryCode: 'BR',
-    label: 'Sao Paulo'
-  }
-]
+const CITY_COORDS = (
+  [
+    [/hong\s*kong|\bhkg?\b|香港/i, 22.3193, 114.1694, 'HK', 'Hong Kong'],
+    [/taipei|taiwan|\btpe\b|台北|台湾|台灣/i, 25.033, 121.5654, 'TW', 'Taipei'],
+    [/tokyo|\btyo\b|\bnrt\b|东京/i, 35.6762, 139.6503, 'JP', 'Tokyo'],
+    [/osaka|\bkix\b|大阪/i, 34.6937, 135.5023, 'JP', 'Osaka'],
+    [/singapore|\bsin\b|新加坡|狮城/i, 1.3521, 103.8198, 'SG', 'Singapore'],
+    [/seoul|\bicn\b|首尔/i, 37.5665, 126.978, 'KR', 'Seoul'],
+    [/los\s*angeles|\blax\b|洛杉矶/i, 34.0522, -118.2437, 'US', 'Los Angeles'],
+    [
+      /san\s*jose|silicon\s*valley|san\s*francisco|\bsjc\b|\bsfo\b|圣何塞|硅谷|旧金山/i,
+      37.3382,
+      -121.8863,
+      'US',
+      'San Jose'
+    ],
+    [/seattle|\bsea\b|西雅图/i, 47.6062, -122.3321, 'US', 'Seattle'],
+    [/new\s*york|\bnyc\b|\bjfk\b|纽约/i, 40.7128, -74.006, 'US', 'New York'],
+    [/dallas|\bdfw\b/i, 32.7767, -96.797, 'US', 'Dallas'],
+    [/chicago|\bord\b/i, 41.8781, -87.6298, 'US', 'Chicago'],
+    [/miami|\bmia\b/i, 25.7617, -80.1918, 'US', 'Miami'],
+    [/london|\blhr\b|伦敦/i, 51.5072, -0.1276, 'GB', 'London'],
+    [/frankfurt|\bfra\b|法兰克福/i, 50.1109, 8.6821, 'DE', 'Frankfurt'],
+    [/amsterdam|\bams\b/i, 52.3676, 4.9041, 'NL', 'Amsterdam'],
+    [/paris|\bcdg\b|巴黎/i, 48.8566, 2.3522, 'FR', 'Paris'],
+    [/zurich|\bzrh\b/i, 47.3769, 8.5417, 'CH', 'Zurich'],
+    [/sydney|\bsyd\b|悉尼/i, -33.8688, 151.2093, 'AU', 'Sydney'],
+    [/melbourne|\bmel\b|墨尔本/i, -37.8136, 144.9631, 'AU', 'Melbourne'],
+    [/toronto|\byyz\b|多伦多/i, 43.6532, -79.3832, 'CA', 'Toronto'],
+    [/vancouver|\byvr\b|温哥华/i, 49.2827, -123.1207, 'CA', 'Vancouver'],
+    [/mumbai|\bbom\b/i, 19.076, 72.8777, 'IN', 'Mumbai'],
+    [/istanbul|\bist\b/i, 41.0082, 28.9784, 'TR', 'Istanbul'],
+    [/moscow|\bsvo\b/i, 55.7558, 37.6173, 'RU', 'Moscow'],
+    [/bangkok|\bbkk\b/i, 13.7563, 100.5018, 'TH', 'Bangkok'],
+    [/ho\s*chi\s*minh|\bsgn\b/i, 10.8231, 106.6297, 'VN', 'Ho Chi Minh'],
+    [/kuala\s*lumpur|\bkul\b/i, 3.139, 101.6869, 'MY', 'Kuala Lumpur'],
+    [/jakarta|\bcgk\b/i, -6.2088, 106.8456, 'ID', 'Jakarta'],
+    [/manila|\bmnl\b/i, 14.5995, 120.9842, 'PH', 'Manila'],
+    [/shanghai|上海/i, 31.2304, 121.4737, 'CN', 'Shanghai'],
+    [/beijing|北京/i, 39.9042, 116.4074, 'CN', 'Beijing'],
+    [/sao\s*paulo|\bgru\b/i, -23.5505, -46.6333, 'BR', 'Sao Paulo']
+  ] as const
+).map(([pattern, latitude, longitude, countryCode, label]) => ({
+  pattern,
+  latitude,
+  longitude,
+  countryCode,
+  label
+}))
 
 const COUNTRY_COORDS: Record<string, { latitude: number; longitude: number; label: string }> = {
   HK: { latitude: 22.3193, longitude: 114.1694, label: 'Hong Kong' },
