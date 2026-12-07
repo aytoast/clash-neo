@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { TrafficUsageTimelineSession } from '../../../../shared/trafficUsage'
 import { buildDemoLiveConnections } from '../../utils/browser-shim'
+import { buildThroughputHistogram, niceScaleCeiling } from '../base/throughput-bars'
 import {
   buildBulkCloseModalCopy,
   buildHistoryFilterStats,
@@ -19,6 +20,7 @@ import {
   type ActivityTimelineItem
 } from './activity-helpers'
 import ConnectionTimeline, {
+  buildOverviewConcurrencySeries,
   computeDevToolsTimeBounds,
   computePercentSpan,
   computeTimelineBarBounds,
@@ -955,7 +957,7 @@ describe('ConnectionTimeline direction, responsiveness, overflow, and historical
       })
     )
 
-    expect(html).toContain('text-primary overflow-hidden whitespace-nowrap')
+    expect(html).toContain('flag-emoji truncate text-xs font-semibold text-foreground')
     expect(html).toContain('timeline-throughput-underlay')
     expect(html).toContain('Name')
     expect(html).toContain('Route')
@@ -1027,6 +1029,55 @@ describe('ConnectionTimeline direction, responsiveness, overflow, and historical
       })
     )
     expect(html).not.toContain('rounded-full')
+    expect(html).toContain('data-testid="timeline-concurrency-chart"')
+  })
+
+  it('aggregates high-concurrency proxy, direct, and blocked spans without truncation', () => {
+    const base = 1_700_000_000_000
+    const span = 600_000
+    const items = [
+      ...Array.from({ length: 120 }, (_, i) => ({
+        id: `p-${i}`,
+        title: `proxy-${i}.example`,
+        total: 1024,
+        startMs: base + 10_000,
+        endMs: base + 500_000,
+        badge: 'SG-01',
+        isDirect: false
+      })),
+      ...Array.from({ length: 45 }, (_, i) => ({
+        id: `d-${i}`,
+        title: `direct-${i}.local`,
+        total: 512,
+        startMs: base + 200_000,
+        endMs: base + 550_000,
+        badge: 'DIRECT',
+        isDirect: true
+      })),
+      ...Array.from({ length: 15 }, (_, i) => ({
+        id: `b-${i}`,
+        title: `blocked-${i}.ads`,
+        total: 0,
+        startMs: base + 300_000,
+        endMs: base + 350_000,
+        badge: 'REJECT',
+        isDirect: false
+      }))
+    ]
+    const summary = buildOverviewConcurrencySeries({
+      items,
+      startMs: base,
+      endMs: base + span,
+      bucketCount: 24
+    })
+    expect(summary.totalSpans).toBe(180)
+    expect(summary.peakActive).toBe(180)
+    expect(summary.peakStarted).toBe(120)
+    const peakBucket = summary.buckets.find((b) => b.totalActive === 180)
+    expect(peakBucket).toBeDefined()
+    expect(peakBucket?.proxyActive).toBe(120)
+    expect(peakBucket?.directActive).toBe(45)
+    expect(peakBucket?.blockedActive).toBe(15)
   })
 })
 
@@ -1039,5 +1090,34 @@ describe('demo Mihomo connection chains ordering', () => {
       expect(conn.chains[0]).not.toBe('Proxy')
       expect(conn.chains[conn.chains.length - 1]).toBe('Proxy')
     }
+  })
+})
+
+describe('throughput time-series stability', () => {
+  it('quantizes niceScaleCeiling into discrete steps so minor last-bar growth does not rescale history', () => {
+    expect(niceScaleCeiling(100, 1024)).toBe(1024)
+    expect(niceScaleCeiling(1050, 1024)).toBe(1250)
+    expect(niceScaleCeiling(1240, 1024)).toBe(1250)
+    expect(niceScaleCeiling(1300, 1024)).toBe(1500)
+  })
+
+  it('maps 60s aligned trend points 1-to-1 into 60 aligned 1h buckets without gaps', () => {
+    const startMs = Math.floor(1_700_000_000_000 / 60_000) * 60_000
+    const endMs = startMs + 60 * 60_000
+    const trendData = Array.from({ length: 60 }, (_, i) => ({
+      timestamp: startMs + i * 60_000,
+      download: (i + 1) * 1024,
+      upload: (i + 1) * 512
+    }))
+    const hist = buildThroughputHistogram({
+      trendData,
+      startMs,
+      endMs,
+      bucketCount: 60
+    })
+    expect(hist.buckets).toHaveLength(60)
+    expect(hist.buckets.every((b) => b.downBytes > 0 && b.upBytes > 0)).toBe(true)
+    expect(hist.buckets[0].downBytes).toBe(1024)
+    expect(hist.buckets[59].downBytes).toBe(60 * 1024)
   })
 })

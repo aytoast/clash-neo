@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import DevDataToggle from './dev-data-toggle'
+import DevDataToggle, { type PreviewViewport } from './dev-data-toggle'
 
 export const DEMO_BASE_WIDTH = 402
 export const DEMO_BASE_HEIGHT = 874
@@ -21,11 +21,22 @@ function computeFitScale(availWidth: number, availHeight: number): number {
   return Math.max(0.25, Math.min(availWidth / DEMO_BASE_WIDTH, availHeight / DEMO_BASE_HEIGHT))
 }
 
-/** Scales a true 402x874 (standard iPhone) viewport proportionally to fit any browser window size. */
+/** Scales a compact iPhone or fills the desktop viewport in browser preview mode. */
 export const PreviewStage: React.FC<PreviewStageProps> = ({ showToggle }) => {
   const stageRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(1)
+  const [viewport, setViewport] = useState<PreviewViewport>(() =>
+    new URLSearchParams(window.location.search).get('viewport') === 'desktop' ? 'desktop' : 'phone'
+  )
+
+  const handleSelectViewport = useCallback((next: PreviewViewport) => {
+    setViewport(next)
+    const url = new URL(window.location.href)
+    if (next === 'desktop') url.searchParams.set('viewport', 'desktop')
+    else url.searchParams.delete('viewport')
+    window.history.replaceState(null, '', url.toString())
+  }, [])
 
   const initialSrc = useMemo(() => {
     const url = new URL(window.location.href)
@@ -91,25 +102,39 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({ showToggle }) => {
     >
       <div ref={stageRef} className="flex min-h-0 w-full flex-1 items-center justify-center">
         <div
-          data-demo-viewport="fixed-aspect"
-          style={{ width: scaledWidth, height: scaledHeight }}
+          data-demo-viewport={viewport === 'desktop' ? 'desktop' : 'fixed-aspect'}
+          style={
+            viewport === 'desktop'
+              ? { width: '100%', height: '100%' }
+              : { width: scaledWidth, height: scaledHeight }
+          }
           className="relative shrink-0 overflow-hidden rounded-none border border-divider/35 bg-background shadow-2xl"
         >
           <iframe
             ref={iframeRef}
             title="Clash Neo Demo"
             src={initialSrc}
-            style={{
-              width: DEMO_BASE_WIDTH,
-              height: DEMO_BASE_HEIGHT,
-              transform: `scale(${scale})`,
-              transformOrigin: 'top left'
-            }}
+            style={
+              viewport === 'desktop'
+                ? { width: '100%', height: '100%' }
+                : {
+                    width: DEMO_BASE_WIDTH,
+                    height: DEMO_BASE_HEIGHT,
+                    transform: `scale(${scale})`,
+                    transformOrigin: 'top left'
+                  }
+            }
             className="block border-0 bg-background"
           />
         </div>
       </div>
-      {showToggle && <DevDataToggle onSelectMode={handleSelectMode} />}
+      {showToggle && (
+        <DevDataToggle
+          onSelectMode={handleSelectMode}
+          viewport={viewport}
+          onSelectViewport={handleSelectViewport}
+        />
+      )}
     </div>
   )
 }

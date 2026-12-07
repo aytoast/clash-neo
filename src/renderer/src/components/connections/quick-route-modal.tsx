@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react'
-import { stringify } from 'yaml'
+import React, { useEffect, useState, useMemo } from 'react'
+import { parse, stringify } from 'yaml'
 import { Button } from '@renderer/components/ui/button'
 import {
   Dialog,
@@ -21,11 +21,19 @@ import {
   SelectValue
 } from '@renderer/components/ui/select'
 import { toast } from '@renderer/components/base/toast'
+import InlineSpinner from '@renderer/components/base/inline-spinner'
 import { buildRoutingTargets } from '@renderer/components/rules/rule-filters'
 import { useGroups } from '@renderer/hooks/use-groups'
+import { useOverrideConfig } from '@renderer/hooks/use-override-config'
 import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
+import { useRules } from '@renderer/hooks/use-rules'
 import { cleanNodeName } from '@renderer/utils/clean-nodes'
-import { addOverrideItem, mihomoCloseConnection, mihomoHotReloadConfig } from '@renderer/utils/ipc'
+import {
+  getOverride,
+  mihomoCloseConnection,
+  mihomoHotReloadConfig,
+  setOverride
+} from '@renderer/utils/ipc'
 
 interface QuickRouteModalProps {
   connection: IMihomoConnectionDetail
@@ -49,6 +57,9 @@ export const QuickRouteModal: React.FC<QuickRouteModalProps> = ({
 }) => {
   const { groups = [] } = useGroups()
   const { proxies: profileProxies } = useProfileProxies()
+  const { overrideConfig, addOverrideItem, updateOverrideItem, mutateOverrideConfig } =
+    useOverrideConfig()
+  const { mutate: mutateRules } = useRules()
 
   // Extract base domain and default payload
   const rawHost =
@@ -85,6 +96,11 @@ export const QuickRouteModal: React.FC<QuickRouteModalProps> = ({
   })
   const [submitting, setSubmitting] = useState(false)
 
+  useEffect(() => {
+    setRuleType(initialRuleType)
+    setPayload(initialPayload)
+  }, [connection.id, initialRuleType, initialPayload])
+
   const routingTargets = useMemo(
     () => buildRoutingTargets(groups, profileProxies),
     [groups, profileProxies]
@@ -101,15 +117,46 @@ export const QuickRouteModal: React.FC<QuickRouteModalProps> = ({
     const ruleString = `${ruleType},${cleanPayload},${targetGroup}`
 
     try {
-      const overrideYaml = stringify({ '+rules': [ruleString] })
-      await addOverrideItem({
-        name: `Route: ${cleanPayload}`,
-        type: 'local',
-        ext: 'yaml',
-        global: true,
-        file: overrideYaml
-      })
+      const overrideItems = overrideConfig?.items ?? []
+      const existing = overrideItems.find(
+        (item) =>
+          item.type === 'local' &&
+          item.ext === 'yaml' &&
+          (item.id === 'custom-rules' || item.name === 'Custom Rules')
+      )
+      if (existing) {
+        let doc: Record<string, unknown> = {}
+        try {
+          const raw = await getOverride(existing.id, 'yaml')
+          const parsed = parse(raw)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            doc = parsed as Record<string, unknown>
+          }
+        } catch {
+          // start fresh if unparseable
+        }
+        const currentList = Array.isArray(doc['+rules'])
+          ? (doc['+rules'] as unknown[]).filter((x): x is string => typeof x === 'string')
+          : []
+        if (!currentList.includes(ruleString)) {
+          doc['+rules'] = [ruleString, ...currentList]
+          await setOverride(existing.id, 'yaml', stringify(doc))
+        }
+        if (!existing.global) {
+          await updateOverrideItem({ ...existing, global: true })
+        }
+      } else {
+        await addOverrideItem({
+          name: 'Custom Rules',
+          type: 'local',
+          ext: 'yaml',
+          global: true,
+          file: stringify({ '+rules': [ruleString] })
+        })
+      }
       await mihomoHotReloadConfig()
+      mutateOverrideConfig()
+      mutateRules()
 
       try {
         await mihomoCloseConnection(connection.id)
@@ -218,7 +265,13 @@ export const QuickRouteModal: React.FC<QuickRouteModalProps> = ({
           <Button size="sm" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="sm" disabled={submitting} onClick={() => void handleSave()}>
+          <Button
+            size="sm"
+            disabled={submitting}
+            aria-busy={submitting}
+            onClick={() => void handleSave()}
+          >
+            {submitting && <InlineSpinner className="size-3" />}
             Apply Route
           </Button>
         </DialogFooter>

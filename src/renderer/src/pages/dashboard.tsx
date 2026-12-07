@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Switch } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
-import { ThroughputBarStrip } from '@renderer/components/base/throughput-bars'
+import InlineSpinner from '@renderer/components/base/inline-spinner'
+import { niceScaleCeiling, ThroughputBarStrip } from '@renderer/components/base/throughput-bars'
 import BottomSheet from '@renderer/components/mobile/bottom-sheet'
 import WorldMapHero, {
   resolveGeoCoordinates,
@@ -14,15 +15,18 @@ import { Button } from '@renderer/components/ui/button'
 import { type EgressWhoisDetail } from '@renderer/components/proxies/proxy-detail-dialog'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
+import { useProxyRuntimeStatus } from '@renderer/hooks/use-proxy-runtime-status'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { useGroups } from '@renderer/hooks/use-groups'
-import { cleanNodeName, isInfoNodeName } from '@renderer/utils/clean-nodes'
+import { cleanNodeName, isInfoNodeName, stripLeadingFlagEmoji } from '@renderer/utils/clean-nodes'
+import { hasRenderableGroupMembers } from '@renderer/components/proxies/proxy-list-helpers'
 import {
   IP_ENDPOINTS,
   formatGroupSelectionLabel,
   formatRouteLabel,
   parseIpProvider,
   resolveExitTarget,
+  shouldUseDashboardEgress,
   type IPProvider
 } from '@renderer/utils/egress'
 import {
@@ -32,13 +36,16 @@ import {
   latencyBadgeClass,
   latencyTextClass
 } from '@renderer/utils/format'
+import { classifyRouteKind, ROUTE_COLORS, type RouteKind } from '@renderer/utils/route-colors'
 import { getTrafficOverview } from '@renderer/utils/dataUsage'
 import {
   fetchIPInfo,
   getFilePath,
   mihomoChangeProxy,
   mihomoCloseAllConnections,
+  mihomoProxyDelay,
   readTextFile,
+  restartCore,
   updateTrayIconImmediate
 } from '@renderer/utils/ipc'
 import { LuCheck, LuChevronDown, LuChevronRight, LuFileUp, LuGlobe } from 'react-icons/lu'
@@ -51,8 +58,19 @@ interface TrafficMinuteBar {
   upBytes: number
 }
 
+interface LiveActivityEntry {
+  key: string
+  host: string
+  app: string
+  count: number
+  routeKind: RouteKind
+  routeLabel: string
+  speed: number
+  total: number
+}
+
 const MINUTE_BUCKET_MS = 60_000
-const CHART_MINUTE_COUNT = 24
+const CHART_MINUTE_COUNT = 60
 
 function alignToMinute(ts: number): number {
   return Math.floor(ts / MINUTE_BUCKET_MS) * MINUTE_BUCKET_MS
@@ -77,26 +95,64 @@ const DashboardPage: React.FC = () => {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { appConfig } = useAppConfig()
-  const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
+  const { patchControledMihomoConfig } = useControledMihomoConfig()
+  const {
+    isProxyActive: tunEnabled,
+    errorCode: runtimeErrorCode,
+    errorDetail: runtimeErrorDetail,
+    mutate: mutateRuntimeStatus
+  } = useProxyRuntimeStatus()
   const { profileConfig, addProfileItem } = useProfileConfig()
   const { groups = [], mutate: mutateGroups } = useGroups()
-  const tunEnabled = controledMihomoConfig?.tun?.enable ?? false
   const autoCloseConnection = appConfig?.autoCloseConnection ?? true
   const ipProvider = ((appConfig?.networkIPProvider as IPProvider) || 'ip.sb') as IPProvider
   const items = profileConfig?.items ?? []
   const [togglingProxy, setTogglingProxy] = useState(false)
+  const [restartingCore, setRestartingCore] = useState(false)
   const [importUrl, setImportUrl] = useState('')
   const [importError, setImportError] = useState<string | null>(null)
-  const [connectionError, setConnectionError] = useState<string | null>(null)
+  const [connectionError, setConnectionError] = useState<{ code: string; detail: string } | null>(
+    null
+  )
   const [importing, setImporting] = useState(false)
 
   const [egressInfo, setEgressInfo] = useState<EgressWhoisDetail | null>(null)
+  const [egressLoading, setEgressLoading] = useState(false)
+  const [originGeo, setOriginGeo] = useState<{
+    latitude: number
+    longitude: number
+    label: string
+  } | null>(() => {
+    try {
+      const raw = localStorage.getItem('clash-neo-origin-geo')
+      if (raw) return JSON.parse(raw) as { latitude: number; longitude: number; label: string }
+    } catch {
+      // ignore
+    }
+    return null
+  })
   const egressFetchIdRef = useRef(0)
 
   const [swapGroupName, setSwapGroupName] = useState<string | null>(null)
   const [swappingNode, setSwappingNode] = useState<string | null>(null)
 
   const [sessionTraffic, setSessionTraffic] = useState({ download: 0, upload: 0 })
+  const [liveActivity, setLiveActivity] = useState<{
+    entries: LiveActivityEntry[]
+    totalCount: number
+    proxyCount: number
+    directCount: number
+    blockedCount: number
+    received: boolean
+  }>({
+    entries: [],
+    totalCount: 0,
+    proxyCount: 0,
+    directCount: 0,
+    blockedCount: 0,
+    received: false
+  })
+  const prevConnBytesRef = useRef<Map<string, { total: number; ts: number }>>(new Map())
   const [latestRate, setLatestRate] = useState({ down: 0, up: 0 })
   const [hoveredMinuteTs, setHoveredMinuteTs] = useState<number | null>(null)
 
@@ -191,6 +247,73 @@ const DashboardPage: React.FC = () => {
         download: info.downloadTotal ?? 0,
         upload: info.uploadTotal ?? 0
       })
+      const now = Date.now()
+      const prevMap = prevConnBytesRef.current
+      const nextMap = new Map<string, { total: number; ts: number }>()
+      const grouped = new Map<string, LiveActivityEntry>()
+      let proxyCount = 0
+      let directCount = 0
+      let blockedCount = 0
+      const conns = Array.isArray(info.connections) ? info.connections : []
+
+      for (const conn of conns) {
+        const total = (conn.upload || 0) + (conn.download || 0)
+        const prev = prevMap.get(conn.id)
+        const dtSec = prev ? Math.max(0.25, (now - prev.ts) / 1000) : 1
+        const speed = prev ? Math.max(0, (total - prev.total) / dtSec) : 0
+        nextMap.set(conn.id, { total, ts: now })
+
+        const rawChain = conn.chains?.[0] || 'DIRECT'
+        const routeKind = classifyRouteKind(rawChain)
+        if (routeKind === 'direct') directCount += 1
+        else if (routeKind === 'blocked') blockedCount += 1
+        else proxyCount += 1
+
+        const routeLabel =
+          routeKind === 'direct'
+            ? 'Direct'
+            : routeKind === 'blocked'
+              ? 'Reject'
+              : cleanNodeName(rawChain)
+        const host =
+          conn.metadata?.host ||
+          conn.metadata?.sniffHost ||
+          conn.metadata?.destinationIP ||
+          'Unknown'
+        const app = (conn.metadata?.process || '').replace(/\.exe$/i, '')
+        const key = `${host}|${routeLabel}`
+        const existing = grouped.get(key)
+        if (existing) {
+          existing.count += 1
+          existing.speed += speed
+          existing.total += total
+          if (!existing.app && app) existing.app = app
+        } else {
+          grouped.set(key, {
+            key,
+            host,
+            app,
+            count: 1,
+            routeKind,
+            routeLabel,
+            speed,
+            total
+          })
+        }
+      }
+
+      prevConnBytesRef.current = nextMap
+      const entries = Array.from(grouped.values()).sort(
+        (a, b) => b.speed - a.speed || b.total - a.total || b.count - a.count
+      )
+      setLiveActivity({
+        entries,
+        totalCount: conns.length,
+        proxyCount,
+        directCount,
+        blockedCount,
+        received: true
+      })
     }
     const unsubTra = window.electron.ipcRenderer.on('mihomoTraffic', onTraffic)
     const unsubCon = window.electron.ipcRenderer.on('mihomoConnections', onConns)
@@ -221,22 +344,60 @@ const DashboardPage: React.FC = () => {
 
   const refreshExitGeo = useCallback(async (): Promise<void> => {
     const fetchId = ++egressFetchIdRef.current
+    if (tunEnabled && !resolvedExit.isBuiltin) {
+      setEgressLoading(true)
+    }
     try {
       const data = (await fetchIPInfo(IP_ENDPOINTS[ipProvider])) as Record<string, unknown>
       if (fetchId !== egressFetchIdRef.current) return
-      setEgressInfo(parseIpProvider(ipProvider, data))
+      const parsed = parseIpProvider(ipProvider, data)
+      if (!tunEnabled || resolvedExit.isBuiltin) {
+        setEgressInfo(null)
+        const directGeo = resolveGeoCoordinates({
+          latitude: parsed.latitude,
+          longitude: parsed.longitude,
+          countryCode: parsed.countryCode,
+          city: parsed.city,
+          country: parsed.country,
+          isDirect: true
+        })
+        const nextOrigin = {
+          latitude: directGeo.latitude,
+          longitude: directGeo.longitude,
+          label: directGeo.label
+        }
+        setOriginGeo(nextOrigin)
+        try {
+          localStorage.setItem('clash-neo-origin-geo', JSON.stringify(nextOrigin))
+        } catch {
+          // ignore
+        }
+        return
+      }
+      setEgressInfo(shouldUseDashboardEgress(parsed, leafName, true) ? parsed : null)
     } catch {
       // Map still falls back to node geo heuristics when egress lookup fails.
+    } finally {
+      if (fetchId === egressFetchIdRef.current) {
+        setEgressLoading(false)
+      }
     }
-  }, [ipProvider])
+  }, [ipProvider, leafName, resolvedExit.isBuiltin, tunEnabled])
 
   const lastFocusRefreshRef = useRef(0)
 
   useEffect(() => {
-    if (items.length > 0) {
+    if (items.length === 0 || !tunEnabled || resolvedExit.isBuiltin) {
+      setEgressInfo(null)
+      setEgressLoading(false)
+      return
+    }
+    void refreshExitGeo()
+    const onCoreStarted = (): void => {
       void refreshExitGeo()
     }
-  }, [refreshExitGeo, leafName, items.length, tunEnabled])
+    return window.electron.ipcRenderer.on('core-started', onCoreStarted)
+  }, [refreshExitGeo, leafName, items.length, resolvedExit.isBuiltin, tunEnabled])
 
   useEffect(() => {
     if (items.length === 0) return
@@ -307,7 +468,10 @@ const DashboardPage: React.FC = () => {
           const permitted = await ensureTunPermissions()
           if (!permitted) {
             updateTrayIconImmediate(prevTun)
-            setConnectionError('VPN needs system permission to connect.')
+            setConnectionError({
+              code: 'TUN_ADMIN_REQUIRED',
+              detail: 'Administrator permission required to open TUN'
+            })
             return
           }
         }
@@ -329,14 +493,30 @@ const DashboardPage: React.FC = () => {
 
         window.electron.ipcRenderer.send('updateFloatingWindow')
         window.electron.ipcRenderer.send('updateTrayMenu')
+        const nextStatus = await mutateRuntimeStatus()
+        if (enable && nextStatus && !nextStatus.tunActive) {
+          setConnectionError({
+            code: nextStatus.errorCode || 'TUN_BIND_FAILED',
+            detail:
+              nextStatus.errorDetail ||
+              nextStatus.tunError ||
+              'TUN did not activate; check logs/tauri-core.log'
+          })
+        }
       } catch (e) {
         updateTrayIconImmediate(prevTun)
-        setConnectionError(String(e))
+        setConnectionError({ code: 'CORE_IPC_ERROR', detail: String(e) })
       } finally {
         setTogglingProxy(false)
       }
     },
-    [togglingProxy, tunEnabled, ensureTunPermissions, patchControledMihomoConfig]
+    [
+      togglingProxy,
+      tunEnabled,
+      ensureTunPermissions,
+      patchControledMihomoConfig,
+      mutateRuntimeStatus
+    ]
   )
 
   const handleImportUrl = async (): Promise<void> => {
@@ -381,9 +561,11 @@ const DashboardPage: React.FC = () => {
     }
   }
 
-  // Build route lanes from configured proxy groups (excluding GLOBAL) + synthetic DIRECT lane
+  // Build route lanes from configured proxy groups (excluding GLOBAL & info-only empty groups) + synthetic DIRECT lane
   const routeLanes = useMemo(() => {
-    const nonGlobal = groups.filter((g) => g.name !== 'GLOBAL')
+    const nonGlobal = groups.filter(
+      (g) => g.name !== 'GLOBAL' && hasRenderableGroupMembers(g, groupMap)
+    )
 
     const mapped = nonGlobal.map((grp) => {
       const resolved = resolveTarget(grp.now)
@@ -402,56 +584,33 @@ const DashboardPage: React.FC = () => {
     mapped.push({
       name: 'DIRECT',
       group: undefined as unknown as IMihomoMixedGroup,
-      activeNodeName: 'Direct Local',
+      activeNodeName: 'Direct',
       delay: -1,
       degraded: false,
       isDirect: true
     })
 
     return mapped
-  }, [groups, resolveTarget])
+  }, [groups, groupMap, resolveTarget])
+
+  const effectiveEgress = useMemo(
+    () => (shouldUseDashboardEgress(egressInfo, leafName, tunEnabled) ? egressInfo : null),
+    [egressInfo, leafName, tunEnabled]
+  )
 
   const activeGeo = useMemo(
     () =>
       resolveGeoCoordinates({
-        latitude: egressInfo?.latitude,
-        longitude: egressInfo?.longitude,
-        countryCode: egressInfo?.countryCode,
-        city: egressInfo?.city,
-        country: egressInfo?.country,
+        latitude: effectiveEgress?.latitude,
+        longitude: effectiveEgress?.longitude,
+        countryCode: effectiveEgress?.countryCode,
+        city: effectiveEgress?.city,
+        country: effectiveEgress?.country,
         nodeName: leafName,
         isDirect: leafName.toUpperCase() === 'DIRECT'
       }),
-    [egressInfo, leafName]
+    [effectiveEgress, leafName]
   )
-
-  const mapHubPoints = useMemo<MapHubPoint[]>(() => {
-    const seenCoords = new Set<string>()
-    const hubs: MapHubPoint[] = []
-    seenCoords.add(`${activeGeo.latitude.toFixed(1)},${activeGeo.longitude.toFixed(1)}`)
-
-    for (const lane of routeLanes) {
-      if (lane.isDirect || lane.name === 'Proxy' || lane.name === 'Auto') continue
-      const resolved = resolveGeoCoordinates({
-        nodeName: `${lane.activeNodeName} ${lane.name}`
-      })
-      const coordKey = `${resolved.latitude.toFixed(1)},${resolved.longitude.toFixed(1)}`
-      if (seenCoords.has(coordKey)) continue
-      seenCoords.add(coordKey)
-      hubs.push({
-        id: lane.name,
-        label: lane.name,
-        latitude: resolved.latitude,
-        longitude: resolved.longitude,
-        active: false,
-        degraded: lane.degraded
-      })
-    }
-    return hubs
-  }, [routeLanes, activeGeo.latitude, activeGeo.longitude])
-
-  const isActiveDegraded =
-    resolvedExit.delay === 0 || (resolvedExit.delay < 0 && !resolvedExit.alive)
 
   const pickerGroup = useMemo(
     () =>
@@ -461,11 +620,168 @@ const DashboardPage: React.FC = () => {
       ),
     [primaryGroup, resolvedExit.viaGroup]
   )
+
+  const originLocation = useMemo(() => {
+    if (originGeo) return originGeo
+    const fallback = resolveGeoCoordinates({ isDirect: true })
+    return { latitude: fallback.latitude, longitude: fallback.longitude, label: fallback.label }
+  }, [originGeo])
+
+  const mapHubPoints = useMemo<MapHubPoint[]>(() => {
+    const seenIds = new Set<string>()
+    const seenCoords = new Set<string>()
+    const hubs: MapHubPoint[] = []
+    seenCoords.add(`${activeGeo.latitude.toFixed(1)},${activeGeo.longitude.toFixed(1)}`)
+
+    if (pickerGroup) {
+      for (const node of pickerGroup.all || []) {
+        if (!node || isInfoNodeName(node.name)) continue
+        const upper = node.name.trim().toUpperCase()
+        if (upper === 'DIRECT' || upper === 'REJECT' || upper === 'AUTO' || upper === 'FALLBACK') {
+          continue
+        }
+        if (seenIds.has(node.name)) continue
+        const resolved = resolveGeoCoordinates({ nodeName: node.name })
+        const coordKey = `${resolved.latitude.toFixed(1)},${resolved.longitude.toFixed(1)}`
+        if (seenCoords.has(coordKey)) continue
+        seenIds.add(node.name)
+        seenCoords.add(coordKey)
+        const lastDelay = node.history?.length ? node.history[node.history.length - 1].delay : -1
+        hubs.push({
+          id: node.name,
+          label: formatRouteLabel(node.name),
+          latitude: resolved.latitude,
+          longitude: resolved.longitude,
+          active: pickerGroup.now === node.name,
+          degraded: lastDelay === 0 || ('alive' in node && node.alive === false),
+          canSwitch: true
+        })
+      }
+    }
+
+    for (const lane of routeLanes) {
+      if (lane.isDirect || lane.name === 'Proxy' || lane.name === 'Auto') continue
+      if (seenIds.has(lane.name)) continue
+      const resolved = resolveGeoCoordinates({
+        nodeName: `${lane.activeNodeName} ${lane.name}`
+      })
+      const coordKey = `${resolved.latitude.toFixed(1)},${resolved.longitude.toFixed(1)}`
+      if (seenCoords.has(coordKey)) continue
+      seenIds.add(lane.name)
+      seenCoords.add(coordKey)
+      hubs.push({
+        id: lane.name,
+        label: lane.name,
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+        active: false,
+        degraded: lane.degraded,
+        canSwitch: false
+      })
+    }
+    return hubs
+  }, [pickerGroup, routeLanes, activeGeo.latitude, activeGeo.longitude])
+  const isActiveDegraded =
+    resolvedExit.delay === 0 || (resolvedExit.delay < 0 && !resolvedExit.alive)
+
   const swapGroup = swapGroupName ? groupMap.get(swapGroupName) : undefined
   const swapCandidates = useMemo(() => {
     if (!swapGroup) return []
-    return (swapGroup.all || []).filter((item) => !isInfoNodeName(item.name))
-  }, [swapGroup])
+    return (swapGroup.all || []).filter((item) => {
+      if (!item || isInfoNodeName(item.name)) return false
+      const nested = groupMap.get(item.name)
+      if (nested && !hasRenderableGroupMembers(nested, groupMap)) return false
+      return true
+    })
+  }, [swapGroup, groupMap])
+
+  const probingExitRef = useRef<Set<string>>(new Set())
+  const [exitProbeTick, setExitProbeTick] = useState(0)
+  useEffect(() => {
+    if (!leafName || resolvedExit.isBuiltin || resolvedExit.delay >= 0) return
+    let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    if (!probingExitRef.current.has(leafName)) {
+      probingExitRef.current.add(leafName)
+      void mihomoProxyDelay(leafName)
+        .then(() => {
+          if (!cancelled) mutateGroups()
+        })
+        .catch(() => {})
+        .finally(() => {
+          probingExitRef.current.delete(leafName)
+          if (!cancelled) {
+            retryTimer = setTimeout(() => {
+              setExitProbeTick((n) => n + 1)
+            }, 4000)
+          }
+        })
+    } else {
+      retryTimer = setTimeout(() => {
+        setExitProbeTick((n) => n + 1)
+      }, 4000)
+    }
+    return () => {
+      cancelled = true
+      if (retryTimer) clearTimeout(retryTimer)
+    }
+  }, [leafName, resolvedExit.isBuiltin, resolvedExit.delay, mutateGroups, exitProbeTick])
+
+  const probingCandidatesRef = useRef<Set<string>>(new Set())
+  const [sheetProbeTick, setSheetProbeTick] = useState(0)
+  useEffect(() => {
+    if (!swapGroup || swapCandidates.length === 0) return
+    const targets = new Set<string>()
+    for (const node of swapCandidates) {
+      const upper = node.name.trim().toUpperCase()
+      if (upper === 'DIRECT' || upper === 'REJECT') continue
+      const subGroup = groupMap.get(node.name)
+      const sub = subGroup ? resolveTarget(node.name) : undefined
+      const delay = sub
+        ? sub.delay
+        : node.history?.length
+          ? node.history[node.history.length - 1].delay
+          : -1
+      if (delay >= 0) continue
+      const probeName = sub?.leafNode?.name ?? node.name
+      if (probeName && !probingCandidatesRef.current.has(probeName)) {
+        targets.add(probeName)
+      }
+    }
+    if (targets.size === 0) return
+
+    let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    const queue = Array.from(targets)
+    const run = async (): Promise<void> => {
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (!cancelled && queue.length > 0) {
+          const name = queue.shift()
+          if (!name) break
+          probingCandidatesRef.current.add(name)
+          try {
+            await mihomoProxyDelay(name)
+          } catch {
+            // keep retrying while untested
+          } finally {
+            probingCandidatesRef.current.delete(name)
+          }
+        }
+      })
+      await Promise.all(workers)
+      if (!cancelled) {
+        mutateGroups()
+        retryTimer = setTimeout(() => {
+          setSheetProbeTick((n) => n + 1)
+        }, 4000)
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+      if (retryTimer) clearTimeout(retryTimer)
+    }
+  }, [swapGroup, swapCandidates, groupMap, resolveTarget, mutateGroups, sheetProbeTick])
 
   const openCountryPicker = (): void => {
     if (pickerGroup) setSwapGroupName(pickerGroup.name)
@@ -494,7 +810,7 @@ const DashboardPage: React.FC = () => {
   }
 
   const peakMinuteBytes = Math.max(0, ...trafficMinutes.map((pt) => pt.downBytes + pt.upBytes))
-  const maxMinuteBytes = Math.max(1024, peakMinuteBytes)
+  const maxMinuteBytes = niceScaleCeiling(peakMinuteBytes, 1024)
   const throughputBuckets = useMemo(
     () =>
       trafficMinutes.map((pt) => ({
@@ -525,6 +841,69 @@ const DashboardPage: React.FC = () => {
         timeout: 'Timed out',
         untested: 'Untested'
       })
+
+  const activeDiagnostic =
+    connectionError ??
+    (runtimeErrorCode
+      ? { code: runtimeErrorCode, detail: runtimeErrorDetail || runtimeErrorCode }
+      : null)
+
+  const renderDiagnosticBanner = (className: string): React.ReactNode => {
+    if (!activeDiagnostic) return null
+    const canElevate = activeDiagnostic.code === 'TUN_ADMIN_REQUIRED'
+    const canRestartCore =
+      activeDiagnostic.code === 'CORE_NOT_RUNNING' ||
+      activeDiagnostic.code === 'CORE_START_TIMEOUT' ||
+      activeDiagnostic.code === 'TUN_ADAPTER_CONFLICT'
+    return (
+      <div
+        role="alert"
+        className={`flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/[0.08] px-2 py-1.5 ${className}`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="shrink-0 rounded bg-danger/15 px-1.5 py-0.5 font-mono text-2xs font-semibold text-rose-700 dark:text-rose-400">
+            {activeDiagnostic.code}
+          </span>
+          <span
+            title={activeDiagnostic.detail}
+            className="min-w-0 truncate text-2xs text-rose-700 dark:text-rose-300"
+          >
+            {activeDiagnostic.detail}
+          </span>
+        </div>
+        {canElevate && (
+          <button
+            type="button"
+            onClick={() => void window.electron.ipcRenderer.invoke('restartAsAdmin')}
+            className="shrink-0 rounded border border-danger/35 bg-danger/10 px-1.5 py-0.5 text-2xs font-medium text-rose-700 hover:bg-danger/20 dark:text-rose-300"
+          >
+            Run as admin
+          </button>
+        )}
+        {canRestartCore && (
+          <button
+            type="button"
+            disabled={restartingCore}
+            onClick={() => {
+              if (restartingCore) return
+              setConnectionError(null)
+              setRestartingCore(true)
+              void restartCore()
+                .then(() => mutateRuntimeStatus())
+                .catch((err) =>
+                  setConnectionError({ code: 'CORE_RESTART_FAILED', detail: String(err) })
+                )
+                .finally(() => setRestartingCore(false))
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-danger/35 bg-danger/10 px-1.5 py-0.5 text-2xs font-medium text-rose-700 hover:bg-danger/20 disabled:opacity-65 dark:text-rose-300"
+          >
+            {restartingCore && <InlineSpinner className="size-2.5" />}
+            <span>Restart core</span>
+          </button>
+        )}
+      </div>
+    )
+  }
 
   return (
     <BasePage title="Home" scrollable={items.length === 0}>
@@ -579,9 +958,15 @@ const DashboardPage: React.FC = () => {
                         />
                       )}
                       <span className="flag-emoji truncate text-sm font-medium">
-                        {formatRouteLabel(node.name)}
+                        {flagCode
+                          ? stripLeadingFlagEmoji(formatRouteLabel(node.name))
+                          : formatRouteLabel(node.name)}
                       </span>
-                      {isCurrent && <LuCheck className="size-3.5 shrink-0 text-primary" />}
+                      {swappingNode === node.name ? (
+                        <InlineSpinner className="size-3.5 text-primary" />
+                      ) : (
+                        isCurrent && <LuCheck className="size-3.5 shrink-0 text-primary" />
+                      )}
                     </div>
                     {autoSelectionLabel && (
                       <div className="flag-emoji row-secondary truncate mt-0.5">
@@ -589,9 +974,20 @@ const DashboardPage: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  <span className={`shrink-0 font-mono text-2xs tabular-nums ${delayClass}`}>
-                    {delayLabel}
-                  </span>
+                  {!['DIRECT', 'REJECT'].includes(upperName) &&
+                    (delay < 0 ? (
+                      <span
+                        title="Testing latency"
+                        aria-label="Testing latency"
+                        className="inline-flex shrink-0 items-center justify-center text-default-400"
+                      >
+                        <InlineSpinner className="size-2.5" />
+                      </span>
+                    ) : (
+                      <span className={`shrink-0 font-mono text-2xs tabular-nums ${delayClass}`}>
+                        {delayLabel}
+                      </span>
+                    ))}
                 </button>
               )
             })}
@@ -601,7 +997,7 @@ const DashboardPage: React.FC = () => {
       {items.length === 0 ? (
         /* First-Run Setup View (disappears completely once profile is imported) */
         <div className="mobile-page space-y-3">
-          <section className="mobile-inset-card space-y-3 p-4">
+          <section className="mobile-inset-card mx-auto max-w-md space-y-3 p-4 @[700px]:mt-8">
             <h2 className="text-base font-semibold tracking-tight text-foreground">
               Import your first profile
             </h2>
@@ -650,29 +1046,40 @@ const DashboardPage: React.FC = () => {
           </section>
         </div>
       ) : (
-        /* Configured Steady-State Home: Full-Height Map (with Switch, Exit IP & Region) + Throughput Card */
-        <div className="mobile-page flex h-full min-h-0 flex-col gap-2.5 pb-3">
+        /* Configured Steady-State Home: Responsive Dashboard Grid (>= 700px) & Stacked Card (< 700px) */
+        <div className="mobile-page flex h-full min-h-0 flex-col gap-2 pb-2.5 @[540px]:grid @[540px]:grid-cols-12 @[540px]:grid-rows-[minmax(0,1fr)] @[540px]:gap-2.5 @[700px]:pb-3 @[1120px]:max-w-[1080px] @[1120px]:mx-auto">
           {/* 1. Map + Docked Region Selector Footer in Unified Card */}
-          <section className="flex min-h-[168px] flex-1 flex-col overflow-hidden rounded-2xl border border-divider/45 bg-content1">
+          <section className="flex min-h-[168px] flex-1 flex-col overflow-hidden rounded-xl border border-divider/55 bg-content1 @[540px]:col-span-6 @[700px]:col-span-7 @[540px]:min-h-[240px] @[700px]:min-h-[260px]">
             <WorldMapHero
               connected={tunEnabled}
               degraded={isActiveDegraded}
               latitude={activeGeo.latitude}
               longitude={activeGeo.longitude}
               locationLabel={activeGeo.label}
+              originLocation={originLocation}
               hubPoints={mapHubPoints}
               showCallout={false}
               heightClassName="flex-1 min-h-0"
               onPinClick={() => navigate('/proxies')}
+              onHubClick={(hub) => {
+                if (pickerGroup && pickerGroup.all.some((n) => n.name === hub.id)) {
+                  void handleSelectNodeInSheet(pickerGroup.name, hub.id)
+                } else {
+                  navigate('/proxies')
+                }
+              }}
               topRightControls={
                 <Switch
                   size="sm"
                   color="success"
                   aria-label="VPN connection"
-                  title={tunEnabled ? 'Connected' : 'Off'}
+                  aria-busy={togglingProxy}
                   data-tour="tun"
                   isSelected={tunEnabled}
                   isDisabled={togglingProxy}
+                  thumbIcon={
+                    togglingProxy ? <InlineSpinner className="size-2.5 text-zinc-700" /> : undefined
+                  }
                   classNames={{
                     base: 'm-0',
                     wrapper: 'm-0 shadow-sm'
@@ -686,106 +1093,318 @@ const DashboardPage: React.FC = () => {
               onClick={openCountryPicker}
               aria-label="Select region"
               aria-haspopup={pickerGroup ? 'dialog' : undefined}
-              className="flex min-h-[52px] w-full shrink-0 items-center gap-2 border-t border-divider/45 bg-content1 px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-content2/55"
+              className="flex min-h-[38px] w-full shrink-0 items-center gap-2 border-t border-divider/50 bg-content1 px-3 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-content2/55"
             >
               {activeGeo.countryCode && countryCodeToFlag(activeGeo.countryCode) ? (
                 <span
-                  className={`fi fi-${activeGeo.countryCode.toLowerCase()} shrink-0 rounded-xs text-sm`}
+                  className={`fi fi-${activeGeo.countryCode.toLowerCase()} shrink-0 rounded-xs text-xs`}
                   aria-hidden="true"
                 />
               ) : (
                 <LuGlobe className="size-3.5 shrink-0 text-default-500" aria-hidden="true" />
               )}
-              <span className="flag-emoji min-w-0 flex-1 truncate">{proxyDisplayLabel}</span>
-              <span
-                className={`metric-badge shrink-0 font-mono tabular-nums ${
-                  resolvedExit.isBuiltin
-                    ? 'bg-content2 text-default-600'
-                    : latencyBadgeClass(resolvedExit.delay)
-                }`}
-              >
-                {activeLatencyLabel}
+              <span className="flag-emoji min-w-0 flex-1 truncate">
+                {activeGeo.countryCode && countryCodeToFlag(activeGeo.countryCode)
+                  ? stripLeadingFlagEmoji(proxyDisplayLabel)
+                  : proxyDisplayLabel}
               </span>
-              <LuChevronDown className="size-3.5 shrink-0 text-default-500" aria-hidden="true" />
+              {swappingNode ? (
+                <span
+                  aria-hidden="true"
+                  className="skeleton-shimmer hidden @[700px]:inline-block h-4 w-20 shrink-0 rounded"
+                />
+              ) : egressInfo?.ip ? (
+                <span className="disclosure-enter hidden @[700px]:inline-flex shrink-0 items-center gap-1 rounded bg-content2/70 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-default-500">
+                  <span>{egressInfo.ip}</span>
+                  {egressInfo.org && (
+                    <span className="hidden @[960px]:inline truncate max-w-[110px] text-default-400">
+                      · {egressInfo.org}
+                    </span>
+                  )}
+                </span>
+              ) : tunEnabled && egressLoading && !resolvedExit.isBuiltin ? (
+                <span
+                  aria-hidden="true"
+                  className="skeleton-shimmer hidden @[700px]:inline-block h-4 w-20 shrink-0 rounded"
+                />
+              ) : null}
+              {!resolvedExit.isBuiltin && resolvedExit.delay < 0 ? (
+                <span
+                  title="Testing latency"
+                  aria-label="Testing latency"
+                  className="metric-badge shrink-0 inline-flex items-center justify-center bg-content2 text-default-500"
+                >
+                  <InlineSpinner className="size-2.5" />
+                </span>
+              ) : (
+                <span
+                  className={`metric-badge shrink-0 font-mono tabular-nums ${
+                    resolvedExit.isBuiltin
+                      ? 'bg-content2 text-default-600'
+                      : latencyBadgeClass(resolvedExit.delay)
+                  }`}
+                >
+                  {activeLatencyLabel}
+                </span>
+              )}
+              {swappingNode ? (
+                <InlineSpinner className="size-3.5 text-primary" />
+              ) : (
+                <LuChevronDown className="size-3.5 shrink-0 text-default-500" aria-hidden="true" />
+              )}
             </button>
           </section>
 
-          {connectionError && (
-            <p role="alert" className="shrink-0 px-1 text-xs text-danger">
-              {connectionError}
-            </p>
-          )}
+          {renderDiagnosticBanner('shrink-0 @[540px]:hidden')}
 
-          {/* 2. Subordinate Throughput Card */}
-          <section className="shrink-0 rounded-2xl border border-divider/35 bg-content1/65 overflow-hidden">
-            <div className="w-full space-y-1.5 px-3 py-2 text-left">
-              <div className="flex h-5 items-center justify-between gap-2 font-mono text-2xs tabular-nums">
-                {hoveredBucket ? (
-                  <>
-                    <div className="flex min-w-0 items-center gap-2 truncate">
-                      <span className="rounded bg-content2 px-1.5 py-0.5 font-semibold text-foreground">
-                        {formatMinuteLabel(hoveredBucket.minuteTs)}
+          {/* 2. Right Rail (>= 540px wraps Live Activity + Throughput cleanly; < 540px transparent via contents) */}
+          <div className="contents @[540px]:col-span-6 @[700px]:col-span-5 @[540px]:flex @[540px]:min-h-0 @[540px]:flex-col @[540px]:gap-2.5">
+            {/* Ongoing Connections / Live Activity Card */}
+            <section className="disclosure-enter hidden @[540px]:flex flex-1 min-h-0 flex-col overflow-hidden rounded-xl border border-divider/55 bg-content1">
+              <div className="relative flex h-8 shrink-0 items-center justify-between gap-2 border-b border-divider/45 bg-content1/55 px-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    {liveActivity.totalCount > 0 ? `${liveActivity.totalCount} active` : 'Activity'}
+                  </span>
+                  {liveActivity.totalCount > 0 && (
+                    <span className="inline-flex items-center gap-1 truncate font-mono text-2xs tabular-nums text-default-400">
+                      <span className={ROUTE_COLORS.proxied.textClass}>
+                        {liveActivity.proxyCount}P
                       </span>
-                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                        ↓ {formatTraffic(hoveredBucket.downBytes)}
+                      <span>·</span>
+                      <span className={ROUTE_COLORS.direct.textClass}>
+                        {liveActivity.directCount}D
                       </span>
-                      <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
-                        ↑ {formatTraffic(hoveredBucket.upBytes)}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-default-500">
-                      Σ {formatTraffic(hoveredBucket.downBytes + hoveredBucket.upBytes)}
+                      {liveActivity.blockedCount > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className={ROUTE_COLORS.blocked.textClass}>
+                            {liveActivity.blockedCount}B
+                          </span>
+                        </>
+                      )}
                     </span>
-                  </>
-                ) : (
-                  <>
-                    <div className="flex items-center gap-2.5">
-                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                        ↓ {formatThroughput(latestRate.down)}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
-                        ↑ {formatThroughput(latestRate.up)}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => navigate('/connections')}
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-default-500 transition-colors hover:bg-content2/60 hover:text-foreground"
-                      aria-label="Open Activity"
-                    >
-                      <span>1m</span>
-                      <LuChevronRight className="size-3" />
-                    </button>
-                  </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/connections')}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-2xs text-default-500 transition-colors hover:bg-content2/60 hover:text-foreground"
+                  aria-label="Open Activity"
+                >
+                  <span>All</span>
+                  <LuChevronRight className="size-3" />
+                </button>
+                {liveActivity.totalCount > 0 && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 flex h-[2px] w-full overflow-hidden bg-divider/25"
+                    aria-hidden="true"
+                  >
+                    {liveActivity.proxyCount > 0 && (
+                      <div
+                        className={`h-full transition-[flex-grow] duration-300 ease-[var(--ease-out)] ${ROUTE_COLORS.proxied.splitBarClass}`}
+                        style={{ flexGrow: liveActivity.proxyCount }}
+                      />
+                    )}
+                    {liveActivity.directCount > 0 && (
+                      <div
+                        className={`h-full transition-[flex-grow] duration-300 ease-[var(--ease-out)] ${ROUTE_COLORS.direct.splitBarClass}`}
+                        style={{ flexGrow: liveActivity.directCount }}
+                      />
+                    )}
+                    {liveActivity.blockedCount > 0 && (
+                      <div
+                        className={`h-full transition-[flex-grow] duration-300 ease-[var(--ease-out)] ${ROUTE_COLORS.blocked.splitBarClass}`}
+                        style={{ flexGrow: liveActivity.blockedCount }}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
-              <ThroughputBarStrip
-                variant="card"
-                ariaLabel="Live throughput per minute"
-                buckets={throughputBuckets}
-                maxBytes={maxMinuteBytes}
-                hoveredIndex={hoveredBucketIndex}
-                onHoverIndex={(idx) =>
-                  setHoveredMinuteTs(idx !== null ? (trafficMinutes[idx]?.minuteTs ?? null) : null)
-                }
-                onActivateBucket={() => navigate('/connections')}
-                getBucketAriaLabel={(b) =>
-                  `${formatMinuteLabel(b.ts)}: download ${formatTraffic(b.downBytes)}, upload ${formatTraffic(b.upBytes)}`
-                }
-              />
-              <button
-                type="button"
-                onClick={() => navigate('/connections')}
-                className="flex w-full items-center justify-between font-mono text-2xs tabular-nums text-default-500 transition-colors hover:text-foreground"
-              >
-                <span>
-                  ↓ {formatTraffic(sessionTraffic.download)} · ↑{' '}
-                  {formatTraffic(sessionTraffic.upload)}
-                </span>
-                <span>Peak {formatTraffic(peakMinuteBytes)}/m</span>
-              </button>
-            </div>
-          </section>
+
+              {renderDiagnosticBanner('mx-2.5 mt-2')}
+
+              {!liveActivity.received && tunEnabled ? (
+                <div
+                  className="flex-1 min-h-0 overflow-hidden"
+                  role="status"
+                  aria-label="Loading active connections"
+                >
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="flex h-[30px] items-center justify-between gap-2 border-b border-divider/35 px-2.5"
+                    >
+                      <span
+                        className="skeleton-shimmer h-3 rounded"
+                        style={{ width: `${38 + ((idx * 15) % 30)}%` }}
+                      />
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="skeleton-shimmer h-4 w-12 rounded" />
+                        <span className="skeleton-shimmer h-3 w-10 rounded" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : liveActivity.entries.length > 0 ? (
+                <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+                  {(() => {
+                    const maxSpeed = Math.max(0, ...liveActivity.entries.map((e) => e.speed))
+                    const maxTotal = Math.max(1, ...liveActivity.entries.map((e) => e.total))
+                    return liveActivity.entries.map((entry) => {
+                      const ratio =
+                        maxSpeed > 0
+                          ? entry.speed > 0
+                            ? Math.max(0.06, Math.min(1, entry.speed / maxSpeed))
+                            : 0
+                          : Math.max(0.04, Math.min(1, entry.total / maxTotal))
+                      const routeColors = ROUTE_COLORS[entry.routeKind]
+                      const dotClass = routeColors.dotClass
+                      const barClass = routeColors.softBarClass
+                      const badgeClass = routeColors.badgeClass
+                      return (
+                        <button
+                          key={entry.key}
+                          type="button"
+                          onClick={() => navigate('/connections')}
+                          title={`${entry.host}${entry.app ? ` · ${entry.app}` : ''} → ${entry.routeLabel}`}
+                          className="relative flex h-[30px] w-full items-center gap-2 overflow-hidden border-b border-divider/35 px-2.5 text-left transition-colors odd:bg-background even:bg-content1/35 hover:bg-content2/60"
+                        >
+                          {ratio > 0 && (
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none absolute inset-y-0 left-0 w-full origin-left transition-transform duration-300 ease-[var(--ease-out)] ${barClass}`}
+                              style={{ transform: `scaleX(${ratio})` }}
+                            />
+                          )}
+                          <div className="relative flex min-w-0 flex-1 items-center gap-1.5">
+                            <span
+                              aria-hidden="true"
+                              className={`size-1.5 shrink-0 rounded-full ${dotClass} ${
+                                entry.speed > 0 ? 'opacity-100' : 'opacity-55'
+                              }`}
+                            />
+                            <span className="truncate text-xs font-medium text-foreground">
+                              {entry.host}
+                            </span>
+                            {entry.count > 1 && (
+                              <span className="shrink-0 font-mono text-2xs tabular-nums text-default-400">
+                                ×{entry.count}
+                              </span>
+                            )}
+                            {entry.app && (
+                              <span className="hidden @[840px]:inline truncate max-w-[76px] text-2xs text-default-400">
+                                {entry.app}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`metric-badge relative shrink-0 max-w-[84px] truncate ${badgeClass}`}
+                          >
+                            {entry.routeLabel}
+                          </span>
+                          <span
+                            className={`relative w-[56px] shrink-0 text-right font-mono text-2xs tabular-nums whitespace-nowrap ${
+                              entry.speed > 0 ? 'font-medium text-foreground' : 'text-default-500'
+                            }`}
+                          >
+                            {entry.speed > 0
+                              ? formatThroughput(entry.speed)
+                              : formatTraffic(entry.total)}
+                          </span>
+                        </button>
+                      )
+                    })
+                  })()}
+                </div>
+              ) : (
+                <div className="flex flex-1 min-h-[112px] flex-col items-center justify-center gap-1 px-4 text-center">
+                  <span className="text-xs font-medium text-default-500">
+                    No active connections
+                  </span>
+                  <span className="text-2xs text-default-400">
+                    Ongoing app traffic appears here live.
+                  </span>
+                </div>
+              )}
+            </section>
+
+            {/* 3. Subordinate Throughput Card */}
+            <section className="shrink-0 rounded-xl border border-divider/55 bg-content1/65 overflow-hidden">
+              <div className="flex w-full flex-col gap-1.5 px-2.5 py-2 @[700px]:p-2.5 text-left">
+                <div className="flex h-5 shrink-0 items-center justify-between gap-2 font-mono text-2xs tabular-nums">
+                  {hoveredBucket ? (
+                    <>
+                      <div className="flex min-w-0 items-center gap-2 truncate">
+                        <span className="rounded bg-content2 px-1.5 py-0.5 font-semibold text-foreground">
+                          {formatMinuteLabel(hoveredBucket.minuteTs)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                          ↓ {formatTraffic(hoveredBucket.downBytes)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
+                          ↑ {formatTraffic(hoveredBucket.upBytes)}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-default-500">
+                        Σ {formatTraffic(hoveredBucket.downBytes + hoveredBucket.upBytes)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2.5">
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                          ↓ {formatThroughput(latestRate.down)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
+                          ↑ {formatThroughput(latestRate.up)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/connections')}
+                        className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-default-500 transition-colors hover:bg-content2/60 hover:text-foreground"
+                        aria-label="Open Activity"
+                      >
+                        <span>60m</span>
+                        <LuChevronRight className="size-3" />
+                      </button>
+                    </>
+                  )}
+                </div>
+                <ThroughputBarStrip
+                  variant="card"
+                  className="flex h-20 w-full items-stretch gap-0.5"
+                  ariaLabel="Live throughput per minute"
+                  buckets={throughputBuckets}
+                  maxBytes={maxMinuteBytes}
+                  hoveredIndex={hoveredBucketIndex}
+                  onHoverIndex={(idx) =>
+                    setHoveredMinuteTs(
+                      idx !== null ? (trafficMinutes[idx]?.minuteTs ?? null) : null
+                    )
+                  }
+                  onActivateBucket={() => navigate('/connections')}
+                  getBucketAriaLabel={(b) =>
+                    `${formatMinuteLabel(b.ts)}: download ${formatTraffic(b.downBytes)}, upload ${formatTraffic(b.upBytes)}`
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => navigate('/connections')}
+                  className="flex w-full shrink-0 items-center justify-between gap-2 font-mono text-2xs tabular-nums text-default-500 transition-colors hover:text-foreground"
+                >
+                  <span className="truncate whitespace-nowrap">
+                    ↓ {formatTraffic(sessionTraffic.download)} · ↑{' '}
+                    {formatTraffic(sessionTraffic.upload)}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap">
+                    Peak {formatTraffic(peakMinuteBytes)}/m
+                  </span>
+                </button>
+              </div>
+            </section>
+          </div>
         </div>
       )}
     </BasePage>

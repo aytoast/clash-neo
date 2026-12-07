@@ -27,7 +27,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: '.side',
+        element: "[data-review-target='sider-nav']",
         popover: {
           title: t('guide.sider.title'),
           description: t('guide.sider.description'),
@@ -36,7 +36,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: '.main',
+        element: 'main',
         popover: {
           title: t('guide.main.title'),
           description: t('guide.main.description'),
@@ -45,73 +45,37 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: "[data-tour='profiles'], .profile-card",
+        element: "[data-tour='profiles']",
         popover: {
           title: t('guide.profile.title'),
           description: t('guide.profile.description'),
           side: 'right',
           align: 'start',
           onNextClick: async (): Promise<void> => {
-            navigate('/profiles')
+            navigate('/proxies')
             setTimeout(() => {
               driverInstance?.moveNext()
-            }, 0)
+            }, 50)
           }
         }
       },
       {
-        element: '.profiles-sticky',
-        popover: {
-          title: t('guide.import.title'),
-          description: t('guide.import.description'),
-          side: 'bottom',
-          align: 'start'
-        }
-      },
-      {
-        element: '.substore-import',
-        popover: {
-          title: t('guide.substore.title'),
-          description: t('guide.substore.description'),
-          side: 'bottom',
-          align: 'start'
-        }
-      },
-      {
-        element: '.new-profile',
-        popover: {
-          title: t('guide.localProfile.title'),
-          description: t('guide.localProfile.description'),
-          side: 'bottom',
-          align: 'start'
-        }
-      },
-      {
-        element: "[data-tour='tun'], .tun-card",
+        element: "[data-tour='tun']",
         popover: {
           title: t('guide.tun.title'),
           description: t('guide.tun.description'),
           side: 'right',
           align: 'start',
           onNextClick: async (): Promise<void> => {
-            navigate('/tun')
+            navigate('/settings?tab=tun')
             setTimeout(() => {
               driverInstance?.moveNext()
-            }, 0)
+            }, 50)
           }
         }
       },
       {
-        element: '.tun-settings',
-        popover: {
-          title: t('guide.tunSetting.title'),
-          description: t('guide.tunSetting.description'),
-          side: 'bottom',
-          align: 'start'
-        }
-      },
-      {
-        element: "[data-tour='overrides'], .override-card",
+        element: "[data-tour='overrides']",
         popover: {
           title: t('guide.override.title'),
           description: t('guide.override.description'),
@@ -120,17 +84,17 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
         }
       },
       {
-        element: "[data-tour='dns'], .dns-card",
+        element: "[data-tour='dns']",
         popover: {
           title: t('guide.dns.title'),
           description: t('guide.dns.description'),
           side: 'right',
           align: 'center',
           onNextClick: async (): Promise<void> => {
-            navigate('/profiles')
+            navigate('/proxies')
             setTimeout(() => {
               driverInstance?.moveNext()
-            }, 0)
+            }, 50)
           }
         }
       },
@@ -142,7 +106,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
           side: 'top',
           align: 'center',
           onNextClick: async (): Promise<void> => {
-            navigate('/profiles')
+            navigate('/dashboard')
             setTimeout(() => {
               driverInstance?.destroy()
             }, 0)

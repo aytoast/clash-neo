@@ -1,4 +1,3 @@
-import PageTitleHelp from '@renderer/components/base/page-title-help'
 import ScrollableChipStrip from '@renderer/components/base/scrollable-chip-strip'
 import {
   NotionFilterBar,
@@ -32,15 +31,24 @@ import {
   Spinner
 } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
+import InlineSpinner from '@renderer/components/base/inline-spinner'
 import ProxyDetailDialog, {
   type ProxyDetailData
 } from '@renderer/components/proxies/proxy-detail-dialog'
-import { resolveProxiesEmptyState } from '@renderer/components/proxies/proxy-list-helpers'
+import {
+  hasRenderableGroupMembers,
+  resolveProxiesEmptyState
+} from '@renderer/components/proxies/proxy-list-helpers'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { usePluginConfig } from '@renderer/hooks/use-plugin-config'
 import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
+import { useLiveProxyUsage } from '@renderer/hooks/use-live-proxy-usage'
+import { useSources } from '@renderer/hooks/use-sources'
+import { useProxyRuntimeStatus } from '@renderer/hooks/use-proxy-runtime-status'
+import { ROUTE_COLORS } from '@renderer/utils/route-colors'
+import { useNavigate } from 'react-router-dom'
 import {
   getFilePath,
   fetchIPInfo,
@@ -62,7 +70,8 @@ import {
   IP_ENDPOINTS,
   formatGroupSelectionLabel,
   parseIpProvider,
-  resolveExitTarget
+  resolveExitTarget,
+  type IPProvider
 } from '@renderer/utils/egress'
 import { formatLatency, latencyBadgeClass } from '@renderer/utils/format'
 import {
@@ -77,7 +86,6 @@ import {
   LuType
 } from 'react-icons/lu'
 import { TbPuzzle } from 'react-icons/tb'
-import { RxLetterCaseCapitalize } from 'react-icons/rx'
 import {
   DropdownMenu as ShadcnDropdownMenu,
   DropdownMenuContent,
@@ -93,7 +101,7 @@ import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
 import { isProxyKindReview, isReviewCurrentVersion } from '@renderer/review/version'
 import { driver } from 'driver.js'
 import { subscribePluginFile, takePendingPluginFile } from '@renderer/utils/plugin-file-open'
-import { MdCheck, MdAdd, MdOutlineSpeed, MdEdit, MdVisibilityOff } from 'react-icons/md'
+import { MdCheck, MdAdd, MdEdit, MdVisibilityOff } from 'react-icons/md'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { motion } from 'motion/react'
 import { GroupedVirtuoso, GroupedVirtuosoHandle } from 'react-virtuoso'
@@ -130,7 +138,12 @@ import {
   countryCodeToFlag,
   inferCountryFromName
 } from '../../../shared/proxy-tags'
-import { canEditProfileFile, type LocalObject } from '../../../shared/local-config'
+import {
+  canEditProfileFile,
+  LEGACY_SIMPLE_PROFILE_ID,
+  LOCAL_PROFILE_ID,
+  type LocalObject
+} from '../../../shared/local-config'
 
 const GROUP_EXPAND_STATE_KEY = 'proxy_group_expand_state'
 const EMPTY_GROUPS: IMihomoMixedGroup[] = []
@@ -271,6 +284,9 @@ const ALL_PROFILES_GROUP_NAME = 'All Profiles (Deduped)'
 const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   const { t } = useTranslation()
   const { groups: groupData, mutate } = useGroups()
+  const navigate = useNavigate()
+  const { isProxyActive } = useProxyRuntimeStatus()
+  const liveProxyUsage = useLiveProxyUsage()
   const { proxies: allProfileProxies, nameProviders: proxyProvidersMap } = useProfileProxies()
   const proxyServerMap = useMemo(() => {
     const map: Record<string, string> = {}
@@ -294,14 +310,22 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     mutateProfileConfig
   } = useProfileConfig()
   const { pluginConfig, mutatePluginConfig } = usePluginConfig()
-  const profileItems = useMemo(() => profileConfig?.items ?? [], [profileConfig?.items])
+  const { proxySources, mutateCapabilities } = useSources()
+  const profileItems = useMemo(
+    () =>
+      (profileConfig?.items ?? []).filter(
+        (item) => item.id !== LOCAL_PROFILE_ID && item.id !== LEGACY_SIMPLE_PROFILE_ID
+      ),
+    [profileConfig?.items]
+  )
   const hasProfiles = profileItems.length > 0
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null)
+  const [updatingSourceId, setUpdatingSourceId] = useState<string | null>(null)
   const selectedSourceLabel = useMemo(() => {
     if (!selectedSourceId) return null
-    const item = profileItems.find((i) => i.id === selectedSourceId)
-    return item ? item.name || item.id || 'profile' : null
-  }, [profileItems, selectedSourceId])
+    const source = proxySources.find((s) => s.profile?.id === selectedSourceId)
+    return source ? source.name : null
+  }, [proxySources, selectedSourceId])
   const [importItem, setImportItem] = useState<Partial<IProfileItem>>()
   const [editingFileId, setEditingFileId] = useState<string | null>(null)
   const [deleteConfirmItem, setDeleteConfirmItem] = useState<IProfileItem | null>(null)
@@ -366,7 +390,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
               popover: {
                 title: 'Choose import method',
                 description:
-                  'Select URL import for a subscription link, Open File for a local config, or AirPort Plugin.',
+                  'Select URL import for a subscription link, Open File for a local config, or Airport Plugin.',
                 side: 'left',
                 align: 'start'
               }
@@ -380,7 +404,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
               popover: {
                 title: 'Import your first source',
                 description:
-                  'Click + to add a subscription URL, local config file, or AirPort plugin.',
+                  'Click + to add a subscription URL, local config file, or Airport plugin.',
                 side: 'bottom',
                 align: 'end'
               }
@@ -556,11 +580,20 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     [groupData, proxyProvidersMap, selectedSourceLabel]
   )
 
+  const rawGroupMap = useMemo(
+    () => new Map((groupData ?? EMPTY_GROUPS).map((group) => [group.name, group])),
+    [groupData]
+  )
+
   const groups = useMemo(() => {
     if (!editing) {
       if (!hasProfiles) return EMPTY_GROUPS
       const base = (groupData ?? EMPTY_GROUPS).filter(
-        (g) => g.name !== 'GLOBAL' && g.name !== hiddenWrapperGroupName && matchesSource(g)
+        (g) =>
+          g.name !== 'GLOBAL' &&
+          g.name !== hiddenWrapperGroupName &&
+          hasRenderableGroupMembers(g, rawGroupMap) &&
+          matchesSource(g)
       )
       const rank = (name: string): number => {
         if (name === 'Proxy') return 0
@@ -612,6 +645,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     hasProfiles,
     configuredGroups,
     groupData,
+    rawGroupMap,
     groupOrder,
     allProfilesGroup,
     hiddenWrapperGroupName,
@@ -729,13 +763,14 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     }
   }, [groupData, hasProfiles])
 
+  const ipProvider = ((appConfig?.networkIPProvider as IPProvider) || 'ip.sb') as IPProvider
   const { data: activeCity } = useSWR(
     activeLeafName && !['DIRECT', 'REJECT'].includes(activeLeafName.toUpperCase())
-      ? ['proxy-active-city', activeLeafName]
+      ? ['proxy-active-city', activeLeafName, ipProvider]
       : null,
     async () => {
-      const data = (await fetchIPInfo(IP_ENDPOINTS['ip.sb'])) as Record<string, unknown>
-      return parseIpProvider('ip.sb', data).city
+      const data = (await fetchIPInfo(IP_ENDPOINTS[ipProvider])) as Record<string, unknown>
+      return parseIpProvider(ipProvider, data).city
     },
     { revalidateOnFocus: false, dedupingInterval: 60000 }
   )
@@ -760,6 +795,9 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   } = useNotionFilterBarState()
   const [showProxySortPill, setShowProxySortPill] = useState(false)
   const [proxySortDirection, setProxySortDirection] = useState<'asc' | 'desc'>('asc')
+  const [switchingNode, setSwitchingNode] = useState<{ group: string; name: string } | null>(null)
+  const [switchingRegion, setSwitchingRegion] = useState<string | null>(null)
+  const [autoPickingFastest, setAutoPickingFastest] = useState(false)
 
   useEffect(() => {
     setDelaying((prev) => {
@@ -826,6 +864,8 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
         const filtered = group.all.filter((proxy) => {
           if (!proxy) return false
           if (isInfoNodeName(proxy.name)) return false
+          const nestedGroup = rawGroupMap.get(proxy.name)
+          if (nestedGroup && !hasRenderableGroupMembers(nestedGroup, rawGroupMap)) return false
           if (!matchesSource(proxy)) return false
           if (isSearching && !includesIgnoreCase(proxy.name, trimmedSearch)) {
             return false
@@ -885,6 +925,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     sortProxies,
     appConfig?.hideUnavailableProxies,
     editing,
+    rawGroupMap,
     matchesSource
   ])
 
@@ -901,40 +942,48 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
         }
         targetGroup = match.name
       }
-      const targetGroupObj = groupData?.find((g) => g.name === targetGroup)
-      if (targetGroupObj && targetGroupObj.type !== 'Selector' && targetGroupObj.fixed === proxy) {
-        await mihomoUnfixedProxy(targetGroup)
-      } else {
-        let nextProxy = proxy
-        if (targetGroupObj?.type === 'Selector' && targetGroupObj.now === proxy) {
-          const fallback =
-            targetGroupObj.all.find((p) => p.name === 'Auto')?.name ??
-            targetGroupObj.all.find((p) => p.name === 'DIRECT')?.name
-          if (fallback && fallback !== proxy) {
-            nextProxy = fallback
+      setSwitchingNode({ group, name: proxy })
+      try {
+        const targetGroupObj = groupData?.find((g) => g.name === targetGroup)
+        if (
+          targetGroupObj &&
+          targetGroupObj.type !== 'Selector' &&
+          targetGroupObj.fixed === proxy
+        ) {
+          await mihomoUnfixedProxy(targetGroup)
+        } else {
+          let nextProxy = proxy
+          if (targetGroupObj?.type === 'Selector' && targetGroupObj.now === proxy) {
+            const fallback =
+              targetGroupObj.all.find((p) => p.name === 'Auto')?.name ??
+              targetGroupObj.all.find((p) => p.name === 'DIRECT')?.name
+            if (fallback && fallback !== proxy) {
+              nextProxy = fallback
+            }
+          }
+          if (targetGroupObj?.type === 'Selector') {
+            await switchProxyGroup(groupData ?? [], targetGroupObj, nextProxy)
+          } else {
+            await mihomoChangeProxy(targetGroup, nextProxy)
+          }
+          if (
+            hiddenWrapperGroupName &&
+            primarySelectorGroup &&
+            targetGroup !== primarySelectorGroup.name &&
+            primarySelectorGroup.now !== targetGroup &&
+            primarySelectorGroup.all.some((p) => p.name === targetGroup)
+          ) {
+            await switchProxyGroup(groupData ?? [], primarySelectorGroup, targetGroup)
           }
         }
-        if (targetGroupObj?.type === 'Selector') {
-          await switchProxyGroup(groupData ?? [], targetGroupObj, nextProxy)
-        } else {
-          await mihomoChangeProxy(targetGroup, nextProxy)
+        if (autoCloseConnection) {
+          await mihomoCloseAllConnections(autoCloseConnectionOnlyGroup ? targetGroup : undefined)
         }
-        if (
-          hiddenWrapperGroupName &&
-          primarySelectorGroup &&
-          targetGroup !== primarySelectorGroup.name &&
-          primarySelectorGroup.now !== targetGroup &&
-          primarySelectorGroup.all.some((p) => p.name === targetGroup)
-        ) {
-          await switchProxyGroup(groupData ?? [], primarySelectorGroup, targetGroup)
-          setIsOpen(groups.map((grp) => grp.name === targetGroup))
-        }
+        await mutate()
+        window.electron.ipcRenderer.send('updateTrayMenu')
+      } finally {
+        setSwitchingNode(null)
       }
-      if (autoCloseConnection) {
-        await mihomoCloseAllConnections(autoCloseConnectionOnlyGroup ? targetGroup : undefined)
-      }
-      mutate()
-      window.electron.ipcRenderer.send('updateTrayMenu')
     },
     [
       autoCloseConnection,
@@ -942,9 +991,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       mutate,
       groupData,
       hiddenWrapperGroupName,
-      primarySelectorGroup,
-      groups,
-      setIsOpen
+      primarySelectorGroup
     ]
   )
 
@@ -952,25 +999,21 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     async (groupName: string): Promise<void> => {
       if (!primarySelectorGroup || primarySelectorGroup.now === groupName) return
       if (!primarySelectorGroup.all.some((p) => p.name === groupName)) return
-      setIsOpen(groups.map((grp) => grp.name === groupName))
-      await switchProxyGroup(groupData ?? [], primarySelectorGroup, groupName)
-      if (autoCloseConnection) {
-        await mihomoCloseAllConnections(
-          autoCloseConnectionOnlyGroup ? primarySelectorGroup.name : undefined
-        )
+      setSwitchingRegion(groupName)
+      try {
+        await switchProxyGroup(groupData ?? [], primarySelectorGroup, groupName)
+        if (autoCloseConnection) {
+          await mihomoCloseAllConnections(
+            autoCloseConnectionOnlyGroup ? primarySelectorGroup.name : undefined
+          )
+        }
+        await mutate()
+        window.electron.ipcRenderer.send('updateTrayMenu')
+      } finally {
+        setSwitchingRegion(null)
       }
-      mutate()
-      window.electron.ipcRenderer.send('updateTrayMenu')
     },
-    [
-      primarySelectorGroup,
-      groupData,
-      autoCloseConnection,
-      autoCloseConnectionOnlyGroup,
-      mutate,
-      groups,
-      setIsOpen
-    ]
+    [primarySelectorGroup, groupData, autoCloseConnection, autoCloseConnectionOnlyGroup, mutate]
   )
 
   const handleSetRegionMode = useCallback(
@@ -1007,6 +1050,22 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       groupData
     ]
   )
+
+  const handleUnpinProxy = useCallback(
+    async (groupName: string) => {
+      await mihomoUnfixedProxy(groupName)
+      if (autoCloseConnection) {
+        await mihomoCloseAllConnections(autoCloseConnectionOnlyGroup ? groupName : undefined)
+      }
+      mutate()
+      window.electron.ipcRenderer.send('updateTrayMenu')
+    },
+    [autoCloseConnection, autoCloseConnectionOnlyGroup, mutate]
+  )
+
+  const handleOpenConnections = useCallback(() => {
+    navigate('/connections')
+  }, [navigate])
 
   const onProxyDelay = useCallback(
     async (proxy: IMihomoProxy | IMihomoGroup, url?: string): Promise<IMihomoDelay> => {
@@ -1067,16 +1126,21 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
           return next
         })
       }
+      const byProxyName = new Map<string, { time: string; delay: number }>()
+      results.forEach((groupResults) => {
+        groupResults.forEach((entry, name) => {
+          byProxyName.set(name, entry)
+        })
+      })
       mutate(
         (current) => {
           if (!current) return current
           let changed = false
           const next = current.map((group) => {
             const groupResults = results.get(group.name)
-            if (!groupResults || groupResults.size === 0) return group
             let groupChanged = false
             const all = group.all.map((p) => {
-              const entry = groupResults.get(p.name)
+              const entry = groupResults?.get(p.name) ?? byProxyName.get(p.name)
               if (!entry) return p
               groupChanged = true
               return { ...p, history: [...(p.history ?? []), entry] }
@@ -1208,57 +1272,95 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     ]
   )
 
-  const autoProbedRef = useRef<Set<string>>(new Set())
+  const inFlightAutoProbeRef = useRef<Set<string>>(new Set())
+  const healthProbedRef = useRef<Set<string>>(new Set())
+  const [autoProbeTick, setAutoProbeTick] = useState(0)
   useEffect(() => {
-    if (!allProfilesGroup) return
-    const candidates = allProfilesGroup.all.filter((p) => {
-      if (!p || !isLeafProxyItem(p) || isInfoNodeName(p.name)) return false
-      if (autoProbedRef.current.has(p.name)) return false
-      const needsDelay = !p.history || p.history.length === 0
-      const needsHealth = !proxyHealthMapRef.current[p.name]
-      return needsDelay || needsHealth
-    })
+    const seen = new Set<string>()
+    const candidates: Array<{ proxy: IMihomoProxy | IMihomoGroup; groupName: string }> = []
+    const collectGroup = (groupName: string, items: (IMihomoProxy | IMihomoGroup)[]): void => {
+      for (const p of items) {
+        if (!p || !isLeafProxyItem(p) || isInfoNodeName(p.name)) continue
+        if (seen.has(p.name) || inFlightAutoProbeRef.current.has(p.name)) continue
+        const needsDelay = !p.history || p.history.length === 0
+        const needsHealth =
+          !proxyHealthMapRef.current[p.name] && !healthProbedRef.current.has(p.name)
+        if (needsDelay || needsHealth) {
+          seen.add(p.name)
+          candidates.push({ proxy: p, groupName })
+        }
+      }
+    }
+    if (allProfilesGroup) {
+      collectGroup(ALL_PROFILES_GROUP_NAME, allProfilesGroup.all)
+    }
+    for (const grp of groups) {
+      collectGroup(grp.name, grp.all ?? [])
+    }
     if (candidates.length === 0) return
 
     let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let needsRetry = false
     const run = async (): Promise<void> => {
       const queue = [...candidates]
       const workers = Array.from({ length: Math.min(6, queue.length) }, async () => {
         while (!cancelled && queue.length > 0) {
-          const proxy = queue.shift()
-          if (!proxy) break
-          autoProbedRef.current.add(proxy.name)
-          const proxyHistory = proxy.history ?? []
-          let delay = proxyHistory.length > 0 ? proxyHistory[proxyHistory.length - 1].delay : -1
-          if (proxyHistory.length === 0) {
-            try {
-              const res = await mihomoProxyDelay(proxy.name, undefined, getProviderName(proxy))
-              delay = res?.delay ?? 0
-            } catch {
-              delay = 0
+          const item = queue.shift()
+          if (!item) break
+          const { proxy, groupName } = item
+          inFlightAutoProbeRef.current.add(proxy.name)
+          try {
+            const proxyHistory = proxy.history ?? []
+            let delay = proxyHistory.length > 0 ? proxyHistory[proxyHistory.length - 1].delay : -1
+            if (proxyHistory.length === 0) {
+              try {
+                const res = await mihomoProxyDelay(proxy.name, undefined, getProviderName(proxy))
+                delay = res?.delay ?? 0
+                if (cancelled) break
+                let groupResults = pendingDelayResults.current.get(groupName)
+                if (!groupResults) {
+                  groupResults = new Map()
+                  pendingDelayResults.current.set(groupName, groupResults)
+                }
+                groupResults.set(proxy.name, { time: new Date().toISOString(), delay })
+                scheduleFlushDelayResults()
+              } catch {
+                needsRetry = true
+              }
             }
-            if (cancelled) break
-            let groupResults = pendingDelayResults.current.get(ALL_PROFILES_GROUP_NAME)
-            if (!groupResults) {
-              groupResults = new Map()
-              pendingDelayResults.current.set(ALL_PROFILES_GROUP_NAME, groupResults)
+            if (!cancelled && delay > 0 && !proxyHealthMapRef.current[proxy.name]) {
+              healthProbedRef.current.add(proxy.name)
+              await handleProbeHealth(proxy.name).catch(() => {})
             }
-            groupResults.set(proxy.name, { time: new Date().toISOString(), delay })
-            scheduleFlushDelayResults()
-          }
-          if (!cancelled && delay > 0 && !proxyHealthMapRef.current[proxy.name]) {
-            await handleProbeHealth(proxy.name).catch(() => {})
+          } finally {
+            inFlightAutoProbeRef.current.delete(proxy.name)
           }
         }
       })
       await Promise.all(workers)
-      if (!cancelled) flushDelayResults()
+      if (!cancelled) {
+        flushDelayResults()
+        if (needsRetry) {
+          retryTimer = setTimeout(() => {
+            setAutoProbeTick((n) => n + 1)
+          }, 5000)
+        }
+      }
     }
     void run()
     return (): void => {
       cancelled = true
+      if (retryTimer) clearTimeout(retryTimer)
     }
-  }, [allProfilesGroup, handleProbeHealth, scheduleFlushDelayResults, flushDelayResults])
+  }, [
+    allProfilesGroup,
+    groups,
+    handleProbeHealth,
+    scheduleFlushDelayResults,
+    flushDelayResults,
+    autoProbeTick
+  ])
 
   const listContainerRef = useRef<HTMLDivElement>(null)
 
@@ -1271,10 +1373,10 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
         width ??
         listContainerRef.current?.clientWidth ??
         (typeof window !== 'undefined' ? window.innerWidth : 410)
-      if (w >= 1536) return 5
-      if (w >= 1280) return 4
-      if (w >= 860) return 3
-      if (w >= 540) return 2
+      if (w >= 1160) return 5
+      if (w >= 900) return 4
+      if (w >= 660) return 3
+      if (w >= 420) return 2
       return 1
     },
     [proxyCols]
@@ -1324,29 +1426,35 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   }, [degradedGroups.length, mutate])
 
   const handleAutoPickFastest = useCallback(async (): Promise<void> => {
-    for (const grp of degradedGroups) {
-      const candidates = grp.all
-        .filter((p) => p && !isInfoNodeName(p.name))
-        .map((p) => {
-          const d = p.history?.length ? p.history[p.history.length - 1].delay : -1
-          return { name: p.name, delay: d }
-        })
-        .filter((c) => c.delay > 0)
-        .sort((a, b) => a.delay - b.delay)
+    if (autoPickingFastest) return
+    setAutoPickingFastest(true)
+    try {
+      for (const grp of degradedGroups) {
+        const candidates = grp.all
+          .filter((p) => p && !isInfoNodeName(p.name))
+          .map((p) => {
+            const d = p.history?.length ? p.history[p.history.length - 1].delay : -1
+            return { name: p.name, delay: d }
+          })
+          .filter((c) => c.delay > 0)
+          .sort((a, b) => a.delay - b.delay)
 
-      if (candidates.length > 0) {
-        await onChangeProxy(grp.name, candidates[0].name)
-        toast.success(
-          `${grp.name} -> ${cleanNodeName(candidates[0].name)} (${candidates[0].delay} ms)`
-        )
-      } else {
-        const idx = groups.findIndex((g) => g.name === grp.name)
-        if (idx >= 0) {
-          void onGroupDelay(idx)
+        if (candidates.length > 0) {
+          await onChangeProxy(grp.name, candidates[0].name)
+          toast.success(
+            `${grp.name} -> ${cleanNodeName(candidates[0].name)} (${candidates[0].delay} ms)`
+          )
+        } else {
+          const idx = groups.findIndex((g) => g.name === grp.name)
+          if (idx >= 0) {
+            void onGroupDelay(idx)
+          }
         }
       }
+    } finally {
+      setAutoPickingFastest(false)
     }
-  }, [degradedGroups, groups, onChangeProxy, onGroupDelay])
+  }, [autoPickingFastest, degradedGroups, groups, onChangeProxy, onGroupDelay])
 
   const renderGroupContent = useCallback(
     (index: number) => {
@@ -1381,6 +1489,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       const isManualPinned = isAutoSpeedGroup && Boolean(grp.fixed)
       const isActiveRouteGroup =
         !editing &&
+        isProxyActive &&
         (hiddenWrapperGroupName
           ? primarySelectorGroup?.now === grp.name
           : activeGroupChain.has(grp.name))
@@ -1409,9 +1518,17 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
           : null
       const secondaryLabel = autoSelectionLabel ?? (city && !isActiveRouteGroup ? city : undefined)
       const secondaryTitle = autoSelectionLabel ? grp.now || autoSelectionLabel : city
+      const memberCount = (grp.all ?? []).filter(
+        (item) => item && !isInfoNodeName(item.name)
+      ).length
+      const memberLiveCount = (grp.all ?? []).reduce(
+        (sum, item) => sum + (item ? (liveProxyUsage.nodeCounts[item.name] ?? 0) : 0),
+        0
+      )
+      const groupLiveCount = Math.max(liveProxyUsage.groupCounts[grp.name] ?? 0, memberLiveCount)
 
       return (
-        <div className={`page-frame px-4 ${hasVisibleChildren ? '' : 'pb-2'}`}>
+        <div className="w-full">
           <div
             role="button"
             tabIndex={0}
@@ -1423,9 +1540,10 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                 openGroupEditor(grp.name)
                 return
               }
-              if (canSelectRegion && !isActiveRouteGroup) void handleSelectRegion(grp.name)
-              else if (!isExpandLocked) {
+              if (!isExpandLocked) {
                 setIsOpen((prev) => prev.map((open, i) => (i === index ? !open : open)))
+              } else if (canSelectRegion) {
+                void handleSelectRegion(grp.name)
               }
             }}
             onKeyDown={(e) => {
@@ -1435,27 +1553,68 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                   openGroupEditor(grp.name)
                   return
                 }
-                if (canSelectRegion && !isActiveRouteGroup) void handleSelectRegion(grp.name)
-                else if (!isExpandLocked) {
+                if (!isExpandLocked) {
                   setIsOpen((prev) => prev.map((open, i) => (i === index ? !open : open)))
+                } else if (canSelectRegion) {
+                  void handleSelectRegion(grp.name)
                 }
               }
             }}
-            className={`px-3 min-h-[54px] py-2.5 transition-colors cursor-pointer flex items-center ${
-              hasVisibleChildren
-                ? 'rounded-t-2xl border-t border-x border-divider/45 border-b border-b-divider/40'
-                : 'rounded-2xl border border-divider/45'
+            className={`px-2.5 h-[30px] border-b transition-colors cursor-pointer flex items-center ${
+              hasVisibleChildren ? 'border-divider/55' : 'border-divider/45'
             } ${
               isActiveRouteGroup
                 ? 'bg-primary/[0.08] hover:bg-primary/[0.12]'
-                : 'bg-content1 hover:bg-content2/60'
+                : 'bg-content1/70 hover:bg-content2/60'
             }`}
           >
             <div className="flex items-center justify-between gap-2 w-full min-w-0">
-              <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                {canSelectRegion && !editing && !isProxyKindReview() && (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isActiveRouteGroup}
+                    data-review-select-region={grp.name}
+                    disabled={switchingRegion !== null}
+                    title={
+                      isActiveRouteGroup
+                        ? 'Default route for unmatched proxied traffic'
+                        : `Set ${grp.name} as default route`
+                    }
+                    aria-label={
+                      isActiveRouteGroup
+                        ? `${grp.name} is default route`
+                        : `Set ${grp.name} as default route`
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleSelectRegion(grp.name)
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-60"
+                  >
+                    {switchingRegion === grp.name ? (
+                      <InlineSpinner className="size-3 text-primary" />
+                    ) : (
+                      <span
+                        className={`inline-flex size-3.5 items-center justify-center rounded-full border-[1.5px] transition-colors ${
+                          isActiveRouteGroup
+                            ? 'border-primary bg-primary/15'
+                            : 'border-default-300 dark:border-default-600 hover:border-primary hover:bg-primary/10'
+                        }`}
+                      >
+                        {isActiveRouteGroup && (
+                          <span className="size-1.5 rounded-full bg-primary" />
+                        )}
+                      </span>
+                    )}
+                  </button>
+                )}
                 {grp.icon ? (
                   <Avatar
-                    className="bg-transparent mr-2.5 shrink-0 size-5"
+                    className="bg-transparent shrink-0 size-4"
                     size="sm"
                     radius="sm"
                     src={
@@ -1466,68 +1625,79 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                   />
                 ) : flagCode ? (
                   <span
-                    className={`fi fi-${flagCode} rounded-xs text-sm mr-2.5 shrink-0 select-none`}
+                    className={`fi fi-${flagCode} rounded-xs text-xs shrink-0 select-none`}
                     aria-hidden="true"
                   />
                 ) : null}
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
-                    <span
-                      title={grp.name}
-                      className="flag-emoji truncate text-sm font-medium text-foreground"
+                <span
+                  title={grp.name}
+                  className={`flag-emoji truncate text-xs font-semibold ${
+                    isActiveRouteGroup ? 'text-primary' : 'text-foreground'
+                  }`}
+                >
+                  {grp.name}
+                </span>
+                {!editing && memberCount > 0 && (
+                  <span className="text-2xs font-mono tabular-nums text-default-400 shrink-0">
+                    {memberCount}
+                  </span>
+                )}
+                {isActiveRouteGroup && !editing && !showProxyKind && (
+                  <span
+                    title="Default exit for unmatched proxied traffic"
+                    className="meta-tag shrink-0 bg-primary/12 font-medium text-primary"
+                  >
+                    Default
+                  </span>
+                )}
+                {!editing && isAutoSpeedGroup ? (
+                  isManualPinned ? (
+                    <button
+                      type="button"
+                      data-region-mode="manual"
+                      title="Pinned manually — click to switch back to By Speed"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void handleSetRegionMode(grp, 'auto')
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="meta-tag shrink-0 bg-primary/12 font-mono text-primary transition-colors hover:bg-primary/20"
                     >
-                      {grp.name}
-                    </span>
-                    {!editing && isAutoSpeedGroup ? (
-                      isManualPinned ? (
-                        <button
-                          type="button"
-                          data-region-mode="manual"
-                          title="Pinned manually — click to switch back to By Speed"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void handleSetRegionMode(grp, 'auto')
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          className="meta-tag shrink-0 bg-primary/12 font-mono text-primary transition-colors hover:bg-primary/20"
-                        >
-                          Manual
-                        </button>
-                      ) : null
-                    ) : (
-                      <span className="text-xs text-default-500 shrink-0">
-                        {GROUP_TYPE_LABELS[grp.type] ?? grp.type}
+                      Manual
+                    </button>
+                  ) : null
+                ) : (
+                  <span className="text-2xs text-default-500 shrink-0">
+                    {GROUP_TYPE_LABELS[grp.type] ?? grp.type}
+                  </span>
+                )}
+                {(() => {
+                  const { country, tags } = computeProxyTags(grp.name)
+                  return tags
+                    .filter((tag) => tag !== country)
+                    .map((tag) => (
+                      <span
+                        key={tag}
+                        className="meta-tag bg-content2 text-default-600 font-mono shrink-0"
+                      >
+                        {tag}
                       </span>
-                    )}
-                    {(() => {
-                      const { country, tags } = computeProxyTags(grp.name)
-                      return tags
-                        .filter((tag) => tag !== country)
-                        .map((tag) => (
-                          <span
-                            key={tag}
-                            className="meta-tag bg-content2 text-default-600 font-mono shrink-0"
-                          >
-                            {tag}
-                          </span>
-                        ))
-                    })()}
-                  </div>
-                  {secondaryLabel && (
-                    <span
-                      title={secondaryTitle}
-                      data-review-group-selection={autoSelectionLabel ?? undefined}
-                      className="flag-emoji row-secondary truncate mt-0.5"
-                    >
-                      {secondaryLabel}
-                    </span>
-                  )}
-                </div>
+                    ))
+                })()}
+                {secondaryLabel && (
+                  <span
+                    title={secondaryTitle}
+                    data-review-group-selection={autoSelectionLabel ?? undefined}
+                    className="flag-emoji truncate text-2xs text-default-500"
+                  >
+                    · {secondaryLabel}
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
                 <div
-                  className="flex items-center gap-1.5"
+                  className="flex items-center gap-1"
                   onClick={(e) => e.stopPropagation()}
                   onPointerDown={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
@@ -1543,7 +1713,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                         isDisabled={savingOrder}
                         onPress={() => openGroupEditor(grp.name)}
                       >
-                        <MdEdit className="text-lg text-foreground-500" />
+                        <MdEdit className="text-base text-foreground-500" />
                       </Button>
                       <DeleteResourceButton
                         label={`代理组 ${grp.name}`}
@@ -1559,25 +1729,38 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                     </>
                   ) : (
                     <>
-                      {canSelectRegion && !isActiveRouteGroup && !showProxyKind && (
+                      {groupLiveCount > 0 && (
                         <button
                           type="button"
-                          aria-label={`Select ${grp.name}`}
-                          data-review-select-region={grp.name}
-                          onClick={() => void handleSelectRegion(grp.name)}
-                          className="metric-badge bg-content2 text-default-700 hover:bg-content3"
+                          title={`${groupLiveCount} active ${groupLiveCount === 1 ? 'connection' : 'connections'} in use — open Activity`}
+                          aria-label={`${groupLiveCount} active connections in ${grp.name}`}
+                          onClick={() => navigate('/connections')}
+                          className={`metric-badge inline-flex items-center gap-1 font-mono tabular-nums transition-opacity hover:opacity-85 ${ROUTE_COLORS.proxied.badgeClass}`}
                         >
-                          Select
+                          <span
+                            aria-hidden="true"
+                            className={`size-1.5 rounded-full ${ROUTE_COLORS.proxied.dotClass}`}
+                          />
+                          <span>{groupLiveCount}</span>
                         </button>
                       )}
-                      {activeDelay >= 0 && (
+                      {activeDelay >= 0 ? (
                         <span
                           className={`metric-badge font-mono tabular-nums ${latencyBadgeClass(activeDelay)}`}
                         >
                           {formatLatency(activeDelay)}
                         </span>
-                      )}
-                      {!isExpandLocked && (
+                      ) : activeItem &&
+                        !['DIRECT', 'REJECT'].includes(activeItem.name.trim().toUpperCase()) ? (
+                        <span
+                          title="Testing latency"
+                          aria-label="Testing latency"
+                          className="metric-badge inline-flex items-center justify-center bg-content2 text-default-500"
+                        >
+                          <InlineSpinner className="size-2.5" />
+                        </span>
+                      ) : null}
+                      {!isExpandLocked ? (
                         <button
                           type="button"
                           data-review-expand-group={grp.name}
@@ -1591,7 +1774,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                               return newOpen
                             })
                           }}
-                          className="page-icon-button-quiet"
+                          className="inline-flex size-5 items-center justify-center rounded text-default-500 transition-colors hover:bg-content2 hover:text-foreground"
                         >
                           <LuChevronDown
                             className={`transition-transform duration-150 ease-[var(--ease-out)] size-3.5 text-default-500 ${
@@ -1599,6 +1782,8 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                             }`}
                           />
                         </button>
+                      ) : (
+                        <span aria-hidden="true" className="size-5 shrink-0" />
                       )}
                     </>
                   )}
@@ -1632,7 +1817,11 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       proxyHealthMap,
       activeLeafName,
       activeCity,
-      showProxyKind
+      showProxyKind,
+      isProxyActive,
+      switchingRegion,
+      liveProxyUsage,
+      navigate
     ]
   )
 
@@ -1664,24 +1853,22 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
 
       return allProxies[groupIndex] ? (
         <motion.div
-          initial={{ opacity: 0, y: -4 }}
+          initial={{ opacity: 0, y: -3 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{
-            duration: 0.16,
+            duration: 0.14,
             ease: [0.23, 1, 0.32, 1],
-            delay: Math.min(innerIndex * 0.018, 0.072)
+            delay: Math.min(innerIndex * 0.014, 0.056)
           }}
-          className={`page-frame px-4 ${isLastRow ? 'pb-2' : ''}`}
+          className="w-full"
         >
           <div
             style={{
               gridTemplateColumns: `repeat(${proxyCols === 'auto' ? cols : parseInt(proxyCols)}, minmax(0, 1fr))`
             }}
-            className={`grid overflow-hidden border-x border-divider/45 bg-content1 divide-x divide-divider/40 ${
-              isLastRow
-                ? 'rounded-b-2xl border-b border-b-divider/45'
-                : 'border-b border-b-divider/40'
-            }`}
+            className={`grid overflow-hidden divide-x divide-divider/35 ${
+              innerIndex % 2 === 1 ? 'bg-content1/35' : 'bg-background'
+            } ${isLastRow ? 'border-b border-b-divider/55' : 'border-b border-b-divider/35'}`}
           >
             {Array.from({ length: cols }).map((_, i) => {
               const item = allProxies[groupIndex][innerIndex * cols + i]
@@ -1699,6 +1886,8 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                   showProxyKind={showProxyKind}
                   lastInGroup={isLastRow}
                   onOpenGroup={openNestedGroup}
+                  onOpenConnections={handleOpenConnections}
+                  onUnpin={handleUnpinProxy}
                   mutateProxies={mutate}
                   onProxyDelay={onProxyDelay}
                   onSelect={onChangeProxy}
@@ -1707,9 +1896,20 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                   proxyDisplayMode="simple"
                   selected={Boolean(canShowSelection && item.name === currentGroup.now)}
                   isActiveExit={Boolean(
-                    activeLeafName && item.name === activeLeafName && isCurrentGroupActiveRoute
+                    isProxyActive &&
+                    activeLeafName &&
+                    item.name === activeLeafName &&
+                    isCurrentGroupActiveRoute
                   )}
+                  activeConnections={
+                    isLeafProxy
+                      ? (liveProxyUsage.nodeCounts[item.name] ?? 0)
+                      : (liveProxyUsage.groupCounts[item.name] ?? 0)
+                  }
                   isGroupTesting={delaying[groupIndex]?.has(item.name) ?? false}
+                  isSwitching={
+                    switchingNode?.group === currentGroup.name && switchingNode?.name === item.name
+                  }
                   serverAddress={serverAddress}
                   providers={
                     isLeafProxy
@@ -1754,7 +1954,12 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       activeGroupChain,
       activeLeafName,
       showProxyKind,
-      openNestedGroup
+      openNestedGroup,
+      isProxyActive,
+      switchingNode,
+      liveProxyUsage,
+      handleOpenConnections,
+      handleUnpinProxy
     ]
   )
 
@@ -1908,39 +2113,9 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                   hideUnavailableProxies: !appConfig?.hideUnavailableProxies
                 })
                 break
-              case 'order-name':
-                void patchAppConfig({ proxyDisplayOrder: 'name' })
-                break
-              case 'order-delay':
-                void patchAppConfig({ proxyDisplayOrder: 'delay' })
-                break
             }
           }}
         >
-          <DropdownSection title="Sort" showDivider>
-            <DropdownItem
-              key="order-name"
-              startContent={<RxLetterCaseCapitalize className="text-lg" />}
-              endContent={
-                effectiveDisplayOrder === 'name' ? (
-                  <MdCheck className="text-lg text-primary" />
-                ) : null
-              }
-            >
-              Name
-            </DropdownItem>
-            <DropdownItem
-              key="order-delay"
-              startContent={<MdOutlineSpeed className="text-lg" />}
-              endContent={
-                effectiveDisplayOrder === 'delay' ? (
-                  <MdCheck className="text-lg text-primary" />
-                ) : null
-              }
-            >
-              Latency
-            </DropdownItem>
-          </DropdownSection>
           <DropdownSection title="Actions" showDivider={Boolean(localMode)}>
             {profileItems.length > 0 ? (
               <DropdownItem key="export-all" startContent={<LuDownload className="text-base" />}>
@@ -2057,9 +2232,9 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   const showProxyNotionBar = isProxyFilterBarOpen
 
   const subheaderContent =
-    profileItems.length > 0 || showProxyNotionBar ? (
+    proxySources.length > 0 || showProxyNotionBar ? (
       <div className="flex flex-col gap-1.5">
-        {profileItems.length > 0 && (
+        {proxySources.length > 0 && (
           <ScrollableChipStrip ariaLabel="Source filters" stripClassName="gap-1">
             <button
               type="button"
@@ -2070,19 +2245,22 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
             >
               All
             </button>
-            {profileItems.map((item) => {
-              const label = item.name || item.id || 'source'
+            {proxySources.map((source) => {
+              const item = source.profile
+              if (!item) return null
+              const label = source.name
               const isSelected = selectedSourceId === item.id
+              const isUpdating = updatingSourceId === source.id
               return (
                 <ShadcnDropdownMenu
-                  key={item.id}
-                  open={sourceMenuId === item.id}
-                  onOpenChange={(open) => setSourceMenuId(open ? item.id : null)}
+                  key={source.id}
+                  open={sourceMenuId === source.id}
+                  onOpenChange={(open) => setSourceMenuId(open ? source.id : null)}
                 >
                   <div
                     onContextMenu={(e) => {
                       e.preventDefault()
-                      setSourceMenuId(item.id)
+                      setSourceMenuId(source.id)
                     }}
                     data-selected={isSelected}
                     className="filter-tab"
@@ -2102,6 +2280,8 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
+                        disabled={isUpdating}
+                        aria-busy={isUpdating}
                         title={`Manage ${label}`}
                         aria-label={`Manage ${label}`}
                         className={`px-1.5 h-full inline-flex items-center transition-colors ${
@@ -2110,7 +2290,11 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                             : 'text-default-400 hover:text-foreground'
                         }`}
                       >
-                        <LuEllipsis className="size-3.5" />
+                        {isUpdating ? (
+                          <InlineSpinner className="size-3" />
+                        ) : (
+                          <LuEllipsis className="size-3.5" />
+                        )}
                       </button>
                     </DropdownMenuTrigger>
                   </div>
@@ -2118,6 +2302,28 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                     <DropdownMenuItem onSelect={() => setImportItem(item)}>
                       {t('profiles.editInfo.title')}
                     </DropdownMenuItem>
+                    {source.canUpdate && (
+                      <DropdownMenuItem
+                        disabled={updatingSourceId !== null}
+                        onSelect={() => {
+                          if (updatingSourceId !== null) return
+                          setUpdatingSourceId(source.id)
+                          void addProfileItem(item)
+                            .then(() => {
+                              mutateProfileConfig()
+                              mutateCapabilities()
+                              mutate()
+                              toast.success(`${label} updated`)
+                            })
+                            .catch((err) => {
+                              toast.error(String(err))
+                            })
+                            .finally(() => setUpdatingSourceId(null))
+                        }}
+                      >
+                        {t('common.update', 'Update')}
+                      </DropdownMenuItem>
+                    )}
                     {canEditProfileFile(item) && (
                       <DropdownMenuItem onSelect={() => setEditingFileId(item.id)}>
                         {t('profiles.editFile.title')}
@@ -2267,23 +2473,24 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
         </div>
       )}
       {degradedGroups.length > 0 && !editing && (
-        <div className="page-frame page-gutter pt-2 shrink-0">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-danger/35 bg-danger/[0.07] px-3 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <LuTriangleAlert className="size-3.5 shrink-0 text-danger" />
-              <span className="truncate text-xs font-medium text-rose-700 dark:text-rose-400">
-                {degradedGroups.length} active {degradedGroups.length === 1 ? 'group' : 'groups'}{' '}
-                timed out ({degradedGroups.map((g) => g.name).join(', ')})
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleAutoPickFastest()}
-              className="shrink-0 min-h-7 rounded-lg border border-danger/35 bg-danger/10 px-2.5 text-2xs font-medium text-rose-700 dark:text-rose-400 hover:bg-danger/20"
-            >
-              Auto-Pick Fastest
-            </button>
+        <div className="w-full shrink-0 border-t border-danger/30 bg-danger/[0.07] px-2.5 py-1 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <LuTriangleAlert className="size-3 shrink-0 text-danger" />
+            <span className="truncate text-2xs font-medium text-rose-700 dark:text-rose-400">
+              {degradedGroups.length} active {degradedGroups.length === 1 ? 'group' : 'groups'}{' '}
+              timed out ({degradedGroups.map((g) => g.name).join(', ')})
+            </span>
           </div>
+          <button
+            type="button"
+            disabled={autoPickingFastest}
+            aria-busy={autoPickingFastest}
+            onClick={() => void handleAutoPickFastest()}
+            className="inline-flex shrink-0 h-5 items-center gap-1 rounded border border-danger/35 bg-danger/10 px-2 text-2xs font-medium text-rose-700 dark:text-rose-400 hover:bg-danger/20 disabled:opacity-70"
+          >
+            {autoPickingFastest && <InlineSpinner className="size-2.5" />}
+            <span>Auto-Pick Fastest</span>
+          </button>
         </div>
       )}
       {editing && (editingGroup !== undefined || creatingGroup) && (
@@ -2356,10 +2563,32 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
         </>
       ) : (
         (() => {
+          if (groupData === undefined && hasProfiles) {
+            return (
+              <div
+                role="status"
+                aria-label="Loading proxies"
+                className="flex flex-1 min-h-0 flex-col border-t border-divider"
+              >
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex h-[30px] items-center justify-between gap-2 border-b border-divider/35 px-2.5 ${
+                      idx % 2 === 1 ? 'bg-content1/35' : 'bg-background'
+                    }`}
+                  >
+                    <span className="skeleton-shimmer h-3 w-32 rounded" />
+                    <span className="skeleton-shimmer h-4 w-12 rounded" />
+                  </div>
+                ))}
+              </div>
+            )
+          }
           const emptyState = resolveProxiesEmptyState({
             hasProfiles,
             selectedSourceLabel,
             searchValue,
+            hasActiveFilters: hasActiveProxyNotionFilter,
             groupCount: groups.length,
             visibleRowCounts: groupCounts,
             hideUnavailableProxies: Boolean(appConfig?.hideUnavailableProxies)
@@ -2381,10 +2610,13 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                     {emptyState.showClearSearch && (
                       <button
                         type="button"
-                        onClick={() => setSearchValue('')}
+                        onClick={() => {
+                          setSearchValue('')
+                          setNotionProxyFilters([])
+                        }}
                         className="filter-chip px-3 font-medium"
                       >
-                        Clear search
+                        Clear filters
                       </button>
                     )}
                     {emptyState.showClearSource && (
@@ -2401,21 +2633,44 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
               </div>
             )
           }
+          const uniqueLeafNames = new Set<string>()
+          for (const g of groups) {
+            for (const member of g.all ?? []) {
+              if (member && !isInfoNodeName(member.name) && isLeafProxyItem(member)) {
+                uniqueLeafNames.add(member.name)
+              }
+            }
+          }
           return (
-            <div className="flex-1 min-h-0" data-review-target="proxy-list">
-              {/* Reset Virtuoso's measured sizes after toggling unavailable proxy filtering. */}
-              <GroupedVirtuoso
-                key={appConfig?.hideUnavailableProxies ? 'hide-unavailable' : 'show-unavailable'}
-                ref={virtuosoRef}
-                className="h-full"
-                groupCounts={groupCounts}
-                defaultItemHeight={44}
-                increaseViewportBy={{ top: 150, bottom: 150 }}
-                overscan={200}
-                computeItemKey={(index, groupIndex) => `${groupIndex}-${index}`}
-                groupContent={renderGroupContent}
-                itemContent={renderItemContent}
-              />
+            <div
+              className="flex flex-1 min-h-0 flex-col border-t border-divider"
+              data-review-target="proxy-list"
+            >
+              <div className="flex-1 min-h-0">
+                {/* Reset Virtuoso's measured sizes after toggling unavailable proxy filtering. */}
+                <GroupedVirtuoso
+                  key={appConfig?.hideUnavailableProxies ? 'hide-unavailable' : 'show-unavailable'}
+                  ref={virtuosoRef}
+                  className="h-full"
+                  groupCounts={groupCounts}
+                  defaultItemHeight={30}
+                  increaseViewportBy={{ top: 150, bottom: 150 }}
+                  overscan={200}
+                  computeItemKey={(index, groupIndex) => `${groupIndex}-${index}`}
+                  groupContent={renderGroupContent}
+                  itemContent={renderItemContent}
+                />
+              </div>
+              <footer className="shrink-0 h-6 px-2.5 border-t border-divider bg-content1/50 flex items-center justify-between gap-2 text-2xs font-mono tabular-nums text-default-500">
+                <span className="truncate">
+                  {groups.length} groups · {uniqueLeafNames.size} nodes
+                </span>
+                {activeLeafName && (
+                  <span className="flag-emoji truncate max-w-[45%] text-foreground/80">
+                    {cleanNodeName(activeLeafName)}
+                  </span>
+                )}
+              </footer>
             </div>
           )
         })()
@@ -2430,7 +2685,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   return (
     <BasePage
       scrollable={false}
-      title={<PageTitleHelp kind="proxies" title={t('proxies.title')} />}
+      title={t('proxies.title')}
       header={toolbarHeader}
       subheader={subheaderContent}
     >

@@ -1,11 +1,4 @@
-import React, { useEffect, useRef } from 'react'
-import * as monaco from 'monaco-editor'
-import MonacoEditor from 'react-monaco-editor'
-import { configureMonacoYaml } from 'monaco-yaml'
-import metaSchema from 'meta-json-schema/schemas/meta-json-schema.json'
-import pac from 'types-pac/pac.d.ts?raw'
-import { useTheme } from 'next-themes'
-import { nanoid } from 'nanoid'
+import React, { useMemo, useRef } from 'react'
 type Language = 'yaml' | 'javascript' | 'css' | 'json' | 'text'
 
 interface Props {
@@ -15,131 +8,86 @@ interface Props {
   onChange?: (value: string) => void
 }
 
-let initialized = false
-const monacoInitialization = (): void => {
-  if (initialized) return
+export const BaseEditor: React.FC<Props> = ({ value, readOnly = false, language, onChange }) => {
+  const gutterRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  // configure yaml worker
-  configureMonacoYaml(monaco, {
-    validate: true,
-    enableSchemaRequest: true,
-    schemas: [
-      {
-        uri: 'http://example.com/meta-json-schema.json',
-        fileMatch: ['**/*.clash.yaml'],
-        // @ts-ignore // type JSONSchema7
-        schema: {
-          ...metaSchema,
-          patternProperties: {
-            '\\+rules': {
-              type: 'array',
-              $ref: '#/definitions/rules',
-              description: '“+”开头表示将内容插入到原数组前面'
-            },
-            'rules\\+': {
-              type: 'array',
-              $ref: '#/definitions/rules',
-              description: '“+”结尾表示将内容追加到原数组后面'
-            },
-            '\\+proxies': {
-              type: 'array',
-              $ref: '#/definitions/proxies',
-              description: '“+”开头表示将内容插入到原数组前面'
-            },
-            'proxies\\+': {
-              type: 'array',
-              $ref: '#/definitions/proxies',
-              description: '“+”结尾表示将内容追加到原数组后面'
-            },
-            '\\+proxy-groups': {
-              type: 'array',
-              $ref: '#/definitions/proxy-groups',
-              description: '“+”开头表示将内容插入到原数组前面'
-            },
-            'proxy-groups\\+': {
-              type: 'array',
-              $ref: '#/definitions/proxy-groups',
-              description: '“+”结尾表示将内容追加到原数组后面'
-            },
-            '^\\+': {
-              type: 'array',
-              description: '“+”开头表示将内容插入到原数组前面'
-            },
-            '\\+$': {
-              type: 'array',
-              description: '“+”结尾表示将内容追加到原数组后面'
-            },
-            '!$': {
-              type: 'object',
-              description: '“!”结尾表示强制覆盖该项而不进行递归合并'
-            }
-          }
-        }
-      }
-    ]
-  })
-  // configure PAC definition
-  monaco.languages.typescript.javascriptDefaults.addExtraLib(pac, 'pac.d.ts')
-  initialized = true
-}
-
-export const BaseEditor: React.FC<Props> = (props) => {
-  const { theme, systemTheme } = useTheme()
-  const trueTheme = theme === 'system' ? systemTheme : theme
-  const { value, readOnly = false, language, onChange } = props
-
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>(undefined)
-  const modelRef = useRef<monaco.editor.ITextModel>(undefined)
-
-  const editorWillMount = (): void => {
-    monacoInitialization()
-  }
-
-  const editorDidMount = (editor: monaco.editor.IStandaloneCodeEditor): void => {
-    editorRef.current = editor
-
-    const uri = monaco.Uri.parse(`${nanoid()}.${language === 'yaml' ? 'clash' : ''}.${language}`)
-    const model = monaco.editor.createModel(value, language, uri)
-    modelRef.current = model
-    editorRef.current?.setModel(model)
-  }
-
-  useEffect(() => {
-    return (): void => {
-      editorRef.current?.dispose()
-      editorRef.current = undefined
-      modelRef.current?.dispose()
-      modelRef.current = undefined
+  const lineCount = useMemo(() => {
+    if (!value) return 1
+    let count = 1
+    for (let i = 0; i < value.length; i++) {
+      if (value.charCodeAt(i) === 10) count++
     }
-  }, [])
+    return count
+  }, [value])
+
+  const lineNumbers = useMemo(
+    () => Array.from({ length: lineCount }, (_, idx) => idx + 1).join('\n'),
+    [lineCount]
+  )
+
+  const handleScroll = (): void => {
+    if (gutterRef.current && textareaRef.current) {
+      gutterRef.current.scrollTop = textareaRef.current.scrollTop
+    }
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (readOnly || e.key !== 'Tab') return
+    e.preventDefault()
+    const el = e.currentTarget
+    const start = el.selectionStart ?? 0
+    const end = el.selectionEnd ?? 0
+    const indent = ['yaml', 'javascript', 'json'].includes(language) ? '  ' : '    '
+
+    if (e.shiftKey) {
+      const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+      if (value.slice(lineStart, lineStart + indent.length) === indent) {
+        const next = value.slice(0, lineStart) + value.slice(lineStart + indent.length)
+        onChange?.(next)
+        requestAnimationFrame(() => {
+          const delta = indent.length
+          el.selectionStart = Math.max(lineStart, start - delta)
+          el.selectionEnd = Math.max(lineStart, end - delta)
+        })
+      }
+      return
+    }
+
+    const next = value.slice(0, start) + indent + value.slice(end)
+    onChange?.(next)
+    requestAnimationFrame(() => {
+      const caret = start + indent.length
+      el.selectionStart = caret
+      el.selectionEnd = caret
+    })
+  }
 
   return (
-    <MonacoEditor
-      language={language}
-      value={value}
-      height="100%"
-      theme={trueTheme?.includes('light') ? 'vs' : 'vs-dark'}
-      options={{
-        automaticLayout: true,
-        tabSize: ['yaml', 'javascript', 'json'].includes(language) ? 2 : 4, // 根据语言类型设置缩进大小
-        minimap: {
-          enabled: document.documentElement.clientWidth >= 1500 // 超过一定宽度显示 minimap 滚动条
-        },
-        mouseWheelZoom: true, // 按住 Ctrl 滚轮调节缩放比例
-        readOnly: readOnly, // 只读模式
-        renderValidationDecorations: 'on', // 只读模式下显示校验信息
-        quickSuggestions: {
-          strings: true, // 字符串类型的建议
-          comments: true, // 注释类型的建议
-          other: true // 其他类型的建议
-        },
-        fontFamily: `Fira Code, JetBrains Mono, Roboto Mono, "Source Code Pro", Consolas, Menlo, Monaco, monospace, "Courier New", "Apple Color Emoji", "Noto Color Emoji"`,
-        fontLigatures: true, // 连字符
-        smoothScrolling: true // 平滑滚动
-      }}
-      editorWillMount={editorWillMount}
-      editorDidMount={editorDidMount}
-      onChange={onChange}
-    />
+    <div
+      data-language={language}
+      className="flex h-full w-full overflow-hidden rounded-lg border border-divider/60 bg-background font-mono text-xs leading-5 text-foreground"
+    >
+      <div
+        ref={gutterRef}
+        aria-hidden="true"
+        className="w-11 shrink-0 overflow-hidden border-r border-divider/50 bg-content1/60 py-2.5 pr-2 text-right font-mono text-2xs leading-5 text-default-400 select-none whitespace-pre"
+      >
+        {lineNumbers}
+      </div>
+      <textarea
+        ref={textareaRef}
+        value={value}
+        readOnly={readOnly}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        wrap="off"
+        onScroll={handleScroll}
+        onKeyDown={handleKeyDown}
+        onChange={(e) => onChange?.(e.target.value)}
+        className="h-full min-w-0 flex-1 resize-none overflow-auto bg-transparent px-3 py-2.5 font-mono text-xs leading-5 text-foreground outline-none select-text custom-scrollbar"
+      />
+    </div>
   )
 }

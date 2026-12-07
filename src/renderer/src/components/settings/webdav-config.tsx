@@ -12,6 +12,7 @@ import {
 import { Switch } from '@heroui/react'
 import { listWebdavBackups, webdavBackup, reinitWebdavBackupScheduler } from '@renderer/utils/ipc'
 import debounce from '@renderer/utils/debounce'
+import InlineSpinner from '@renderer/components/base/inline-spinner'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useTranslation } from 'react-i18next'
 import { isValidCron } from 'cron-validator'
@@ -26,7 +27,7 @@ const WebdavConfig: React.FC = () => {
     webdavUrl,
     webdavUsername,
     webdavPassword,
-    webdavDir = 'clash-party',
+    webdavDir = 'clash-neo',
     webdavMaxBackups = 0,
     webdavBackupCron,
     webdavIgnoreCert = false
@@ -55,16 +56,14 @@ const WebdavConfig: React.FC = () => {
           webdavUsername,
           webdavPassword,
           webdavDir,
-          webdavMaxBackups,
-          webdavBackupCron
+          webdavMaxBackups
         }: typeof webdav) => {
           patchAppConfigRef.current({
             webdavUrl,
             webdavUsername,
             webdavPassword,
             webdavDir,
-            webdavMaxBackups,
-            webdavBackupCron
+            webdavMaxBackups
           })
         },
         500
@@ -223,8 +222,10 @@ const WebdavConfig: React.FC = () => {
             size="sm"
             className="flex-1"
             disabled={backuping}
+            aria-busy={backuping}
             onClick={handleBackup}
           >
+            {backuping && <InlineSpinner className="size-3" />}
             {t('webdav.backup')}
           </Button>
           <Button
@@ -232,8 +233,10 @@ const WebdavConfig: React.FC = () => {
             size="sm"
             className="flex-1"
             disabled={restoring}
+            aria-busy={restoring}
             onClick={handleRestore}
           >
+            {restoring && <InlineSpinner className="size-3" />}
             {t('webdav.restore.title')}
           </Button>
         </div>

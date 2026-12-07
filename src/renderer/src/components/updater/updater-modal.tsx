@@ -52,7 +52,7 @@ const UpdaterModal: React.FC<Props> = (props) => {
             size="sm"
             className="flex app-nodrag"
             onPress={() => {
-              open(`https://github.com/mihomo-party-org/mihomo-party/releases/tag/v${version}`)
+              open(`https://github.com/clash-neo/clash-neo/releases/tag/v${version}`)
             }}
           >
             {t('common.updater.goToDownload')}
@@ -77,7 +77,7 @@ const UpdaterModal: React.FC<Props> = (props) => {
             <div className="flex flex-col gap-1">
               <div className="w-full bg-default-200 rounded-full h-1.5">
                 <div
-                  className="bg-primary h-1.5 rounded-full transition-all duration-300"
+                  className="bg-primary h-1.5 rounded-full transition-[width] duration-200 ease-[var(--ease-out)]"
                   style={{
                     width: `${progress.status === 'verifying' ? 100 : (progress.percent ?? 0)}%`
                   }}

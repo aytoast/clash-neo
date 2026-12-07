@@ -254,7 +254,9 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
     }
   }
 
+  const [restartingConfig, setRestartingConfig] = useState(false)
   const handleConfigChangeWithRestart = async (key: string, value: unknown) => {
+    setRestartingConfig(true)
     try {
       await patchAppConfig({ [key]: value })
       await restartCore()
@@ -264,6 +266,7 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
 
       await showError(errorMessage, t('mihomo.error.profileCheckFailed'))
     } finally {
+      setRestartingConfig(false)
       PubSub.publish('mihomo-core-changed')
     }
   }
@@ -341,7 +344,9 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
   }, [isOpen, specificVersion])
 
   const bodyContent = (
-    <div className={embedded ? 'flex flex-col gap-4 w-full' : 'mobile-page flex flex-col gap-4'}>
+    <div
+      className={embedded ? 'flex flex-col gap-2.5 w-full' : 'mobile-page flex flex-col gap-2.5'}
+    >
       {/* Smart 内核设置 */}
       <SettingCard
         title="Smart Core"
@@ -351,6 +356,7 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
           <Switch
             size="sm"
             isSelected={enableSmartCore}
+            isDisabled={restartingConfig}
             color={enableSmartCore ? 'primary' : 'default'}
             onValueChange={async (v) => {
               await patchAppConfig({ enableSmartCore: v })
@@ -471,7 +477,12 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
             ) : null}
             <SelectItem key="mihomo-specific">{t(CoreMap['mihomo-specific'])}</SelectItem>
           </Select>
-          <UiButton size="sm" variant="ghost" onClick={handleOpenModal}>
+          <UiButton
+            size="sm"
+            variant="ghost"
+            className="whitespace-nowrap shrink-0"
+            onClick={handleOpenModal}
+          >
             {t('mihomo.selectSpecificVersion')}
           </UiButton>
         </SettingItem>
@@ -1011,7 +1022,7 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
                     setExternalControllerInput(v)
                     const result = isValidListenAddress(v)
                     setExternalControllerError(
-                      isValid(result) ? null : (getError(result) ?? '格式错误')
+                      isValid(result) ? null : (getError(result) ?? 'Invalid format')
                     )
                   }}
                 />

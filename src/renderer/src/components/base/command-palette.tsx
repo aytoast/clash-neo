@@ -14,12 +14,11 @@ import {
 import { toast } from '@renderer/components/base/toast'
 import {
   LuSearch,
-  LuLayoutDashboard,
+  LuHouse,
   LuShield,
   LuServer,
   LuCpu,
   LuActivity,
-  LuFolder,
   LuSettings,
   LuRefreshCw,
   LuZap,
@@ -33,7 +32,7 @@ import {
   LuCheck
 } from 'react-icons/lu'
 
-export const OPEN_COMMAND_PALETTE_EVENT = 'clash-party:open-command-palette'
+export const OPEN_COMMAND_PALETTE_EVENT = 'clash-neo:open-command-palette'
 
 export function openCommandPalette(): void {
   window.dispatchEvent(new CustomEvent(OPEN_COMMAND_PALETTE_EVENT))
@@ -190,7 +189,7 @@ const CommandPalette: React.FC = () => {
         subtitle: routingRulesEnabled
           ? 'Route all traffic through selected proxy'
           : 'Resume filtering traffic with routing rules',
-        badge: routingRulesEnabled ? 'on' : 'off',
+        badge: routingRulesEnabled ? 'active' : 'off',
         active: routingRulesEnabled,
         icon: <LuCompass className="text-base" />,
         onSelect: handleToggleRoutingRules
@@ -223,72 +222,48 @@ const CommandPalette: React.FC = () => {
       {
         id: 'nav-dashboard',
         category: 'Navigation',
-        title: 'Dashboard',
-        subtitle: 'Quick connect, active node, quota and live speed',
-        badge: '/dashboard',
-        icon: <LuLayoutDashboard className="text-base" />,
+        title: 'Home',
+        subtitle: 'Quick connect, active node, live activity and speed',
+        icon: <LuHouse className="text-base" />,
         onSelect: () => navigate('/dashboard')
       },
       {
         id: 'nav-proxies',
         category: 'Navigation',
-        title: 'Proxies & nodes',
+        title: 'Proxies',
         subtitle: `Browse and test ${groups.length} outbound groups`,
-        badge: '/proxies',
         icon: <LuLayers className="text-base" />,
         onSelect: () => navigate('/proxies')
       },
       {
-        id: 'nav-profiles',
-        category: 'Navigation',
-        title: 'Subscriptions & profiles',
-        subtitle: 'Import subscription links or edit local profiles',
-        badge: '/profiles',
-        icon: <LuFolder className="text-base" />,
-        onSelect: () => navigate('/profiles')
-      },
-      {
         id: 'nav-routing',
         category: 'Navigation',
-        title: 'Routing hub',
-        subtitle: 'Rules, overrides, and external routing resources',
-        badge: '/routing',
+        title: 'Routing',
+        subtitle: 'Search and inspect active routing rules and sources',
         icon: <LuCompass className="text-base" />,
         onSelect: () => navigate('/routing')
       },
       {
-        id: 'nav-rules',
-        category: 'Navigation',
-        title: 'Routing rules',
-        subtitle: 'Search and inspect active routing rules',
-        badge: '/routing?tab=rules',
-        icon: <LuCompass className="text-base" />,
-        onSelect: () => navigate('/routing?tab=rules')
-      },
-      {
         id: 'nav-override',
         category: 'Navigation',
-        title: 'Configuration overrides',
+        title: 'Overrides',
         subtitle: 'YAML and script profile pre-processors',
-        badge: '/routing?tab=overrides',
         icon: <LuFileCode className="text-base" />,
-        onSelect: () => navigate('/routing?tab=overrides')
+        onSelect: () => navigate('/override')
       },
       {
         id: 'nav-resources',
         category: 'Navigation',
-        title: 'External resources',
+        title: 'Geo & Resources',
         subtitle: 'GeoIP, GeoSite, ASN, and rule provider bundles',
-        badge: '/routing?tab=resources',
         icon: <LuDatabase className="text-base" />,
-        onSelect: () => navigate('/routing?tab=resources')
+        onSelect: () => navigate('/resources')
       },
       {
         id: 'nav-connections',
         category: 'Navigation',
-        title: 'Live connections',
+        title: 'Activity',
         subtitle: 'Inspect active sockets, rule chains, and processes',
-        badge: '/connections',
         icon: <LuActivity className="text-base" />,
         onSelect: () => navigate('/connections')
       },
@@ -297,7 +272,6 @@ const CommandPalette: React.FC = () => {
         category: 'Navigation',
         title: 'Traffic & analytics',
         subtitle: 'Historical bandwidth by host, process, and node',
-        badge: '/traffic',
         icon: <LuActivity className="text-base" />,
         onSelect: () => navigate('/traffic')
       },
@@ -306,7 +280,6 @@ const CommandPalette: React.FC = () => {
         category: 'Navigation',
         title: 'Network & egress IP',
         subtitle: 'Egress IP geolocation, WebRTC leak, and latency matrix',
-        badge: '/network',
         icon: <LuNetwork className="text-base" />,
         onSelect: () => navigate('/network')
       },
@@ -315,16 +288,14 @@ const CommandPalette: React.FC = () => {
         category: 'Navigation',
         title: 'Kernel logs',
         subtitle: 'Real-time Mihomo core log stream',
-        badge: '/logs',
         icon: <LuTerminal className="text-base" />,
         onSelect: () => navigate('/logs')
       },
       {
         id: 'nav-settings',
         category: 'Navigation',
-        title: 'Settings hub',
+        title: 'Settings',
         subtitle: 'Application preferences, engine, and network stack',
-        badge: '/settings',
         icon: <LuSettings className="text-base" />,
         onSelect: () => navigate('/settings')
       },
@@ -333,7 +304,6 @@ const CommandPalette: React.FC = () => {
         category: 'Navigation',
         title: 'Kernel engine settings',
         subtitle: 'Mixed/Socks/HTTP ports, secret, IPv6, and core version',
-        badge: '/settings?tab=kernel',
         icon: <LuCpu className="text-base" />,
         onSelect: () => navigate('/settings?tab=kernel')
       },
@@ -342,7 +312,6 @@ const CommandPalette: React.FC = () => {
         category: 'Navigation',
         title: 'Tun virtual adapter',
         subtitle: 'Network stack, MTU, strict route, and DNS hijack',
-        badge: '/settings?tab=tun',
         icon: <LuShield className="text-base" />,
         onSelect: () => navigate('/settings?tab=tun')
       },
@@ -351,7 +320,6 @@ const CommandPalette: React.FC = () => {
         category: 'Navigation',
         title: 'DNS configuration',
         subtitle: 'FakeIP, DoH/DoT nameservers, and fallback policy',
-        badge: '/settings?tab=dns',
         icon: <LuServer className="text-base" />,
         onSelect: () => navigate('/settings?tab=dns')
       },
@@ -360,7 +328,6 @@ const CommandPalette: React.FC = () => {
         category: 'Navigation',
         title: 'Traffic sniffer',
         subtitle: 'TLS SNI and HTTP host packet sniffing',
-        badge: '/settings?tab=sniffer',
         icon: <LuRadio className="text-base" />,
         onSelect: () => navigate('/settings?tab=sniffer')
       }
@@ -446,6 +413,11 @@ const CommandPalette: React.FC = () => {
     setSelectedIndex(0)
   }, [query])
 
+  useEffect(() => {
+    if (!isOpen) return
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [selectedIndex, isOpen])
+
   const executeItem = useCallback(async (item: CommandItem): Promise<void> => {
     setIsOpen(false)
     await item.onSelect()
@@ -459,6 +431,9 @@ const CommandPalette: React.FC = () => {
       onClick={() => setIsOpen(false)}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
         className="w-full max-w-[560px] mx-4 rounded-lg border border-divider bg-background overflow-hidden flex flex-col max-h-[72vh]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -492,7 +467,12 @@ const CommandPalette: React.FC = () => {
           <span className="shadcn-kbd shrink-0">Esc</span>
         </div>
 
-        <div ref={listRef} className="overflow-y-auto p-1.5 space-y-1 flex-1">
+        <div
+          ref={listRef}
+          role="listbox"
+          aria-label="Commands"
+          className="overflow-y-auto p-1.5 space-y-1 flex-1"
+        >
           {filteredItems.length === 0 ? (
             <div className="py-8 text-center text-xs text-default-400">
               No matching commands or proxy nodes found.
@@ -512,6 +492,8 @@ const CommandPalette: React.FC = () => {
                   )}
                   <button
                     type="button"
+                    role="option"
+                    aria-selected={isSelected}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => void executeItem(item)}
                     className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-md text-left transition-colors ${

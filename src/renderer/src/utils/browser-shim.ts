@@ -73,7 +73,8 @@ export type DemoMockConnection = {
 export function buildDemoLiveConnections(
   tick: number,
   isEmpty: boolean,
-  closedIds: ReadonlySet<string> = new Set()
+  closedIds: ReadonlySet<string> = new Set(),
+  isHuge = false
 ): {
   downloadTotal: number
   uploadTotal: number
@@ -322,11 +323,153 @@ export function buildDemoLiveConnections(
       rulePayload: 'Proxy'
     }
   ]
+  if (isHuge) {
+    const hugeHosts = [
+      'api.github.com',
+      'objects.githubusercontent.com',
+      'daily-cloudcode-pa.googleapis.com',
+      'chat.openai.com',
+      'cdn.jsdelivr.net',
+      'fonts.gstatic.com',
+      'edge.microsoft.com',
+      'registry.npmjs.org',
+      'weixin.qq.com',
+      'api.bilibili.com',
+      'telemetry.ads.example.net',
+      'metrics.doubleclick.net'
+    ]
+    const hugeProcesses = [
+      'chrome.exe',
+      'code.exe',
+      'language_server.exe',
+      'node.exe',
+      'WeChat.exe',
+      'curl.exe'
+    ]
+    // 144 staggered concurrent sessions across the past 180s (proxy / direct / blocked mix)
+    // plus a rotating burst cohort so closed spans also accumulate over ticks
+    const steadyCount = 132
+    const burstCohort = Math.floor(tick / 2)
+    for (let i = 0; i < steadyCount; i++) {
+      const routeKind = i % 10 === 0 ? 'blocked' : i % 4 === 0 ? 'direct' : 'proxy'
+      const baseHost = hugeHosts[i % hugeHosts.length]
+      const shard = Math.floor(i / hugeHosts.length)
+      const host = shard === 0 ? baseHost : `s${shard}.${baseHost}`
+      const proc = hugeProcesses[(i + shard) % hugeProcesses.length]
+      // Cluster starts into 6 realistic burst waves over the last 180s
+      const waveIdx = i % 6
+      const ageMs = 175_000 - waveIdx * 28_000 - ((i * 7919) % 14_000)
+      const isHeavy = i % 7 === 0
+      const downSpeed =
+        routeKind === 'blocked'
+          ? 0
+          : Math.round(1024 * ((isHeavy ? 85 : 14) + ((i * 13) % 28) * wave))
+      const upSpeed =
+        routeKind === 'blocked'
+          ? 0
+          : Math.round(1024 * ((isHeavy ? 18 : 4) + ((i * 7) % 11) * burst))
+      rawConns.push({
+        id: `huge-conn-${i}`,
+        isActive: true,
+        metadata: {
+          network: i % 5 === 0 ? 'udp' : 'tcp',
+          type: 'HTTPS',
+          sourceIP: '127.0.0.1',
+          sourceGeoIP: ['LAN'],
+          sourceIPASN: '',
+          destinationIP: `198.51.${100 + (i % 40)}.${(i % 200) + 10}`,
+          destinationGeoIP: [routeKind === 'direct' ? 'CN' : 'SG'],
+          destinationIPASN: routeKind === 'direct' ? 'AS45090' : 'AS15169',
+          sourcePort: String(40000 + i),
+          destinationPort: '443',
+          inboundIP: '127.0.0.1',
+          inboundPort: '7890',
+          inboundName: 'mixed-in',
+          inboundUser: '',
+          host,
+          dnsMode: 'normal',
+          uid: 1000,
+          process: proc,
+          processPath: `C:\\Program Files\\App\\${proc}`,
+          specialProxy: '',
+          specialRules: '',
+          remoteDestination: `198.51.${100 + (i % 40)}.${(i % 200) + 10}:443`,
+          dscp: 0,
+          sniffHost: host
+        },
+        uploadSpeed: upSpeed,
+        downloadSpeed: downSpeed,
+        upload: upSpeed * (6 + (i % 12)) + tick * 2048,
+        download: downSpeed * (8 + (i % 18)) + tick * 12288,
+        start: new Date(now - Math.max(1500, ageMs)).toISOString(),
+        chains:
+          routeKind === 'blocked'
+            ? ['REJECT']
+            : routeKind === 'direct'
+              ? ['DIRECT']
+              : ['🇸🇬 新加坡 01', 'Proxy'],
+        providerChains: routeKind === 'proxy' ? ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'] : [],
+        rule:
+          routeKind === 'blocked' ? 'DOMAIN-KEYWORD' : routeKind === 'direct' ? 'GEOIP' : 'MATCH',
+        rulePayload: routeKind === 'blocked' ? 'ads' : routeKind === 'direct' ? 'CN' : 'Proxy'
+      })
+    }
+    for (let j = 0; j < 18; j++) {
+      const routeKind = j % 6 === 0 ? 'blocked' : j % 3 === 0 ? 'direct' : 'proxy'
+      const host = hugeHosts[(j + burstCohort) % hugeHosts.length]
+      rawConns.push({
+        id: `huge-burst-${burstCohort}-${j}`,
+        isActive: true,
+        metadata: {
+          network: 'tcp',
+          type: 'HTTPS',
+          sourceIP: '127.0.0.1',
+          sourceGeoIP: ['LAN'],
+          sourceIPASN: '',
+          destinationIP: `203.0.113.${20 + j}`,
+          destinationGeoIP: [routeKind === 'direct' ? 'CN' : 'JP'],
+          destinationIPASN: 'AS13335',
+          sourcePort: String(55000 + j),
+          destinationPort: '443',
+          inboundIP: '127.0.0.1',
+          inboundPort: '7890',
+          inboundName: 'mixed-in',
+          inboundUser: '',
+          host,
+          dnsMode: 'normal',
+          uid: 1000,
+          process: 'chrome.exe',
+          processPath: 'C:\\Program Files\\Google\\Chrome\\chrome.exe',
+          specialProxy: '',
+          specialRules: '',
+          remoteDestination: `203.0.113.${20 + j}:443`,
+          dscp: 0,
+          sniffHost: host
+        },
+        uploadSpeed: routeKind === 'blocked' ? 0 : Math.round(1024 * (12 + j * 3)),
+        downloadSpeed: routeKind === 'blocked' ? 0 : Math.round(1024 * (64 + j * 14)),
+        upload: 18_432 + j * 4096,
+        download: 145_000 + j * 24_576,
+        start: new Date(now - (1200 + j * 350)).toISOString(),
+        chains:
+          routeKind === 'blocked'
+            ? ['REJECT']
+            : routeKind === 'direct'
+              ? ['DIRECT']
+              : ['🇯🇵 日本 01', 'Proxy'],
+        providerChains: routeKind === 'proxy' ? ['𝘾𝙤𝙠𝙚𝘾𝙡𝙤𝙪𝙙'] : [],
+        rule:
+          routeKind === 'blocked' ? 'DOMAIN-SUFFIX' : routeKind === 'direct' ? 'GEOIP' : 'MATCH',
+        rulePayload:
+          routeKind === 'blocked' ? 'doubleclick.net' : routeKind === 'direct' ? 'CN' : 'Proxy'
+      })
+    }
+  }
   const conns = rawConns.filter((c) => !closedIds.has(c.id))
   return {
-    downloadTotal: LIVE_ACTIVITY_SNAPSHOT.totals.download + tick * 1024 * 320,
-    uploadTotal: LIVE_ACTIVITY_SNAPSHOT.totals.upload + tick * 1024 * 48,
-    memory: 52 * 1024 * 1024,
+    downloadTotal: LIVE_ACTIVITY_SNAPSHOT.totals.download + tick * 1024 * (isHuge ? 1800 : 320),
+    uploadTotal: LIVE_ACTIVITY_SNAPSHOT.totals.upload + tick * 1024 * (isHuge ? 320 : 48),
+    memory: (isHuge ? 118 : 52) * 1024 * 1024,
     connections: conns
   }
 }
@@ -342,9 +485,12 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
   }
 
   const closedMockConnIds = new Set<string>()
+  let activeDataMode: 'demo' | 'worst' | 'empty' | 'one' | 'huge' = (
+    isDataFixtureMode ? dataModeParam : 'demo'
+  ) as 'demo' | 'worst' | 'empty' | 'one' | 'huge'
 
   const getLiveMockConnections = (tick: number, isEmpty: boolean) =>
-    buildDemoLiveConnections(tick, isEmpty, closedMockConnIds)
+    buildDemoLiveConnections(tick, isEmpty, closedMockConnIds, activeDataMode === 'huge')
 
   let mockTelemetryTick = 0
   let getCurrentMockIsEmpty = (): boolean => false
@@ -1704,12 +1850,14 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
       }
     ).__dataCtl = {
       setDataMode(mode: DataFixtureMode): void {
+        activeDataMode = mode
         closedMockConnIds.clear()
         state = createDatasetState(mode)
         emitAllConfigUpdates()
+        emitTelemetry()
       },
       getDataMode(): DataFixtureMode {
-        return (isDataFixtureMode ? dataModeParam : 'demo') as DataFixtureMode
+        return activeDataMode
       }
     }
   }

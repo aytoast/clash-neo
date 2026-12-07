@@ -1,4 +1,4 @@
-import { useTheme } from 'next-themes'
+import { useTheme } from '@renderer/hooks/use-theme'
 import { MotionConfig } from 'motion/react'
 import { Suspense, lazy, useCallback, useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
@@ -97,6 +97,7 @@ const App: React.FC = () => {
     const allowedOnboardingPrefixes = [
       '/dashboard',
       '/proxies',
+      '/nodes',
       '/profiles',
       '/substore',
       '/settings',

@@ -7,7 +7,7 @@ import SettingItem from '@renderer/components/base/base-setting-item'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
-import { mihomoHotReloadConfig } from '@renderer/utils/ipc'
+import { mihomoHotReloadConfig, setControlDns } from '@renderer/utils/ipc'
 import React, { Key, ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -57,6 +57,9 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
     ? Object.keys(localNameserverPolicy).length > 0
     : useNameserverPolicy
   const [changed, setChanged] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [togglingControlDns, setTogglingControlDns] = useState(false)
+  const [showAdvancedDns, setShowAdvancedDns] = useState(false)
   const [values, originSetValues] = useState({
     enable,
     ipv6,
@@ -168,14 +171,14 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
 
   const onSave = async (patch: Partial<IMihomoConfig>): Promise<void> => {
     const nextNameserverPolicy = getNameserverPolicy()
-    if (!isLocalActive) {
-      await patchAppConfig({
-        nameserverPolicy: nextNameserverPolicy,
-        useNameserverPolicy: values.useNameserverPolicy
-      })
-    }
+    setSaving(true)
     try {
-      setChanged(false)
+      if (!isLocalActive) {
+        await patchAppConfig({
+          nameserverPolicy: nextNameserverPolicy,
+          useNameserverPolicy: values.useNameserverPolicy
+        })
+      }
       await patchControledMihomoConfig({
         ...patch,
         dns: patch.dns ? { ...patch.dns, 'nameserver-policy': nextNameserverPolicy } : patch.dns
@@ -183,8 +186,11 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
       if (!isLocalActive && controlDns) {
         await mihomoHotReloadConfig()
       }
+      setChanged(false)
     } catch (e) {
       showErrorSync(e, t('common.error.dnsConfigSaveFailed'))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -193,6 +199,7 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
       size="sm"
       className="app-nodrag"
       color="primary"
+      isLoading={saving}
       onPress={() => {
         const dnsConfig = {
           enable: values.enable,
@@ -235,13 +242,36 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
   ) : null
 
   const content = (
-    <div className={embedded ? 'w-full flex flex-col gap-4' : 'mobile-page flex flex-col gap-4'}>
+    <div
+      className={embedded ? 'w-full flex flex-col gap-2.5' : 'mobile-page flex flex-col gap-2.5'}
+    >
       {embedded && saveButton && (
         <div className="flex justify-end sticky top-0 z-10 bg-background/90 backdrop-blur-sm py-2 border-b border-divider/60">
           {saveButton}
         </div>
       )}
       <SettingCard title={t('dns.title')}>
+        {!isLocalActive && (
+          <SettingItem title={t('dns.controlDns', 'Override Profile DNS')} divider>
+            <Switch
+              size="sm"
+              isSelected={controlDns}
+              isDisabled={togglingControlDns}
+              onValueChange={async (v) => {
+                if (togglingControlDns) return
+                setTogglingControlDns(true)
+                try {
+                  await setControlDns(v)
+                  await mihomoHotReloadConfig()
+                } catch (e) {
+                  showErrorSync(e, t('common.error.dnsConfigSaveFailed'))
+                } finally {
+                  setTogglingControlDns(false)
+                }
+              }}
+            />
+          </SettingItem>
+        )}
         {!isLocalActive && (
           <SettingItem title={t('dns.enable')} divider>
             <Switch
@@ -306,15 +336,26 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
               </Tabs>
             </SettingItem>
             <div className="flex flex-col items-stretch pt-2">
-              <h3 className="text-xs font-normal text-foreground/85 leading-5">
-                {t('dns.fakeIp.filter')}
-              </h3>
-              {renderListInputs(
-                'fakeIPFilter',
-                values.fakeIPFilterMode === 'rule'
-                  ? t('dns.fakeIp.filterPlaceholder.rule')
-                  : t('dns.fakeIp.filterPlaceholder')
-              )}
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-normal text-foreground/85 leading-5">
+                  {t('dns.fakeIp.filter')}
+                </h3>
+                <Button
+                  size="sm"
+                  variant="light"
+                  className="h-6 px-2 text-2xs text-default-500"
+                  onPress={() => setShowAdvancedDns((prev) => !prev)}
+                >
+                  {showAdvancedDns ? 'Hide' : `Show (${values.fakeIPFilter?.length ?? 0})`}
+                </Button>
+              </div>
+              {showAdvancedDns &&
+                renderListInputs(
+                  'fakeIPFilter',
+                  values.fakeIPFilterMode === 'rule'
+                    ? t('dns.fakeIp.filterPlaceholder.rule')
+                    : t('dns.fakeIp.filterPlaceholder')
+                )}
             </div>
             <Divider className="my-2" />
           </>
@@ -367,15 +408,25 @@ const DNS: React.FC<DnsProps> = ({ embedded = false }) => {
         </div>
         <Divider className="my-2" />
         <SettingItem title={t('dns.nameserverPolicy.title')} divider>
-          <Switch
-            size="sm"
-            isSelected={values.useNameserverPolicy}
-            onValueChange={(v) => {
-              setValues({ ...values, useNameserverPolicy: v })
-            }}
-          />
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="light"
+              className="h-6 px-2 text-2xs text-default-500"
+              onPress={() => setShowAdvancedDns((prev) => !prev)}
+            >
+              {showAdvancedDns ? 'Hide Advanced' : 'Advanced'}
+            </Button>
+            <Switch
+              size="sm"
+              isSelected={values.useNameserverPolicy}
+              onValueChange={(v) => {
+                setValues({ ...values, useNameserverPolicy: v })
+              }}
+            />
+          </div>
         </SettingItem>
-        {values.useNameserverPolicy && (
+        {showAdvancedDns && values.useNameserverPolicy && (
           <div className="flex flex-col items-stretch">
             <div className="flex flex-col items-stretch">
               <h3 className="text-xs font-normal text-foreground/85 leading-5 mb-2">

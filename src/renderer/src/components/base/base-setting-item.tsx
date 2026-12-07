@@ -11,9 +11,9 @@ interface Props {
 const SettingItem: React.FC<Props> = ({ title, actions, children, divider = false }) => {
   return (
     <>
-      <div className="select-text flex min-h-11 w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5">
-        <div className="flex min-w-0 flex-1 basis-32 flex-wrap items-center gap-x-1.5 gap-y-1">
-          <h4 className="min-w-0 text-sm font-medium leading-5 text-foreground break-words">
+      <div className="select-text flex min-h-[34px] w-full flex-wrap items-center justify-between gap-x-2.5 gap-y-1 py-1.5">
+        <div className="flex min-w-0 flex-1 basis-32 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <h4 className="min-w-0 text-xs font-medium leading-4 text-foreground break-words">
             {title}
           </h4>
           {actions && (
@@ -26,7 +26,7 @@ const SettingItem: React.FC<Props> = ({ title, actions, children, divider = fals
           </div>
         )}
       </div>
-      {divider && <Separator className="bg-border/60" />}
+      {divider && <Separator className="bg-border/45" />}
     </>
   )
 }

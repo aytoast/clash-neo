@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '@renderer/components/base/toast'
 import { Button, Divider, Input, Select, SelectItem, Switch, Tab, Tabs } from '@heroui/react'
 import { SimpleTooltip } from '@renderer/components/ui/tooltip'
@@ -27,7 +27,7 @@ import {
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import debounce from '@renderer/utils/debounce'
 import { platform } from '@renderer/utils/init'
-import { useTheme } from 'next-themes'
+import { useTheme } from '@renderer/hooks/use-theme'
 import { IoIosArrowDown, IoIosHelpCircle, IoMdCloudDownload } from 'react-icons/io'
 import { MdEditDocument } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
@@ -94,19 +94,27 @@ const GeneralConfig: React.FC = () => {
     silentUpdate = true,
     githubProxy = 'auto',
     appTheme = 'system',
-    language = 'zh-CN',
+    language: rawLanguage,
     triggerMainWindowBehavior = 'show',
     disableAppLog = false
   } = appConfig || {}
+  const language = rawLanguage || i18n.language || 'en-US'
 
   const isCustomGithubProxy =
     githubProxy !== 'auto' &&
     githubProxy !== 'direct' &&
     !GITHUB_PROXY_BUILTINS.includes(githubProxy)
   const [customGithubProxy, setCustomGithubProxy] = useState(isCustomGithubProxy ? githubProxy : '')
-  const patchGithubProxy = debounce(async (v: string) => {
-    await patchAppConfig({ githubProxy: v })
-  }, 500)
+  const patchAppConfigRef = useRef(patchAppConfig)
+  patchAppConfigRef.current = patchAppConfig
+  const patchGithubProxy = useMemo(
+    () =>
+      debounce(async (v: string) => {
+        await patchAppConfigRef.current({ githubProxy: v })
+      }, 500),
+    []
+  )
+  useEffect(() => () => patchGithubProxy.cancel(), [patchGithubProxy])
 
   useEffect(() => {
     if (isCustomGithubProxy && customGithubProxy !== githubProxy) {
@@ -290,8 +298,7 @@ const GeneralConfig: React.FC = () => {
                   await window.electron.ipcRenderer.invoke('checkAdminPrivileges')
 
                 if (!hasAdminPrivileges) {
-                  const notification = new Notification(t('settings.autoStart.permissions'))
-                  notification.close()
+                  toast.warning(t('settings.autoStart.permissions'))
                 }
 
                 if (v) {

@@ -309,6 +309,7 @@ function pluralizeConnection(count: number): string {
 export function resolveBulkClosePlan(params: {
   filteredConnections: IMihomoConnectionDetail[]
   filters: ActivityFilterState
+  hasActiveNotionFilters?: boolean
   isPaused: boolean
   followNow?: boolean
   windowStartMs: number
@@ -319,6 +320,7 @@ export function resolveBulkClosePlan(params: {
   const {
     filteredConnections,
     filters,
+    hasActiveNotionFilters = false,
     isPaused,
     followNow = true,
     windowStartMs,
@@ -328,6 +330,7 @@ export function resolveBulkClosePlan(params: {
   } = params
 
   const hasLiveFilters =
+    hasActiveNotionFilters ||
     filters.statusFilter !== 'all' ||
     filters.routeFilter !== 'all' ||
     filters.selectedProvider !== 'all' ||

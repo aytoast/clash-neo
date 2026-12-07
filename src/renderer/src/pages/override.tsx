@@ -26,7 +26,6 @@ import { useOverrideConfig } from '@renderer/hooks/use-override-config'
 import OverrideItem from '@renderer/components/override/override-item'
 import { FaPlus } from 'react-icons/fa6'
 import { HiOutlineDocumentText } from 'react-icons/hi'
-import { RiArchiveLine } from 'react-icons/ri'
 import { useTranslation } from 'react-i18next'
 
 interface OverrideProps {
@@ -164,22 +163,10 @@ const Override: React.FC<OverrideProps> = ({ embedded = false }) => {
         isIconOnly
         className="app-nodrag"
         onPress={() => {
-          open('https://clashparty.org/docs/guide/override')
+          open('https://wiki.metacubex.one/config/')
         }}
       >
         <HiOutlineDocumentText className="text-lg" />
-      </Button>
-      <Button
-        className="app-nodrag"
-        title={t('override.repository')}
-        isIconOnly
-        variant="light"
-        size="sm"
-        onPress={() => {
-          open('https://github.com/mihomo-party-org/override-hub')
-        }}
-      >
-        <RiArchiveLine className="text-lg" />
       </Button>
     </div>
   )

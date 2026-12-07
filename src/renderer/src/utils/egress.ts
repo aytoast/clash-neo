@@ -1,5 +1,6 @@
 import type { EgressWhoisDetail } from '../components/proxies/proxy-detail-dialog'
 import type { ProxyHealthInfo } from '../../../shared/proxy-health'
+import { inferCountryFromName } from '../../../shared/proxy-tags'
 import { cleanNodeName } from './clean-nodes'
 
 export type IPProvider = 'ip.sb' | 'ipwho.is' | 'ipapi.is'
@@ -173,4 +174,21 @@ export function formatGroupSelectionLabel(
   }
 
   return cleanNodeName(target).trim() || target
+}
+
+/** Reject unproxied or domestic-ISP egress results when a non-CN proxy exit is selected. */
+export function shouldUseDashboardEgress(
+  egress: Pick<EgressWhoisDetail, 'countryCode'> | null | undefined,
+  nodeName: string,
+  tunEnabled: boolean
+): boolean {
+  if (!tunEnabled || !egress) return false
+  const upper = nodeName.trim().toUpperCase()
+  if (upper === 'DIRECT' || upper === 'REJECT' || upper === 'REJECT-DROP') return false
+  const expectedCountry = inferCountryFromName(nodeName)?.toUpperCase()
+  const actualCountry = egress.countryCode?.trim().toUpperCase()
+  if (expectedCountry && expectedCountry !== 'CN' && actualCountry === 'CN') {
+    return false
+  }
+  return true
 }

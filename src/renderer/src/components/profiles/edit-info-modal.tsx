@@ -268,10 +268,12 @@ const EditInfoModal: React.FC<Props> = (props) => {
           providerName: source?.name,
           providerOptions
         }))
-        setOptionsLoaded(true)
       })
       .catch((error) => {
         if (active) toast.error(String(error))
+      })
+      .finally(() => {
+        if (active) setOptionsLoaded(true)
       })
     return () => {
       active = false

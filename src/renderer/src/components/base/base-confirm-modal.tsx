@@ -30,7 +30,7 @@ const BaseConfirmModal: React.FC<Props> = (props) => {
   } = props
 
   return (
-    <BottomSheet open={isOpen} onClose={onCancel} title={title}>
+    <BottomSheet open={isOpen} onClose={onCancel} title={title} preventDismiss={Boolean(isLoading)}>
       <div className="space-y-3">
         <p className="text-xs leading-relaxed text-default-600">{content}</p>
         <div className="grid grid-cols-2 gap-2">

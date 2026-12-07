@@ -39,7 +39,7 @@ export function InlineSearchButton({
 
   const heightClass = compact ? 'h-7' : 'h-8'
   const triggerWidthClass = compact ? 'w-7' : 'w-8'
-  const radiusClass = compact ? 'rounded-md' : 'rounded-[10px]'
+  const radiusClass = compact ? 'rounded-md' : 'rounded-[7px]'
 
   return (
     <div

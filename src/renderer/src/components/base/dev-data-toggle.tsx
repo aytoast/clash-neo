@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 
 type DataMode = 'demo' | 'worst' | 'empty' | 'one' | 'huge'
+export type PreviewViewport = 'phone' | 'desktop'
 
 const MODES: ReadonlyArray<{ id: DataMode; label: string }> = [
   { id: 'demo', label: 'Demo' },
@@ -18,9 +19,15 @@ interface DataCtlWindow extends Window {
 
 interface DevDataToggleProps {
   onSelectMode?: (mode: DataMode) => void
+  viewport?: PreviewViewport
+  onSelectViewport?: (viewport: PreviewViewport) => void
 }
 
-const DevDataToggle: React.FC<DevDataToggleProps> = ({ onSelectMode }) => {
+const DevDataToggle: React.FC<DevDataToggleProps> = ({
+  onSelectMode,
+  viewport,
+  onSelectViewport
+}) => {
   const [mode, setMode] = useState<DataMode>(() => {
     const param = new URLSearchParams(window.location.search).get('data')
     if (
@@ -70,6 +77,27 @@ const DevDataToggle: React.FC<DevDataToggleProps> = ({ onSelectMode }) => {
           </button>
         )
       })}
+      {viewport && onSelectViewport && (
+        <>
+          <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-zinc-700" />
+          {(['phone', 'desktop'] as const).map((vp) => {
+            const active = viewport === vp
+            return (
+              <button
+                key={vp}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelectViewport(vp)}
+                className={`px-2.5 py-1 rounded-full whitespace-nowrap capitalize cursor-pointer ${
+                  active ? 'bg-sky-500 text-white font-medium' : 'hover:text-white'
+                }`}
+              >
+                {vp}
+              </button>
+            )
+          })}
+        </>
+      )}
     </div>
   )
 }

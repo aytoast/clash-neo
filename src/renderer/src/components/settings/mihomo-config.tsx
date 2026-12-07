@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '@renderer/components/base/toast'
 import { Button, Input, Select, SelectItem, Switch } from '@heroui/react'
 import { SimpleTooltip } from '@renderer/components/ui/tooltip'
@@ -17,6 +17,7 @@ import { IoIosHelpCircle } from 'react-icons/io'
 import { platform, version } from '@renderer/utils/init'
 import { useTranslation } from 'react-i18next'
 import { DEFAULT_YAML_MAX_ALIAS_COUNT } from '../../../../shared/appConfig'
+import BaseConfirmModal from '../base/base-confirm-modal'
 import SettingItem from '../base/base-setting-item'
 import SettingCard from '../base/base-setting-card'
 
@@ -70,21 +71,37 @@ const MihomoConfig: React.FC<MihomoConfigProps> = ({ section = 'all' }: MihomoCo
       profileId
     }))
   )
-  const setUrlDebounce = debounce((v: string) => {
-    patchAppConfig({ delayTestUrl: v })
-  }, 500)
+  const patchAppConfigRef = useRef(patchAppConfig)
+  patchAppConfigRef.current = patchAppConfig
+  const setUrlDebounce = useMemo(
+    () =>
+      debounce((v: string) => {
+        patchAppConfigRef.current({ delayTestUrl: v })
+      }, 500),
+    []
+  )
   const [ua, setUa] = useState(userAgent)
-  const setUaDebounce = debounce((v: string) => {
-    patchAppConfig({ userAgent: v })
-  }, 500)
+  const setUaDebounce = useMemo(
+    () =>
+      debounce((v: string) => {
+        patchAppConfigRef.current({ userAgent: v })
+      }, 500),
+    []
+  )
+  useEffect(
+    () => () => {
+      setUrlDebounce.cancel()
+      setUaDebounce.cancel()
+    },
+    [setUrlDebounce, setUaDebounce]
+  )
   useEffect(() => {
     setYamlMaxAliasCountInput(String(yamlMaxAliasCount))
   }, [yamlMaxAliasCount])
   const [isGeneratingGistAgeKey, setIsGeneratingGistAgeKey] = useState(false)
   const [isExportingGistAgeKey, setIsExportingGistAgeKey] = useState(false)
-  const handleGenerateGistAgeKeyPair = async (): Promise<void> => {
-    if (gistAgeSecretKey && !window.confirm(t('mihomo.gist.ageGenerateConfirm'))) return
-
+  const [showGistRegenerateConfirm, setShowGistRegenerateConfirm] = useState(false)
+  const performGenerateGistAgeKeyPair = async (): Promise<void> => {
     setIsGeneratingGistAgeKey(true)
     try {
       const { secretKey, recipient } = await generateGistAgeKeyPair()
@@ -99,6 +116,13 @@ const MihomoConfig: React.FC<MihomoConfigProps> = ({ section = 'all' }: MihomoCo
     } finally {
       setIsGeneratingGistAgeKey(false)
     }
+  }
+  const handleGenerateGistAgeKeyPair = async (): Promise<void> => {
+    if (gistAgeSecretKey) {
+      setShowGistRegenerateConfirm(true)
+      return
+    }
+    await performGenerateGistAgeKeyPair()
   }
   const handleExportGistAgeSecretKey = async (): Promise<void> => {
     setIsExportingGistAgeKey(true)
@@ -194,7 +218,6 @@ const MihomoConfig: React.FC<MihomoConfigProps> = ({ section = 'all' }: MihomoCo
                 </Button>
               </SimpleTooltip>
             }
-            divider
           >
             <Input
               size="sm"
@@ -282,7 +305,7 @@ const MihomoConfig: React.FC<MihomoConfigProps> = ({ section = 'all' }: MihomoCo
                   try {
                     const url = await getGistUrl()
                     if (url !== '') {
-                      await navigator.clipboard.writeText(`${url}/raw/clash-party.yaml`)
+                      await navigator.clipboard.writeText(`${url}/raw/clash-neo.yaml`)
                     }
                   } catch (e) {
                     toast.error(String(e))
@@ -336,7 +359,7 @@ const MihomoConfig: React.FC<MihomoConfigProps> = ({ section = 'all' }: MihomoCo
               }}
             />
           </SettingItem>
-          <SettingItem title={t('mihomo.gist.ageKeys')} divider>
+          <SettingItem title={t('mihomo.gist.ageKeys')}>
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
@@ -726,6 +749,18 @@ const MihomoConfig: React.FC<MihomoConfigProps> = ({ section = 'all' }: MihomoCo
             />
           </SettingItem>
         </SettingCard>
+      )}
+      {showGistRegenerateConfirm && (
+        <BaseConfirmModal
+          isOpen
+          title={t('mihomo.gist.generateKeyPair')}
+          content={t('mihomo.gist.ageGenerateConfirm')}
+          onCancel={() => setShowGistRegenerateConfirm(false)}
+          onConfirm={() => {
+            setShowGistRegenerateConfirm(false)
+            void performGenerateGistAgeKeyPair()
+          }}
+        />
       )}
     </>
   )

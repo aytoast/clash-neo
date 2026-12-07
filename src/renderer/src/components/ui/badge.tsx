@@ -12,6 +12,7 @@ const badgeVariants = cva(
         primary: 'bg-primary/12 text-primary',
         secondary: 'bg-content2 text-default-700',
         destructive: 'bg-rose-500/12 text-rose-700 dark:text-rose-400',
+        proxy: 'bg-violet-500/12 text-violet-700 dark:text-violet-400',
         success: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
         warning: 'bg-amber-500/12 text-amber-700 dark:text-amber-400',
         outline: 'border border-divider/70 bg-transparent text-default-700',

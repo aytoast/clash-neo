@@ -548,3 +548,27 @@ export function updateTrayIconImmediate(tunEnabled: boolean): void {
 export function getAppInfo(metadata: IMihomoConnectionDetail['metadata']): Promise<IAppInfo> {
   return invoke<IAppInfo>('getAppInfo', metadata)
 }
+
+export interface ProxyRuntimeStatus {
+  coreRunning: boolean
+  tunConfigured: boolean
+  tunActive: boolean
+  sysProxyActive: boolean
+  mode: string
+  errorCode?: string | null
+  errorDetail?: string | null
+  tunError?: string | null
+  coreError?: string | null
+}
+
+export async function getProxyRuntimeStatus(): Promise<ProxyRuntimeStatus | null> {
+  try {
+    const res = await invoke<ProxyRuntimeStatus | null>('getProxyRuntimeStatus')
+    if (res && typeof res === 'object' && typeof res.coreRunning === 'boolean') {
+      return res
+    }
+    return null
+  } catch {
+    return null
+  }
+}

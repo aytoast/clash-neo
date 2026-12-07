@@ -13,6 +13,7 @@ interface Props {
 const EditFileModal: React.FC<Props> = (props) => {
   const { id, language, onClose } = props
   const [currData, setCurrData] = useState('')
+  const [saving, setSaving] = useState(false)
   const { t } = useTranslation()
 
   useEffect(() => {
@@ -49,19 +50,24 @@ const EditFileModal: React.FC<Props> = (props) => {
           />
         </ModalBody>
         <ModalFooter className="pt-0">
-          <Button size="sm" variant="light" onPress={onClose}>
+          <Button size="sm" variant="light" isDisabled={saving} onPress={onClose}>
             {t('common.cancel')}
           </Button>
           <Button
             size="sm"
             color="primary"
+            isLoading={saving}
             onPress={async () => {
+              if (saving) return
+              setSaving(true)
               try {
                 await setOverride(id, language === 'javascript' ? 'js' : 'yaml', currData)
                 await mihomoHotReloadConfig()
                 onClose()
               } catch (e) {
                 toast.error(String(e))
+              } finally {
+                setSaving(false)
               }
             }}
           >

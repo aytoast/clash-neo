@@ -41,7 +41,7 @@ const BackupSyncConfig: React.FC = () => {
     webdavUrl,
     webdavUsername,
     webdavPassword,
-    webdavDir = 'clash-party',
+    webdavDir = 'clash-neo',
     webdavMaxBackups = 0,
     webdavBackupCron,
     webdavIgnoreCert = false,
@@ -389,7 +389,7 @@ const BackupSyncConfig: React.FC = () => {
                     try {
                       const url = await getGistUrl()
                       if (url !== '') {
-                        await navigator.clipboard.writeText(`${url}/raw/clash-party.yaml`)
+                        await navigator.clipboard.writeText(`${url}/raw/clash-neo.yaml`)
                       }
                     } catch (e) {
                       toast.error(String(e))

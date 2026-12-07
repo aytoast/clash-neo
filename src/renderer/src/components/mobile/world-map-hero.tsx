@@ -9,6 +9,7 @@ export interface MapHubPoint {
   longitude: number
   active: boolean
   degraded?: boolean
+  canSwitch?: boolean
 }
 
 interface WorldMapHeroProps {
@@ -17,12 +18,18 @@ interface WorldMapHeroProps {
   latitude: number
   longitude: number
   locationLabel: string
+  originLocation?: {
+    latitude: number
+    longitude: number
+    label: string
+  }
   hubPoints?: MapHubPoint[]
   topRightControls?: React.ReactNode
   bottomOverlay?: React.ReactNode
   showCallout?: boolean
   heightClassName?: string
   onPinClick?: () => void
+  onHubClick?: (hub: MapHubPoint) => void
 }
 
 interface GeoResolutionInput {
@@ -428,16 +435,39 @@ const WorldMapHero: React.FC<WorldMapHeroProps> = ({
   latitude,
   longitude,
   locationLabel,
+  originLocation,
   hubPoints = [],
   topRightControls,
   bottomOverlay,
   showCallout = true,
   heightClassName = 'h-[196px]',
-  onPinClick
+  onPinClick,
+  onHubClick
 }) => {
   const scale = 1.75
 
   const [pinX, pinY] = useMemo(() => projectGeo(longitude, latitude), [longitude, latitude])
+
+  const originProjected = useMemo(() => {
+    if (!originLocation) return null
+    const [rawX, rawY] = projectGeo(originLocation.longitude, originLocation.latitude)
+    const candidates = [rawX - MAP_WIDTH, rawX, rawX + MAP_WIDTH]
+    const bestX = candidates.reduce((best, cand) =>
+      Math.abs(cand - pinX) < Math.abs(best - pinX) ? cand : best
+    )
+    return { x: bestX, y: rawY, label: originLocation.label }
+  }, [originLocation, pinX])
+
+  const tunnelArcPath = useMemo(() => {
+    if (!originProjected) return null
+    const dx = pinX - originProjected.x
+    const dy = pinY - originProjected.y
+    const dist = Math.hypot(dx, dy)
+    if (dist < 6) return null
+    const mx = (originProjected.x + pinX) / 2
+    const my = (originProjected.y + pinY) / 2 - Math.min(36, dist * 0.22)
+    return `M ${originProjected.x.toFixed(2)} ${originProjected.y.toFixed(2)} Q ${mx.toFixed(2)} ${my.toFixed(2)} ${pinX.toFixed(2)} ${pinY.toFixed(2)}`
+  }, [originProjected, pinX, pinY])
 
   const projectedHubs = useMemo(
     () =>
@@ -521,22 +551,6 @@ const WorldMapHero: React.FC<WorldMapHeroProps> = ({
               strokeWidth={0.55 / scale}
               strokeLinejoin="round"
             />
-
-            {/* Ambient configured regional hubs */}
-            {projectedHubs.map((hub) => (
-              <circle
-                key={hub.id}
-                cx={hub.x}
-                cy={hub.y}
-                r={2.4 / scale}
-                className={
-                  hub.degraded
-                    ? 'fill-danger/55 stroke-background/80'
-                    : 'fill-default-400/50 stroke-background/80'
-                }
-                strokeWidth={0.8 / scale}
-              />
-            ))}
           </g>
         </defs>
 
@@ -551,11 +565,93 @@ const WorldMapHero: React.FC<WorldMapHeroProps> = ({
           <use href="#world-map-tile" x={0} y={0} />
           <use href="#world-map-tile" x={MAP_WIDTH} y={0} />
 
+          {/* Origin -> VPN Tunnel Arc */}
+          {tunnelArcPath && (
+            <path
+              d={tunnelArcPath}
+              fill="none"
+              stroke={connected ? '#10b981' : '#94a3b8'}
+              strokeWidth={1.35 / scale}
+              strokeDasharray={`${3 / scale} ${2.5 / scale}`}
+              strokeOpacity={connected ? 0.72 : 0.45}
+              strokeLinecap="round"
+            />
+          )}
+
+          {/* Original (Direct) Location Marker */}
+          {originProjected && (
+            <g
+              transform={`translate(${originProjected.x} ${originProjected.y}) scale(${1 / scale})`}
+            >
+              <circle
+                r={3.2}
+                className="fill-background stroke-default-500 dark:stroke-default-400"
+                strokeWidth={1.4}
+              />
+              <circle r={1.2} className="fill-default-500 dark:fill-default-400" />
+              <title>Origin: {originProjected.label}</title>
+            </g>
+          )}
+
+          {/* Clickable Regional Hub Plots */}
+          {projectedHubs.map((hub) => {
+            const bestX = [hub.x - MAP_WIDTH, hub.x, hub.x + MAP_WIDTH].reduce((best, cand) =>
+              Math.abs(cand - pinX) < Math.abs(best - pinX) ? cand : best
+            )
+            const hubActionLabel =
+              hub.canSwitch === false ? `Open Proxies (${hub.label})` : `Switch to ${hub.label}`
+            return (
+              <g
+                key={hub.id}
+                transform={`translate(${bestX} ${hub.y}) scale(${1 / scale})`}
+                role={onHubClick ? 'button' : undefined}
+                tabIndex={onHubClick ? 0 : undefined}
+                aria-label={onHubClick ? hubActionLabel : undefined}
+                onClick={(e) => {
+                  if (!onHubClick) return
+                  e.stopPropagation()
+                  onHubClick(hub)
+                }}
+                onKeyDown={(e) => {
+                  if (!onHubClick) return
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    onHubClick(hub)
+                  }
+                }}
+                className={onHubClick ? 'group cursor-pointer focus:outline-none' : undefined}
+              >
+                <circle r={8} fill="transparent" />
+                <circle
+                  r={2.8}
+                  className={`transition-transform duration-150 group-hover:scale-125 group-focus-visible:scale-125 ${
+                    hub.degraded
+                      ? 'fill-danger/65 stroke-background/90'
+                      : 'fill-sky-500/70 stroke-background/90 group-hover:fill-primary group-focus-visible:fill-primary'
+                  }`}
+                  strokeWidth={1}
+                />
+                <title>{hubActionLabel}</title>
+              </g>
+            )
+          })}
+
           {/* Active Location Pin */}
           <g
             transform={`translate(${pinX} ${pinY}) scale(${1 / scale})`}
+            role={onPinClick ? 'button' : undefined}
+            tabIndex={onPinClick ? 0 : undefined}
+            aria-label={onPinClick ? `Active location: ${locationLabel} — open Proxies` : undefined}
             onClick={() => onPinClick?.()}
-            className={onPinClick ? 'cursor-pointer' : undefined}
+            onKeyDown={(e) => {
+              if (!onPinClick) return
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onPinClick()
+              }
+            }}
+            className={onPinClick ? 'cursor-pointer focus:outline-none' : undefined}
           >
             {connected && (
               <circle

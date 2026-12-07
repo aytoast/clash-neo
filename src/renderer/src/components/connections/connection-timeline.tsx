@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { calcTraffic } from '@renderer/utils/calc'
 import dayjs from '@renderer/utils/dayjs'
-import { LuChevronDown, LuChevronRight, LuRotateCcw } from 'react-icons/lu'
-import { cleanNodeName } from '../../utils/clean-nodes'
-import { buildThroughputHistogram, ThroughputBarStrip } from '../base/throughput-bars'
+import { LuChevronDown, LuRotateCcw } from 'react-icons/lu'
+import { cleanNodeName, resolveFlagCode, stripLeadingFlagEmoji } from '../../utils/clean-nodes'
+import { classifyRouteKind, ROUTE_COLORS } from '../../utils/route-colors'
+import {
+  buildThroughputHistogram,
+  niceScaleCeiling,
+  ThroughputBarStrip
+} from '../base/throughput-bars'
 import { formatDurationShort, matchConnectionForFeedItem } from './activity-helpers'
 
 export type TimelineTimeWindow = '1h' | '24h' | '7d' | '30d'
@@ -43,6 +48,7 @@ interface ConnectionTimelineProps {
   items?: TimelineItem[]
   groups?: TimelineGroup[]
   trendData: { timestamp: number; upload: number; download: number }[]
+  isLoading?: boolean
   windowMs: number
   timeWindow?: TimelineTimeWindow
   onChangeTimeWindow?: (window: TimelineTimeWindow) => void
@@ -58,7 +64,7 @@ interface ConnectionTimelineProps {
   ) => void
 }
 
-const ROW_HEIGHT = 28
+const ROW_HEIGHT = 30
 
 export function timelineXOf(
   ts: number,
@@ -215,6 +221,218 @@ export function packDevToolsOverviewBands<
   return packed
 }
 
+export interface OverviewConcurrencyBucket {
+  ts: number
+  endMs: number
+  proxyActive: number
+  directActive: number
+  blockedActive: number
+  totalActive: number
+  startedCount: number
+}
+
+export interface OverviewConcurrencySummary {
+  buckets: OverviewConcurrencyBucket[]
+  peakActive: number
+  peakStarted: number
+  totalSpans: number
+}
+
+type OverviewRouteKind = 'proxy' | 'direct' | 'blocked'
+
+function classifyOverviewRoute(badge?: string, isDirect?: boolean): OverviewRouteKind {
+  const upper = (badge || 'DIRECT').trim().toUpperCase()
+  if (upper === 'REJECT' || upper === 'REJECT-DROP') return 'blocked'
+  if (isDirect || upper === 'DIRECT') return 'direct'
+  return 'proxy'
+}
+
+/**
+ * Aggregate arbitrary numbers of concurrent connection spans into fixed-width time buckets
+ * in O(N + B) using sweep-line difference arrays so high concurrency never overflows the plot.
+ */
+export function buildOverviewConcurrencySeries(params: {
+  items: readonly TimelineItem[]
+  startMs: number
+  endMs: number
+  bucketCount?: number
+}): OverviewConcurrencySummary {
+  const { items, startMs, endMs, bucketCount = 48 } = params
+  const spanMs = Math.max(1, endMs - startMs)
+  const stepMs = spanMs / bucketCount
+  const proxyDiff = new Int32Array(bucketCount + 1)
+  const directDiff = new Int32Array(bucketCount + 1)
+  const blockedDiff = new Int32Array(bucketCount + 1)
+  const startedCounts = new Int32Array(bucketCount)
+  let totalSpans = 0
+
+  const addSpan = (spStart: number, spEnd: number, badge?: string, isDirect?: boolean): void => {
+    if (spEnd < startMs || spStart > endMs) return
+    const clampedStart = Math.max(startMs, spStart)
+    const clampedEnd = Math.min(endMs, Math.max(clampedStart, spEnd))
+    const firstIdx = Math.min(
+      bucketCount - 1,
+      Math.max(0, Math.floor(((clampedStart - startMs) / spanMs) * bucketCount))
+    )
+    const lastIdx = Math.min(
+      bucketCount - 1,
+      Math.max(firstIdx, Math.floor(((clampedEnd - startMs) / spanMs) * bucketCount))
+    )
+    const kind = classifyOverviewRoute(badge, isDirect)
+    if (kind === 'blocked') {
+      blockedDiff[firstIdx] += 1
+      blockedDiff[lastIdx + 1] -= 1
+    } else if (kind === 'direct') {
+      directDiff[firstIdx] += 1
+      directDiff[lastIdx + 1] -= 1
+    } else {
+      proxyDiff[firstIdx] += 1
+      proxyDiff[lastIdx + 1] -= 1
+    }
+    if (spStart >= startMs && spStart <= endMs) {
+      startedCounts[firstIdx] += 1
+    }
+    totalSpans += 1
+  }
+
+  for (const item of items) {
+    if (item.spans && item.spans.length > 0) {
+      for (const sp of item.spans) {
+        addSpan(sp.startMs, sp.endMs, sp.badge ?? item.badge, sp.isDirect ?? item.isDirect)
+      }
+    } else {
+      addSpan(item.startMs, item.endMs, item.badge, item.isDirect)
+    }
+  }
+
+  const buckets: OverviewConcurrencyBucket[] = []
+  let proxyRunning = 0
+  let directRunning = 0
+  let blockedRunning = 0
+  let peakActive = 0
+  let peakStarted = 0
+
+  for (let i = 0; i < bucketCount; i++) {
+    proxyRunning += proxyDiff[i]
+    directRunning += directDiff[i]
+    blockedRunning += blockedDiff[i]
+    const totalActive = proxyRunning + directRunning + blockedRunning
+    const startedCount = startedCounts[i]
+    if (totalActive > peakActive) peakActive = totalActive
+    if (startedCount > peakStarted) peakStarted = startedCount
+    buckets.push({
+      ts: Math.round(startMs + i * stepMs),
+      endMs: Math.round(startMs + (i + 1) * stepMs),
+      proxyActive: proxyRunning,
+      directActive: directRunning,
+      blockedActive: blockedRunning,
+      totalActive,
+      startedCount
+    })
+  }
+
+  return { buckets, peakActive, peakStarted, totalSpans }
+}
+
+const OVERVIEW_CHART_WIDTH = 480
+const OVERVIEW_CHART_HEIGHT = 120
+
+function resolveOverviewBucketConfig(windowMs: number): {
+  bucketCount: number
+  bucketMs: number
+} {
+  if (windowMs <= 60 * 60 * 1000) {
+    const bucketMs = 60 * 1000
+    return { bucketMs, bucketCount: Math.max(12, Math.round(windowMs / bucketMs)) }
+  }
+  if (windowMs <= 24 * 60 * 60 * 1000) {
+    const bucketMs = 60 * 60 * 1000
+    return { bucketMs, bucketCount: Math.max(12, Math.round(windowMs / bucketMs)) }
+  }
+  if (windowMs <= 7 * 24 * 60 * 60 * 1000) {
+    const bucketMs = 6 * 60 * 60 * 1000
+    return { bucketMs, bucketCount: Math.max(14, Math.round(windowMs / bucketMs)) }
+  }
+  const bucketMs = 24 * 60 * 60 * 1000
+  return { bucketMs, bucketCount: Math.max(15, Math.round(windowMs / bucketMs)) }
+}
+
+function buildOverviewBandPaths(
+  buckets: readonly OverviewConcurrencyBucket[],
+  maxScale: number
+): {
+  proxyArea: string
+  proxyLine: string
+  directArea: string
+  directLine: string
+  blockedArea: string
+  blockedLine: string
+  hasDirect: boolean
+  hasBlocked: boolean
+} {
+  const n = buckets.length
+  if (n === 0 || maxScale <= 0) {
+    return {
+      proxyArea: '',
+      proxyLine: '',
+      directArea: '',
+      directLine: '',
+      blockedArea: '',
+      blockedLine: '',
+      hasDirect: false,
+      hasBlocked: false
+    }
+  }
+  const xAt = (i: number): number => ((i + 0.5) / n) * OVERVIEW_CHART_WIDTH
+  const yAt = (value: number): number =>
+    Number(
+      (
+        OVERVIEW_CHART_HEIGHT -
+        Math.min(1, value / maxScale) * (OVERVIEW_CHART_HEIGHT - 12)
+      ).toFixed(2)
+    )
+
+  const buildLayer = (
+    topValues: readonly number[],
+    baseValues: readonly number[]
+  ): { area: string; line: string } => {
+    const topPts = topValues.map((v, i) => `${xAt(i).toFixed(2)},${yAt(v)}`)
+    const firstY = yAt(topValues[0])
+    const lastY = yAt(topValues[n - 1])
+    const firstBaseY = yAt(baseValues[0])
+    const lastBaseY = yAt(baseValues[n - 1])
+    const line = `M 0,${firstY} L ${topPts.join(' L ')} L ${OVERVIEW_CHART_WIDTH},${lastY}`
+    const baseRev = baseValues
+      .map((v, i) => `${xAt(i).toFixed(2)},${yAt(v)}`)
+      .reverse()
+      .join(' L ')
+    const area = `${line} L ${OVERVIEW_CHART_WIDTH},${lastBaseY} L ${baseRev} L 0,${firstBaseY} Z`
+    return { area, line }
+  }
+
+  const zeros = buckets.map(() => 0)
+  const proxyTop = buckets.map((b) => b.proxyActive)
+  const directTop = buckets.map((b) => b.proxyActive + b.directActive)
+  const blockedTop = buckets.map((b) => b.totalActive)
+  const hasDirect = buckets.some((b) => b.directActive > 0)
+  const hasBlocked = buckets.some((b) => b.blockedActive > 0)
+
+  const proxy = buildLayer(proxyTop, zeros)
+  const direct = buildLayer(directTop, proxyTop)
+  const blocked = buildLayer(blockedTop, directTop)
+
+  return {
+    proxyArea: proxy.area,
+    proxyLine: proxy.line,
+    directArea: direct.area,
+    directLine: direct.line,
+    blockedArea: blocked.area,
+    blockedLine: blocked.line,
+    hasDirect,
+    hasBlocked
+  }
+}
+
 export function resolveTimelineRowAction(params: {
   item: TimelineItem
   spanId?: string
@@ -258,32 +476,21 @@ function getTimelineRouteMeta(
 ): {
   label: string
   textClass: string
+  badgeClass: string
   barClass: string
   overviewClass: string
 } {
   const raw = (badge || 'DIRECT').trim()
-  const upper = raw.toUpperCase()
-  if (isDirect || upper === 'DIRECT') {
-    return {
-      label: 'Direct',
-      textClass: 'text-emerald-600 dark:text-emerald-400',
-      barClass: 'bg-emerald-500/80 border-emerald-400/70',
-      overviewClass: 'bg-emerald-500/85'
-    }
-  }
-  if (upper === 'REJECT' || upper === 'REJECT-DROP') {
-    return {
-      label: 'Blocked',
-      textClass: 'text-rose-600 dark:text-rose-400',
-      barClass: 'bg-rose-500/80 border-rose-400/70',
-      overviewClass: 'bg-rose-500/85'
-    }
-  }
+  const kind = classifyRouteKind(raw, isDirect)
+  const colors = ROUTE_COLORS[kind]
+  const label =
+    kind === 'direct' ? 'Direct' : kind === 'blocked' ? 'Blocked' : cleanNodeName(raw) || raw
   return {
-    label: cleanNodeName(raw) || raw,
-    textClass: 'text-sky-600 dark:text-sky-400',
-    barClass: 'bg-sky-500/80 border-sky-400/70',
-    overviewClass: 'bg-sky-500/85'
+    label,
+    textClass: colors.textClass,
+    badgeClass: colors.badgeClass,
+    barClass: colors.barClass,
+    overviewClass: colors.overviewClass
   }
 }
 
@@ -293,13 +500,12 @@ function formatAxisTick(ts: number, spanMs: number): string {
   return dayjs(ts).format('MMM D')
 }
 
-const OVERVIEW_BAND_PITCH = 6
-
 const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
   connections,
   items,
   groups,
   trendData = [],
+  isLoading = false,
   windowMs,
   anchorEnd: controlledAnchorEnd,
   followNow: controlledFollowNow,
@@ -318,6 +524,18 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
   const followNow = controlledFollowNow ?? internalFollowNow
 
   const overviewRef = useRef<HTMLDivElement>(null)
+  const [overviewWidth, setOverviewWidth] = useState(0)
+
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const el = overviewRef.current
+    if (!el) return
+    const update = (): void => setOverviewWidth(el.clientWidth)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   const dragStateRef = useRef<{
     mode: 'create' | 'move' | 'left' | 'right'
     startX: number
@@ -380,17 +598,20 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
   }, [groups, resolvedItems])
 
   const effectiveEndMs = followNow ? Math.max(anchorEnd, nowMs) : anchorEnd
-  const nominalStartMs = effectiveEndMs - windowMs
-  const { startMs, endMs, spanMs } = useMemo(
-    () =>
-      computeDevToolsTimeBounds({
-        items: allFlatItems,
-        windowStartMs: nominalStartMs,
-        windowEndMs: effectiveEndMs,
-        autoFit: followNow && windowMs <= 60 * 60 * 1000
-      }),
-    [allFlatItems, nominalStartMs, effectiveEndMs, followNow, windowMs]
+  const { bucketMs: overviewBucketMs, bucketCount: overviewBucketCount } = useMemo(
+    () => resolveOverviewBucketConfig(windowMs),
+    [windowMs]
   )
+  const { startMs, endMs, spanMs } = useMemo(() => {
+    const alignedEnd =
+      Math.floor(effectiveEndMs / overviewBucketMs) * overviewBucketMs + overviewBucketMs
+    const alignedSpan = overviewBucketCount * overviewBucketMs
+    return {
+      startMs: alignedEnd - alignedSpan,
+      endMs: alignedEnd,
+      spanMs: alignedSpan
+    }
+  }, [effectiveEndMs, overviewBucketMs, overviewBucketCount])
 
   const [selStart, selEnd] = brushRange
   const isZoomed = selStart > 0.005 || selEnd < 0.995
@@ -411,28 +632,25 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
     [startMs, spanMs]
   )
 
-  const packedOverviewSpans = useMemo(() => {
-    const flatSpans = allFlatItems.slice(0, 96).flatMap((item) =>
-      item.spans && item.spans.length > 0
-        ? item.spans.map((sp) => ({
-            id: sp.id,
-            startMs: sp.startMs,
-            endMs: sp.endMs,
-            badge: sp.badge ?? item.badge,
-            isDirect: sp.isDirect ?? item.isDirect
-          }))
-        : [
-            {
-              id: item.id,
-              startMs: item.startMs,
-              endMs: item.endMs,
-              badge: item.badge,
-              isDirect: item.isDirect
-            }
-          ]
-    )
-    return packDevToolsOverviewBands(flatSpans, spanMs, 34)
-  }, [allFlatItems, spanMs])
+  const concurrencySummary = useMemo(
+    () =>
+      buildOverviewConcurrencySeries({
+        items: allFlatItems,
+        startMs,
+        endMs,
+        bucketCount: overviewBucketCount
+      }),
+    [allFlatItems, startMs, endMs, overviewBucketCount]
+  )
+
+  const overviewScaleMax = Math.max(1, niceScaleCeiling(concurrencySummary.peakActive, 1))
+  const overviewPaths = useMemo(
+    () => buildOverviewBandPaths(concurrencySummary.buckets, overviewScaleMax),
+    [concurrencySummary.buckets, overviewScaleMax]
+  )
+
+  const timelineBarCount =
+    overviewWidth > 0 ? Math.max(24, Math.floor((overviewWidth + 2) / 8)) : overviewBucketCount
 
   const throughputSummary = useMemo(
     () =>
@@ -440,11 +658,13 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
         trendData,
         startMs,
         endMs,
-        bucketCount: 24,
+        bucketCount: timelineBarCount,
+        sourceBucketMs: overviewBucketMs,
         fallbackSpans: allFlatItems
       }),
-    [trendData, startMs, endMs, allFlatItems]
+    [trendData, startMs, endMs, timelineBarCount, overviewBucketMs, allFlatItems]
   )
+  const scaledThroughputMax = niceScaleCeiling(throughputSummary.maxBytes, 1024)
 
   const hoveredBucketIdx =
     hoverPct === null
@@ -455,6 +675,17 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
         )
   const hoveredBucket =
     hoveredBucketIdx !== null ? (throughputSummary.buckets[hoveredBucketIdx] ?? null) : null
+  const hoveredConcurrencyIdx =
+    hoverPct === null
+      ? null
+      : Math.min(
+          concurrencySummary.buckets.length - 1,
+          Math.max(0, Math.floor((hoverPct / 100) * concurrencySummary.buckets.length))
+        )
+  const hoveredConcurrency =
+    hoveredConcurrencyIdx !== null
+      ? (concurrencySummary.buckets[hoveredConcurrencyIdx] ?? null)
+      : null
 
   type TimelineRow =
     | {
@@ -643,7 +874,6 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
         onPointerUp={endOverviewDrag}
         onPointerCancel={endOverviewDrag}
         onDoubleClick={() => setBrushRange([0, 1])}
-        title="Drag to zoom a time range; double-click to reset"
         className="relative shrink-0 h-[33%] min-h-[176px] max-h-[300px] w-full overflow-hidden border-b border-divider bg-content1/25 cursor-crosshair touch-none"
       >
         {isZoomed && (
@@ -700,38 +930,66 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
             variant="underlay"
             className="flex h-full w-full items-stretch gap-0.5"
             buckets={throughputSummary.buckets}
-            maxBytes={throughputSummary.maxBytes}
+            maxBytes={scaledThroughputMax}
             hoveredIndex={hoveredBucketIdx}
           />
         </div>
 
-        {/* DevTools Greedy-Packed Band Spans */}
+        {/* High-Concurrency Stacked Active-Connections Curve + New-Connection Burst Ticks */}
         <div
+          data-testid="timeline-concurrency-chart"
           className="pointer-events-none absolute inset-x-0 top-[22px] bottom-[22px]"
           aria-hidden="true"
         >
-          {packedOverviewSpans.map((sp) => {
-            const routeMeta = getTimelineRouteMeta(sp.badge, sp.isDirect)
-            const pos = computePercentSpan({
-              itemStartMs: sp.startMs,
-              itemEndMs: sp.endMs,
-              viewStartMs: startMs,
-              viewEndMs: endMs,
-              minWidthPct: 1
-            })
-            if (!pos.visible) return null
-            return (
-              <span
-                key={`ov-${sp.id}`}
-                style={{
-                  left: `${pos.leftPct}%`,
-                  width: `${pos.widthPct}%`,
-                  top: sp.band * OVERVIEW_BAND_PITCH + 3
-                }}
-                className={`absolute h-[4px] rounded-[1px] ${routeMeta.overviewClass}`}
-              />
-            )
-          })}
+          {concurrencySummary.peakActive > 0 && (
+            <>
+              <svg
+                viewBox={`0 0 ${OVERVIEW_CHART_WIDTH} ${OVERVIEW_CHART_HEIGHT}`}
+                preserveAspectRatio="none"
+                className="block h-full w-full"
+              >
+                {overviewPaths.proxyArea && (
+                  <>
+                    <path d={overviewPaths.proxyArea} fill={ROUTE_COLORS.proxied.svgFill} />
+                    <path
+                      d={overviewPaths.proxyLine}
+                      fill="none"
+                      stroke={ROUTE_COLORS.proxied.svgStroke}
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </>
+                )}
+                {overviewPaths.hasDirect && (
+                  <>
+                    <path d={overviewPaths.directArea} fill={ROUTE_COLORS.direct.svgFill} />
+                    <path
+                      d={overviewPaths.directLine}
+                      fill="none"
+                      stroke={ROUTE_COLORS.direct.svgStroke}
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </>
+                )}
+                {overviewPaths.hasBlocked && (
+                  <>
+                    <path d={overviewPaths.blockedArea} fill={ROUTE_COLORS.blocked.svgFill} />
+                    <path
+                      d={overviewPaths.blockedLine}
+                      fill="none"
+                      stroke={ROUTE_COLORS.blocked.svgStroke}
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </>
+                )}
+              </svg>
+              <span className="absolute top-1 left-2 rounded bg-background/75 px-1.5 py-px font-mono text-2xs leading-none tabular-nums text-default-500">
+                {concurrencySummary.peakActive} peak
+              </span>
+            </>
+          )}
         </div>
 
         {hoverPct !== null && (
@@ -766,7 +1024,7 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
           onPointerCancel={isZoomed ? endOverviewDrag : undefined}
           className={`absolute top-0 bottom-[22px] ${
             isZoomed
-              ? 'cursor-grab active:cursor-grabbing border-x border-sky-500/80 bg-sky-500/[0.06]'
+              ? 'cursor-grab active:cursor-grabbing border-x border-foreground/45 bg-foreground/[0.06]'
               : 'pointer-events-none'
           }`}
         >
@@ -778,9 +1036,9 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
             className="pointer-events-auto absolute inset-y-0 -left-1.5 w-3 cursor-ew-resize flex items-start justify-center pt-5"
           >
             {isZoomed && (
-              <span className="h-3.5 w-2 rounded-[2px] border border-sky-500 bg-sky-500/90 flex items-center justify-center gap-px">
-                <span className="h-2 w-px bg-white" />
-                <span className="h-2 w-px bg-white" />
+              <span className="h-3.5 w-2 rounded-[2px] border border-foreground/60 bg-foreground/80 flex items-center justify-center gap-px">
+                <span className="h-2 w-px bg-background" />
+                <span className="h-2 w-px bg-background" />
               </span>
             )}
           </span>
@@ -792,21 +1050,27 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
             className="pointer-events-auto absolute inset-y-0 -right-1.5 w-3 cursor-ew-resize flex items-start justify-center pt-5"
           >
             {isZoomed && (
-              <span className="h-3.5 w-2 rounded-[2px] border border-sky-500 bg-sky-500/90 flex items-center justify-center gap-px">
-                <span className="h-2 w-px bg-white" />
-                <span className="h-2 w-px bg-white" />
+              <span className="h-3.5 w-2 rounded-[2px] border border-foreground/60 bg-foreground/80 flex items-center justify-center gap-px">
+                <span className="h-2 w-px bg-background" />
+                <span className="h-2 w-px bg-background" />
               </span>
             )}
           </span>
         </div>
 
-        {/* Throughput Legend / Hover Readout Strip (mirrors Home bar diagram footer) */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-[22px] items-center justify-between gap-2 border-t border-divider/35 bg-content1/45 px-2 font-mono text-2xs tabular-nums">
-          {hoveredBucket ? (
+        {/* Throughput & Concurrency Legend / Hover Readout Strip */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-[22px] items-center justify-between gap-2 border-t border-divider/35 bg-content1/45 px-2.5 font-mono text-2xs tabular-nums">
+          {hoveredBucket && hoveredConcurrency ? (
             <>
               <div className="flex min-w-0 items-center gap-2 truncate">
                 <span className="rounded bg-content2 px-1 py-px font-semibold text-foreground">
                   {formatAxisTick(hoveredBucket.ts, spanMs)}
+                </span>
+                <span className="text-foreground/85">
+                  {hoveredConcurrency.totalActive} active
+                  {hoveredConcurrency.startedCount > 0
+                    ? ` (+${hoveredConcurrency.startedCount})`
+                    : ''}
                 </span>
                 <span className="text-emerald-700 dark:text-emerald-400">
                   ↓ {calcTraffic(hoveredBucket.downBytes)}
@@ -815,8 +1079,22 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                   ↑ {calcTraffic(hoveredBucket.upBytes)}
                 </span>
               </div>
-              <span className="shrink-0 text-default-500">
-                Σ {calcTraffic(hoveredBucket.downBytes + hoveredBucket.upBytes)}
+              <span className="inline-flex shrink-0 items-center gap-1 text-default-400">
+                <span className={ROUTE_COLORS.proxied.textClass}>
+                  {hoveredConcurrency.proxyActive}P
+                </span>
+                <span>·</span>
+                <span className={ROUTE_COLORS.direct.textClass}>
+                  {hoveredConcurrency.directActive}D
+                </span>
+                {hoveredConcurrency.blockedActive > 0 && (
+                  <>
+                    <span>·</span>
+                    <span className={ROUTE_COLORS.blocked.textClass}>
+                      {hoveredConcurrency.blockedActive}B
+                    </span>
+                  </>
+                )}
               </span>
             </>
           ) : (
@@ -830,34 +1108,60 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                 </span>
               </div>
               <span className="shrink-0 text-default-500">
-                Peak {calcTraffic(throughputSummary.peakBytes)}
+                {concurrencySummary.peakActive > 0
+                  ? `${concurrencySummary.peakActive} active · Peak ${calcTraffic(throughputSummary.peakBytes)}`
+                  : `Peak ${calcTraffic(throughputSummary.peakBytes)}`}
               </span>
             </>
           )}
         </div>
       </div>
 
-      {/* 3. DevTools Structured Network Table */}
-      <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+      {/* 3. Unified Network Table (matching Proxies group & node rhythm) */}
+      <div className="@container flex flex-1 min-h-0 flex-col overflow-hidden">
         {/* Table Header */}
-        <div
-          style={{ height: ROW_HEIGHT }}
-          className="shrink-0 flex items-center border-b border-divider bg-content1/55 text-2xs font-medium text-default-500 divide-x divide-divider/45"
-        >
-          <div className="flex-1 min-w-[120px] px-2 truncate">Name</div>
-          <div className="w-[84px] sm:w-[108px] shrink-0 px-2 truncate">Route</div>
-          <div className="hidden md:flex w-[96px] shrink-0 px-2 truncate">App</div>
-          <div className="w-[78px] sm:w-[86px] shrink-0 px-2 text-right whitespace-nowrap">
+        <div className="relative h-7 shrink-0 flex items-center gap-2 px-2.5 border-b border-divider/60 bg-content1/50 text-2xs font-medium text-default-500">
+          <div className="flex-1 min-w-0 truncate">Name</div>
+          <div className="w-[96px] @[520px]:w-[120px] shrink-0 truncate">Route</div>
+          <div className="hidden @[680px]:block w-[104px] shrink-0 truncate">App</div>
+          <div className="w-[72px] @[520px]:w-[80px] shrink-0 text-right whitespace-nowrap">
             Size
           </div>
-          <div className="hidden sm:flex w-[56px] shrink-0 px-2 justify-end whitespace-nowrap">
+          <div className="hidden @[520px]:block w-[48px] shrink-0 text-right whitespace-nowrap">
             Time
           </div>
+          {isLoading && (
+            <div
+              className="loading-bar-track absolute inset-x-0 bottom-0"
+              role="status"
+              aria-label="Loading activity"
+            >
+              <div className="loading-bar-indeterminate" />
+            </div>
+          )}
         </div>
 
         {/* Table Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar divide-y divide-divider/35">
-          {visibleRows.length === 0 ? (
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+          {isLoading && visibleRows.length === 0 ? (
+            <div className="overflow-hidden" role="status" aria-label="Loading activity">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="flex h-[30px] items-center justify-between gap-3 border-b border-divider/35 px-2.5"
+                >
+                  <span
+                    className="skeleton-shimmer h-3 rounded"
+                    style={{ width: `${34 + ((idx * 17) % 30)}%` }}
+                  />
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="skeleton-shimmer h-4 w-16 rounded" />
+                    <span className="skeleton-shimmer h-3 w-12 rounded" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : visibleRows.length === 0 ? (
             <div className="py-12 px-4 text-center space-y-1.5">
               <div className="empty-state-title">No matching activity</div>
               <div className="empty-state-copy mx-auto max-w-[260px]">
@@ -865,116 +1169,161 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
               </div>
             </div>
           ) : (
-            visibleRows.map((row) => {
-              if (row.type === 'group') {
-                return (
-                  <button
-                    key={`grp-${row.key}`}
-                    type="button"
-                    onClick={() => toggleGroup(row.key)}
-                    style={{ height: ROW_HEIGHT }}
-                    title={`${row.label} (${row.count}) · ${calcTraffic(row.total)}`}
-                    className="w-full flex items-center text-left bg-content1/70 hover:bg-content2/60 transition-colors divide-x divide-divider/35"
-                  >
-                    <div className="flex-1 min-w-[120px] px-2 flex items-center gap-1 overflow-hidden">
-                      {row.collapsed ? (
-                        <LuChevronRight className="size-3 text-default-400 shrink-0" />
-                      ) : (
-                        <LuChevronDown className="size-3 text-default-400 shrink-0" />
-                      )}
-                      <span className="text-primary overflow-hidden whitespace-nowrap truncate font-semibold text-xs">
-                        {row.label}
-                      </span>
-                      <span className="text-2xs font-mono text-default-400 shrink-0">
-                        {row.count}
-                      </span>
-                    </div>
-                    <div className="w-[84px] sm:w-[108px] shrink-0 px-2 text-default-400 truncate">
-                      —
-                    </div>
-                    <div className="hidden md:flex w-[96px] shrink-0 px-2 text-default-400 truncate">
-                      —
-                    </div>
-                    <div className="w-[78px] sm:w-[86px] shrink-0 px-2 text-right font-mono text-2xs whitespace-nowrap text-default-600 tabular-nums">
-                      {calcTraffic(row.total)}
-                    </div>
-                    <div className="hidden sm:flex w-[56px] shrink-0 px-2 justify-end font-mono text-2xs whitespace-nowrap text-default-400">
-                      —
-                    </div>
-                  </button>
-                )
-              }
-
-              const { item } = row
-              const routeMeta = getTimelineRouteMeta(item.badge, item.isDirect)
-              const duration = formatDurationShort(
-                Math.max(0, (item.isActive ? nowMs : item.endMs) - item.startMs)
-              )
-              const isSelected = selectedRowId === item.id
-
-              return (
-                <div
-                  key={`row-${row.groupKey ?? 'root'}-${item.id}`}
-                  role="button"
-                  tabIndex={0}
-                  style={{ height: ROW_HEIGHT }}
-                  onClick={() => handleRowClick(item, undefined, 'details')}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      handleRowClick(item, undefined, 'details')
-                    }
-                  }}
-                  className={`w-full flex items-center text-left cursor-pointer transition-colors divide-x divide-divider/35 ${
-                    isSelected
-                      ? 'bg-primary/[0.12]'
-                      : 'odd:bg-background even:bg-content1/35 hover:bg-content2/60'
-                  }`}
-                >
-                  {/* Name Column */}
-                  <div
-                    title={`${item.title}${item.subtitle ? ` · ${item.subtitle}` : ''}`}
-                    className={`flex-1 min-w-[120px] px-2 flex items-center overflow-hidden ${
-                      row.grouped ? 'pl-4' : ''
-                    }`}
-                  >
-                    <span
-                      className={`truncate text-xs ${
-                        item.isActive === false ? 'text-default-500' : 'font-medium text-foreground'
+            (() => {
+              let itemStripeIndex = 0
+              return visibleRows.map((row) => {
+                if (row.type === 'group') {
+                  itemStripeIndex = 0
+                  const isExpanded = !row.collapsed && row.count > 0
+                  return (
+                    <button
+                      key={`grp-${row.key}`}
+                      type="button"
+                      aria-expanded={!row.collapsed}
+                      onClick={() => toggleGroup(row.key)}
+                      style={{ height: ROW_HEIGHT }}
+                      title={`${row.label} (${row.count}) · ${calcTraffic(row.total)}`}
+                      className={`w-full px-2.5 flex items-center justify-between gap-2 text-left border-b bg-content1/70 hover:bg-content2/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                        isExpanded ? 'border-divider/55' : 'border-divider/45'
                       }`}
                     >
-                      {item.title}
-                    </span>
-                  </div>
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                        {(() => {
+                          const rowFlagCode = resolveFlagCode(row.label)
+                          return (
+                            <>
+                              {rowFlagCode && (
+                                <span
+                                  className={`fi fi-${rowFlagCode} rounded-xs text-2xs shrink-0`}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="flag-emoji truncate text-xs font-semibold text-foreground">
+                                {rowFlagCode ? stripLeadingFlagEmoji(row.label) : row.label}
+                              </span>
+                            </>
+                          )
+                        })()}
+                        <span className="text-2xs font-mono tabular-nums text-default-400 shrink-0">
+                          {row.count}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <span className="metric-badge bg-content2 text-default-700 font-mono tabular-nums">
+                          {calcTraffic(row.total)}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex size-5 items-center justify-center rounded text-default-500"
+                        >
+                          <LuChevronDown
+                            className={`size-3.5 transition-transform duration-150 ease-[var(--ease-out)] ${
+                              !row.collapsed ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </span>
+                      </div>
+                    </button>
+                  )
+                }
 
-                  {/* Route Column */}
+                const stripeOdd = itemStripeIndex % 2 === 1
+                itemStripeIndex += 1
+
+                const { item } = row
+                const routeMeta = getTimelineRouteMeta(item.badge, item.isDirect)
+                const duration = formatDurationShort(
+                  Math.max(0, (item.isActive ? nowMs : item.endMs) - item.startMs)
+                )
+                const isSelected = selectedRowId === item.id
+
+                return (
                   <div
-                    title={item.badge || 'DIRECT'}
-                    className={`w-[84px] sm:w-[108px] shrink-0 px-2 truncate font-mono text-2xs ${routeMeta.textClass}`}
+                    key={`row-${row.groupKey ?? 'root'}-${item.id}`}
+                    role="button"
+                    tabIndex={0}
+                    style={{ height: ROW_HEIGHT }}
+                    onClick={() => handleRowClick(item, undefined, 'details')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        handleRowClick(item, undefined, 'details')
+                      }
+                    }}
+                    className={`w-full px-2.5 flex items-center gap-2 text-left cursor-pointer border-b border-divider/35 transition-[color,background-color] duration-150 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                      isSelected
+                        ? 'bg-primary/[0.10]'
+                        : stripeOdd
+                          ? 'bg-content1/35 hover:bg-content2/60'
+                          : 'bg-background hover:bg-content2/60'
+                    }`}
                   >
-                    {routeMeta.label}
-                  </div>
+                    {/* Name Column */}
+                    <div
+                      title={`${item.title}${item.subtitle ? ` · ${item.subtitle}` : ''}`}
+                      className={`flex-1 min-w-0 flex items-center overflow-hidden ${
+                        row.grouped ? 'pl-3' : ''
+                      }`}
+                    >
+                      <span
+                        className={`truncate text-xs tracking-tight ${
+                          item.isActive === false
+                            ? 'text-default-500'
+                            : 'font-medium text-foreground'
+                        }`}
+                      >
+                        {item.title}
+                      </span>
+                    </div>
 
-                  {/* App Column (md+) */}
-                  <div
-                    title={item.subtitle || 'System'}
-                    className="hidden md:flex w-[96px] shrink-0 px-2 truncate text-2xs text-default-500"
-                  >
-                    {item.subtitle || 'System'}
-                  </div>
+                    {/* Route Column */}
+                    <div
+                      title={item.badge || 'DIRECT'}
+                      className="w-[96px] @[520px]:w-[120px] shrink-0 flex items-center overflow-hidden"
+                    >
+                      {(() => {
+                        const routeFlagCode = resolveFlagCode(routeMeta.label)
+                        return (
+                          <span
+                            className={`metric-badge max-w-full font-mono flag-emoji ${routeMeta.badgeClass}`}
+                          >
+                            {routeFlagCode && (
+                              <span
+                                className={`fi fi-${routeFlagCode} rounded-xs text-[10px] shrink-0 mr-1`}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="truncate">
+                              {routeFlagCode
+                                ? stripLeadingFlagEmoji(routeMeta.label)
+                                : routeMeta.label}
+                            </span>
+                          </span>
+                        )
+                      })()}
+                    </div>
 
-                  {/* Size Column */}
-                  <div className="w-[78px] sm:w-[86px] shrink-0 px-2 text-right font-mono text-2xs whitespace-nowrap tabular-nums text-foreground/85">
-                    {calcTraffic(item.total)}
-                  </div>
+                    {/* App Column (@[680px]+) */}
+                    <div
+                      title={item.subtitle || 'System'}
+                      className="hidden @[680px]:block w-[104px] shrink-0 truncate text-2xs text-default-500"
+                    >
+                      {item.subtitle || 'System'}
+                    </div>
 
-                  {/* Time / Duration Column (sm+) */}
-                  <div className="hidden sm:flex w-[56px] shrink-0 px-2 justify-end font-mono text-2xs whitespace-nowrap tabular-nums text-default-500">
-                    {duration}
+                    {/* Size Column */}
+                    <div className="w-[72px] @[520px]:w-[80px] shrink-0 text-right font-mono text-2xs whitespace-nowrap tabular-nums text-foreground/85">
+                      {calcTraffic(item.total)}
+                    </div>
+
+                    {/* Time / Duration Column (@[520px]+) */}
+                    <div className="hidden @[520px]:block w-[48px] shrink-0 text-right font-mono text-2xs whitespace-nowrap tabular-nums text-default-500">
+                      {duration}
+                    </div>
                   </div>
-                </div>
-              )
-            })
+                )
+              })
+            })()
           )}
         </div>
       </div>

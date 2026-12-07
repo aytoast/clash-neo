@@ -7,7 +7,7 @@ import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-c
 import { grantTunPermissions, restartCore, setupFirewall } from '@renderer/utils/ipc'
 import { platform } from '@renderer/utils/init'
 import { ipCIDRValidator } from '@renderer/utils/validate'
-import React, { Key, useState } from 'react'
+import React, { Key, useEffect, useState } from 'react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { MdDeleteForever } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
@@ -24,6 +24,8 @@ const Tun: React.FC<TunProps> = ({ embedded = false }) => {
   const { autoSetDNS = true } = appConfig || {}
   const { tun } = controledMihomoConfig || {}
   const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [grantingAuth, setGrantingAuth] = useState(false)
   const {
     device = getDefaultMihomoTunDevice(platform),
     stack = DEFAULT_MIHOMO_TUN_CONFIG.stack,
@@ -39,6 +41,11 @@ const Tun: React.FC<TunProps> = ({ embedded = false }) => {
     'strict-route': strictRoute = false,
     mtu = DEFAULT_MIHOMO_TUN_CONFIG.mtu
   } = tun || {}
+  const [mtuInput, setMtuInput] = useState(String(mtu))
+
+  useEffect(() => {
+    setMtuInput(String(mtu))
+  }, [mtu])
   const [changed, setChanged] = useState(false)
   const [values, originSetValues] = useState({
     device,
@@ -97,13 +104,15 @@ const Tun: React.FC<TunProps> = ({ embedded = false }) => {
       // 全部合法：写入去空格、去空项后的列表
       tunPatch['route-exclude-address'] = normalizedRouteExcludeAddress
     }
+    setSaving(true)
     try {
       await patchControledMihomoConfig({ ...patch, tun: tunPatch })
       await restartCore()
+      setChanged(false)
     } catch (e) {
       showErrorSync(e, t('common.error.updateCoreConfigFailed'))
     } finally {
-      setChanged(false)
+      setSaving(false)
     }
   }
 
@@ -112,8 +121,12 @@ const Tun: React.FC<TunProps> = ({ embedded = false }) => {
       size="sm"
       className="app-nodrag"
       color="primary"
-      onPress={() =>
-        onSave({
+      isLoading={saving}
+      onPress={() => {
+        const parsedMtu = Number.parseInt(mtuInput, 10)
+        const clampedMtu = Number.isNaN(parsedMtu) ? 1500 : Math.min(Math.max(parsedMtu, 1), 65535)
+        setMtuInput(String(clampedMtu))
+        void onSave({
           tun: {
             device: values.device,
             stack: values.stack,
@@ -123,17 +136,19 @@ const Tun: React.FC<TunProps> = ({ embedded = false }) => {
             'dns-hijack': values.dnsHijack,
             'strict-route': values.strictRoute,
             'route-exclude-address': values.routeExcludeAddress,
-            mtu: values.mtu
+            mtu: clampedMtu
           }
         })
-      }
+      }}
     >
       {t('common.save')}
     </Button>
   ) : null
 
   const content = (
-    <div className={embedded ? 'w-full flex flex-col gap-4' : 'mobile-page flex flex-col gap-4'}>
+    <div
+      className={embedded ? 'w-full flex flex-col gap-2.5' : 'mobile-page flex flex-col gap-2.5'}
+    >
       {embedded && saveButton && (
         <div className="flex justify-end sticky top-0 z-10 bg-background/90 backdrop-blur-sm py-2 border-b border-divider/60">
           {saveButton}
@@ -168,13 +183,17 @@ const Tun: React.FC<TunProps> = ({ embedded = false }) => {
             <Button
               size="sm"
               color="primary"
+              isLoading={grantingAuth}
               onPress={async () => {
+                setGrantingAuth(true)
                 try {
                   await grantTunPermissions()
                   new Notification(t('tun.notifications.coreAuthSuccess'))
                   await restartCore()
                 } catch (e) {
                   showErrorSync(e, t('common.error.coreAuthFailed'))
+                } finally {
+                  setGrantingAuth(false)
                 }
               }}
             >
@@ -262,13 +281,18 @@ const Tun: React.FC<TunProps> = ({ embedded = false }) => {
             size="sm"
             type="number"
             className="w-25"
-            value={values.mtu.toString()}
+            value={mtuInput}
             min={1}
+            max={65535}
             onValueChange={(v) => {
-              setValues({
-                ...values,
-                mtu: Math.min(Math.max(parseInt(v) || 1500, 1), 65535)
-              })
+              setMtuInput(v)
+              setChanged(true)
+            }}
+            onBlur={() => {
+              const parsed = Number.parseInt(mtuInput, 10)
+              const clamped = Number.isNaN(parsed) ? 1500 : Math.min(Math.max(parsed, 1), 65535)
+              setMtuInput(String(clamped))
+              setValues({ ...values, mtu: clamped })
             }}
           />
         </SettingItem>

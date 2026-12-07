@@ -1,9 +1,11 @@
-import { LuArrowRight, LuEllipsis } from 'react-icons/lu'
+import { LuEllipsis } from 'react-icons/lu'
 import React, { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { mihomoRulesDisable } from '@renderer/utils/ipc'
 import { isReviewCurrentVersion } from '@renderer/review/version'
-import { Badge } from '../ui/badge'
+import { isGeoRuleType } from '../../utils/sources'
+import { getRouteColors } from '../../utils/route-colors'
+import InlineSpinner from '../base/inline-spinner'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,21 +14,11 @@ import {
   DropdownMenuTrigger
 } from '../ui/dropdown-menu'
 
-export type RuleOrigin = 'override' | 'source' | 'database' | 'fallback'
+export type RuleOrigin = 'override' | 'source' | 'fallback'
 
 export function getRuleOrigin(type: string, isLocalOverride = false): RuleOrigin {
   if (isLocalOverride) return 'override'
   const norm = type.replace(/[-_]/g, '').toUpperCase()
-  if (
-    norm === 'GEOIP' ||
-    norm === 'GEOSITE' ||
-    norm === 'MMDB' ||
-    norm === 'IPASN' ||
-    norm === 'SRCGEOIP' ||
-    norm === 'SRCIPASN'
-  ) {
-    return 'database'
-  }
   if (norm === 'MATCH') return 'fallback'
   return 'source'
 }
@@ -59,11 +51,6 @@ const ORIGIN_STYLES: Record<RuleOrigin, { key: string; fallback: string; classNa
     fallback: 'Source',
     className: 'text-default-500'
   },
-  database: {
-    key: 'rules.origin.database',
-    fallback: 'Database',
-    className: 'text-default-500'
-  },
   fallback: {
     key: 'rules.origin.fallback',
     fallback: 'Fallback',
@@ -76,6 +63,9 @@ interface RuleItemProps extends IMihomoRulesDetail {
   isOverride?: boolean
   originLabel?: string
   bordered?: boolean
+  striped?: boolean
+  grouped?: boolean
+  onInspect?: () => void
   onEdit?: () => void
   onDelete?: () => Promise<void>
 }
@@ -87,16 +77,20 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
     proxy,
     index: listIndex,
     extra,
+    onInspect,
     onEdit,
     onDelete,
     isOverride,
     originLabel,
-    bordered = true
+    bordered = true,
+    striped = false,
+    grouped = false
   } = props
   const { t } = useTranslation()
   const ruleIndex = props.index ?? listIndex
 
   const [isEnabled, setIsEnabled] = useState(!extra?.disabled)
+  const [toggling, setToggling] = useState(false)
 
   useEffect(() => {
     setIsEnabled(!extra?.disabled)
@@ -104,11 +98,14 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
 
   const handleToggle = async (v: boolean): Promise<void> => {
     setIsEnabled(v)
+    setToggling(true)
     try {
       await mihomoRulesDisable({ [ruleIndex]: !v })
     } catch (error) {
       console.error('Failed to toggle rule:', error)
       setIsEnabled(!v)
+    } finally {
+      setToggling(false)
     }
   }
 
@@ -116,26 +113,34 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
   const originStyle = ORIGIN_STYLES[origin]
   const dbLabel = getDatabaseOriginLabelKey(type)
   const resolvedOriginLabel =
-    origin === 'database'
-      ? t(dbLabel.key, dbLabel.fallback)
-      : origin === 'override'
-        ? t(originStyle.key, originStyle.fallback)
-        : origin === 'fallback'
-          ? originLabel
-            ? t('rules.origin.fallbackWithSource', {
-                source: originLabel,
-                defaultValue: `Fallback · ${originLabel}`
-              })
-            : t(originStyle.key, originStyle.fallback)
-          : originLabel || t(originStyle.key, originStyle.fallback)
+    origin === 'override'
+      ? t(originStyle.key, originStyle.fallback)
+      : origin === 'fallback'
+        ? originLabel
+          ? t('rules.origin.fallbackWithSource', {
+              source: originLabel,
+              defaultValue: `Fallback · ${originLabel}`
+            })
+          : t(originStyle.key, originStyle.fallback)
+        : originLabel ||
+          (isGeoRuleType(type)
+            ? t(dbLabel.key, dbLabel.fallback)
+            : t(originStyle.key, originStyle.fallback))
   const displayPayload = payload || '*'
-  const upperProxy = proxy.toUpperCase()
-  const targetBadgeVariant =
-    upperProxy === 'DIRECT'
-      ? 'success'
-      : upperProxy === 'REJECT' || upperProxy === 'REJECT-DROP'
-        ? 'destructive'
-        : 'secondary'
+  const routeBadgeClass = getRouteColors(proxy).badgeClass
+
+  const hitsLabel =
+    extra && extra.hitCount > 0
+      ? extra.hitCount === 1
+        ? t('rules.item.hit', {
+            count: extra.hitCount,
+            defaultValue: `${extra.hitCount.toLocaleString()} hit`
+          })
+        : t('rules.item.hits', {
+            count: extra.hitCount,
+            defaultValue: `${extra.hitCount.toLocaleString()} hits`
+          })
+      : null
 
   const hasMenuActions = Boolean(extra || onEdit || onDelete)
   const actionsMenu = hasMenuActions ? (
@@ -148,14 +153,20 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
         <DropdownMenuTrigger asChild>
           <button
             type="button"
+            disabled={toggling}
+            aria-busy={toggling}
             title={t('rules.item.actions', 'Rule actions')}
             aria-label={t('rules.item.actionsFor', {
               payload: displayPayload,
               defaultValue: `Rule actions for ${displayPayload}`
             })}
-            className="page-icon-button-quiet"
+            className="inline-flex size-5 items-center justify-center rounded text-default-500 transition-colors hover:bg-content2 hover:text-foreground disabled:opacity-70"
           >
-            <LuEllipsis className="size-4" />
+            {toggling ? (
+              <InlineSpinner className="size-3 text-default-500" />
+            ) : (
+              <LuEllipsis className="size-3.5" />
+            )}
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -218,68 +229,87 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
     )
   }
 
+  const rowClick = onInspect ?? onEdit
+
   return (
     <div
-      role={onEdit ? 'button' : undefined}
-      tabIndex={onEdit ? 0 : undefined}
-      onClick={onEdit}
+      role={rowClick ? 'button' : undefined}
+      tabIndex={rowClick ? 0 : undefined}
+      onClick={rowClick}
       onKeyDown={
-        onEdit
+        rowClick
           ? (e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                onEdit()
+                rowClick()
               }
             }
           : undefined
       }
-      className={`w-[calc(100%-2rem)] mx-4 my-1.5 rounded-xl ${bordered ? 'border border-divider/55' : ''} bg-content1 px-3 py-3 flex flex-col gap-1 transition-[background-color,opacity] duration-150 ease-[var(--ease-out)] hover:bg-content2/45 ${onEdit ? 'cursor-pointer' : ''} ${!isEnabled ? 'opacity-50' : ''}`}
+      className={`w-full h-[30px] ${bordered ? 'border-b border-divider/35' : ''} ${
+        striped ? 'bg-content1/35' : 'bg-background'
+      } hover:bg-content2/60 px-2.5 flex flex-row items-center gap-2 transition-[color,background-color,opacity] duration-150 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${rowClick ? 'cursor-pointer' : ''} ${!isEnabled ? 'opacity-50' : ''}`}
     >
-      {/* Line 1: Payload + Destination Tag + Three-dot Actions Menu */}
-      <div className="flex items-center justify-between gap-2 min-w-0">
+      {/* Rule / Primary Cell (always single line) */}
+      <div
+        className={`flex flex-1 min-w-0 h-full items-center gap-1.5 overflow-hidden ${
+          grouped ? 'pl-3' : ''
+        }`}
+      >
         <span
           title={displayPayload}
-          className="text-sm font-medium text-foreground flex-1 min-w-0 truncate select-text"
+          className="text-xs font-medium tracking-tight text-foreground min-w-0 truncate select-text"
         >
           {displayPayload}
         </span>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Badge size="sm" variant={targetBadgeVariant} className="max-w-[110px]" title={proxy}>
-            <LuArrowRight className="size-3 shrink-0 opacity-70" />
-            <span className="truncate">{proxy}</span>
-          </Badge>
-
-          {actionsMenu}
-        </div>
-      </div>
-
-      {/* Line 2: Quieter Secondary Metadata */}
-      <div className="flex items-center justify-between gap-2 min-w-0 whitespace-nowrap text-xs text-default-600">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-mono shrink-0">{type}</span>
-          <span aria-hidden="true" className="shrink-0">
-            ·
-          </span>
-          <span title={resolvedOriginLabel} className={`truncate min-w-0 ${originStyle.className}`}>
+        {origin === 'override' && (
+          <span className="meta-tag @[540px]:hidden shrink-0 bg-amber-500/12 text-amber-700 dark:text-amber-400 font-medium">
             {resolvedOriginLabel}
-          </span>
-        </div>
-
-        {extra && extra.hitCount > 0 && (
-          <span className="shrink-0 font-mono text-default-500 tabular-nums">
-            {extra.hitCount === 1
-              ? t('rules.item.hit', {
-                  count: extra.hitCount,
-                  defaultValue: `${extra.hitCount.toLocaleString()} hit`
-                })
-              : t('rules.item.hits', {
-                  count: extra.hitCount,
-                  defaultValue: `${extra.hitCount.toLocaleString()} hits`
-                })}
           </span>
         )}
       </div>
+
+      {/* Match Type (>= 760px) */}
+      <div
+        title={type}
+        className="hidden @[760px]:flex w-[112px] h-full shrink-0 items-center truncate font-mono text-2xs text-default-500"
+      >
+        <span className="truncate">{type}</span>
+      </div>
+
+      {/* Source (>= 540px) */}
+      <div
+        title={resolvedOriginLabel}
+        className="hidden @[540px]:flex w-[96px] @[760px]:w-[104px] h-full shrink-0 items-center overflow-hidden"
+      >
+        {origin === 'override' ? (
+          <span className="meta-tag max-w-full bg-amber-500/12 text-amber-700 dark:text-amber-400 font-medium">
+            <span className="truncate">{resolvedOriginLabel}</span>
+          </span>
+        ) : (
+          <span className={`truncate text-2xs ${originStyle.className}`}>
+            {resolvedOriginLabel}
+          </span>
+        )}
+      </div>
+
+      {/* Hit Count (>= 640px) */}
+      <div className="hidden @[640px]:flex w-[64px] h-full shrink-0 items-center justify-end font-mono text-2xs tabular-nums whitespace-nowrap text-default-500">
+        {hitsLabel ?? ''}
+      </div>
+
+      {/* Route Badge (always visible) */}
+      <div
+        title={proxy}
+        className="flex w-[92px] @[540px]:w-[116px] h-full shrink-0 items-center justify-end @[540px]:justify-start overflow-hidden"
+      >
+        <span className={`metric-badge max-w-full font-mono flag-emoji ${routeBadgeClass}`}>
+          <span className="truncate">{proxy}</span>
+        </span>
+      </div>
+
+      {/* Actions Menu (always visible) */}
+      <div className="flex w-6 h-full shrink-0 items-center justify-center">{actionsMenu}</div>
     </div>
   )
 }

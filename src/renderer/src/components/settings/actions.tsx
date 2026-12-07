@@ -30,6 +30,8 @@ const Actions: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
   const [restartingCore, setRestartingCore] = useState(false)
+  const [resettingConfig, setResettingConfig] = useState(false)
+  const [creatingHeap, setCreatingHeap] = useState(false)
 
   return (
     <>
@@ -46,9 +48,17 @@ const Actions: React.FC = () => {
           title={t('actions.reset.confirm.title')}
           content={t('actions.reset.confirm.content')}
           onCancel={() => setShowResetConfirm(false)}
-          onConfirm={() => {
-            resetAppConfig()
-            setShowResetConfirm(false)
+          onConfirm={async () => {
+            setResettingConfig(true)
+            try {
+              await resetAppConfig()
+              toast.success('Settings reset')
+              setShowResetConfirm(false)
+            } catch (e) {
+              toast.error(String(e))
+            } finally {
+              setResettingConfig(false)
+            }
           }}
         />
       )}
@@ -120,7 +130,7 @@ const Actions: React.FC = () => {
           }
           divider
         >
-          <Button size="sm" onPress={() => setShowResetConfirm(true)}>
+          <Button size="sm" isLoading={resettingConfig} onPress={() => setShowResetConfirm(true)}>
             {t('actions.reset.button')}
           </Button>
         </SettingItem>
@@ -135,7 +145,21 @@ const Actions: React.FC = () => {
           }
           divider
         >
-          <Button size="sm" onPress={createHeapSnapshot}>
+          <Button
+            size="sm"
+            isLoading={creatingHeap}
+            onPress={async () => {
+              setCreatingHeap(true)
+              try {
+                await createHeapSnapshot()
+                toast.success('Heap snapshot saved')
+              } catch (e) {
+                toast.error(String(e))
+              } finally {
+                setCreatingHeap(false)
+              }
+            }}
+          >
             {t('actions.heapSnapshot.button')}
           </Button>
         </SettingItem>

@@ -1,4 +1,5 @@
 import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
+import { useRules } from '@renderer/hooks/use-rules'
 import BasePage from '@renderer/components/base/base-page'
 import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
 import { InlineSearchButton } from '@renderer/components/base/inline-search-button'
@@ -17,13 +18,7 @@ import {
   type NotionSortRule
 } from '@renderer/components/base/notion-filter-helpers'
 import { DetailRow, DetailSection } from '@renderer/components/base/detail-sheet-rows'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle
-} from '@renderer/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/components/ui/dialog'
 import RuleEditorModal from '@renderer/components/rules/rule-editor-modal'
 import {
   buildBulkCloseModalCopy,
@@ -45,6 +40,7 @@ import { toast } from '@renderer/components/base/toast'
 import { formatTraffic } from '@renderer/utils/format'
 import { mihomoCloseAllConnections, mihomoCloseConnection } from '@renderer/utils/ipc'
 import { cleanNodeName } from '@renderer/utils/clean-nodes'
+import { getRouteColors } from '@renderer/utils/route-colors'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@heroui/react'
 import { Badge } from '@renderer/components/ui/badge'
@@ -58,12 +54,10 @@ import ConnectionTimeline, {
 } from '@renderer/components/connections/connection-timeline'
 import { CgClose, CgTrash } from 'react-icons/cg'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { HiSortAscending, HiSortDescending } from 'react-icons/hi'
 import { HiOutlineAdjustmentsHorizontal } from 'react-icons/hi2'
 import {
   LuActivity,
   LuAppWindow,
-  LuCheck,
   LuChevronLeft,
   LuChevronRight,
   LuGlobe,
@@ -376,6 +370,7 @@ const Connections: React.FC<ConnectionsProps> = ({
     { timestamp: number; upload: number; download: number }[]
   >([])
   const [historySessions, setHistorySessions] = useState<TrafficUsageTimelineSession[]>([])
+  const [loadingOverview, setLoadingOverview] = useState(true)
   const [groupBy, setGroupBy] = useState<'none' | 'app' | 'domain' | 'provider' | 'node'>('none')
   const isHistoryMode = timeWindow !== '1h'
   const pinnedOverviewEnd = followNow ? null : timelineAnchor
@@ -391,23 +386,26 @@ const Connections: React.FC<ConnectionsProps> = ({
 
   useEffect(() => {
     let cancelled = false
-    const loadOverview = async (): Promise<void> => {
-      const end = pinnedOverviewEnd ?? Date.now()
-      const start = end - WINDOW_MS_MAP[timeWindow]
-      const overview = await getTrafficOverview('process', start, end, BUCKET_MS_MAP[timeWindow])
-      if (cancelled) return
-      setTrendData(overview.trend)
-      if (timeWindow !== '1h') {
+    const loadOverview = async (isInitial: boolean): Promise<void> => {
+      if (isInitial) setLoadingOverview(true)
+      try {
+        const end = pinnedOverviewEnd ?? Date.now()
+        const start = end - WINDOW_MS_MAP[timeWindow]
+        const overview = await getTrafficOverview('process', start, end, BUCKET_MS_MAP[timeWindow])
+        if (cancelled) return
+        setTrendData(overview.trend)
         setHistorySessions(overview.sessions ?? [])
+      } finally {
+        if (!cancelled && isInitial) setLoadingOverview(false)
       }
     }
-    void loadOverview()
+    void loadOverview(true)
     if (pinnedOverviewEnd !== null) {
       return () => {
         cancelled = true
       }
     }
-    const timer = setInterval(() => void loadOverview(), 5000)
+    const timer = setInterval(() => void loadOverview(false), 5000)
     return () => {
       cancelled = true
       clearInterval(timer)
@@ -423,6 +421,7 @@ const Connections: React.FC<ConnectionsProps> = ({
   }, [qWindow, defaultWindow])
   const [filter, setFilter] = useState(() => localStorage.getItem(CONNECTIONS_FILTER_KEY) || '')
   const { appConfig, patchAppConfig } = useAppConfig()
+  const { mutate: mutateRules } = useRules()
   const { nameProviders: proxyProvidersMap } = useProfileProxies()
   const appConfigValues: Partial<IAppConfig> = appConfig ?? {}
   const { connectionDirection = 'desc', connectionOrderBy = 'time' } = appConfigValues
@@ -746,6 +745,7 @@ const Connections: React.FC<ConnectionsProps> = ({
           healthFilter,
           filter
         },
+        hasActiveNotionFilters: notionFilters.some(isNotionRuleActive),
         isPaused,
         followNow,
         windowStartMs: windowEndMs - WINDOW_MS_MAP[timeWindow],
@@ -763,6 +763,7 @@ const Connections: React.FC<ConnectionsProps> = ({
       selectedApp,
       healthFilter,
       filter,
+      notionFilters,
       isPaused,
       followNow,
       timelineAnchor,
@@ -906,13 +907,97 @@ const Connections: React.FC<ConnectionsProps> = ({
 
   const merged1hItems = useMemo((): TimelineItem[] | undefined => {
     if (timeWindow !== '1h') return undefined
-    return mergeConnectionsIntoTimelineItems(
+    const effectiveEnd = followNow ? liveNowMs : timelineAnchor
+    const liveItems = mergeConnectionsIntoTimelineItems(
       filteredConnections,
-      Date.now(),
+      effectiveEnd,
       WINDOW_MS_MAP[timeWindow],
       followNow ? undefined : timelineAnchor
     )
-  }, [timeWindow, filteredConnections, followNow, timelineAnchor])
+    if (statusFilter === 'active' || historySessions.length === 0) {
+      return liveItems
+    }
+    const rawHistItems = filterAndSortHistorySessions({
+      sessions: historySessions,
+      proxyProvidersMap,
+      routeFilter,
+      selectedProvider,
+      selectedDomain,
+      selectedApp,
+      query: filter,
+      sortBy: (localSortBy ?? connectionOrderBy) as ActivitySortKey,
+      direction: connectionDirection
+    })
+    const histItems = notionFilters.some(isNotionRuleActive)
+      ? (() => {
+          const kindMap = new Map<string, NotionPropertyKind>([
+            ['host', 'text'],
+            ['route', 'select'],
+            ['status', 'select'],
+            ['provider', 'select'],
+            ['domain', 'select'],
+            ['app', 'select']
+          ])
+          return rawHistItems.filter((item) =>
+            matchesAllNotionRules(item, notionFilters, kindMap, (entry, propId) => {
+              switch (propId) {
+                case 'host':
+                  return entry.title
+                case 'route':
+                  return entry.isDirect ? 'direct' : 'proxied'
+                case 'status':
+                  return entry.isActive ? 'active' : 'closed'
+                case 'provider':
+                  return getOutboundProviders(entry.badge, proxyProvidersMap)
+                case 'domain':
+                  return getBaseDomainFromHost(entry.title)
+                case 'app':
+                  return entry.subtitle || 'System'
+                default:
+                  return ''
+              }
+            })
+          )
+        })()
+      : rawHistItems
+    const liveByKey = new Map<string, TimelineItem>()
+    for (const item of liveItems) {
+      liveByKey.set(`${item.title.toLowerCase()}::${(item.subtitle ?? '').toLowerCase()}`, item)
+    }
+    const extraHist: TimelineItem[] = []
+    for (const h of histItems) {
+      const key = `${h.title.toLowerCase()}::${(h.subtitle ?? '').toLowerCase()}`
+      const existing = liveByKey.get(key)
+      if (!existing) {
+        extraHist.push(h)
+        continue
+      }
+      const earlierSpans = (h.spans ?? []).filter((sp) => sp.endMs <= existing.startMs)
+      if (earlierSpans.length > 0) {
+        existing.spans = [...earlierSpans, ...(existing.spans ?? [])]
+        existing.startMs = Math.min(existing.startMs, ...earlierSpans.map((sp) => sp.startMs))
+      }
+    }
+    return extraHist.length > 0 ? [...liveItems, ...extraHist] : liveItems
+  }, [
+    timeWindow,
+    filteredConnections,
+    liveNowMs,
+    followNow,
+    timelineAnchor,
+    statusFilter,
+    historySessions,
+    proxyProvidersMap,
+    routeFilter,
+    selectedProvider,
+    selectedDomain,
+    selectedApp,
+    filter,
+    notionFilters,
+    localSortBy,
+    connectionOrderBy,
+    connectionDirection
+  ])
 
   const historyItems = useMemo((): TimelineItem[] | undefined => {
     if (!isHistoryMode) return undefined
@@ -970,72 +1055,32 @@ const Connections: React.FC<ConnectionsProps> = ({
 
   const timelineGroups = useMemo((): TimelineGroup[] | undefined => {
     if (groupBy === 'none') return undefined
-    if (isHistoryMode) {
-      if (!historyItems) return undefined
-      const map = new Map<string, TimelineItem[]>()
-      for (const item of historyItems) {
-        let keys: string[]
-        if (groupBy === 'app') {
-          keys = [item.subtitle || 'Unknown']
-        } else if (groupBy === 'domain') {
-          keys = [getBaseDomainFromHost(item.title) || 'Unknown']
-        } else if (groupBy === 'provider') {
-          keys = getOutboundProviders(item.badge, proxyProvidersMap)
-        } else {
-          keys = [item.badge ? cleanNodeName(item.badge) : 'DIRECT']
-        }
-        for (const key of keys) {
-          const list = map.get(key)
-          if (list) list.push(item)
-          else map.set(key, [item])
-        }
-      }
-      return Array.from(map.entries()).map(([label, items]) => ({
-        key: label,
-        label,
-        items
-      }))
-    }
-    const nowMs = Date.now()
-    const map = new Map<string, IMihomoConnectionDetail[]>()
-    for (const conn of filteredConnections) {
+    const sourceItems = isHistoryMode ? historyItems : merged1hItems
+    if (!sourceItems) return undefined
+    const map = new Map<string, TimelineItem[]>()
+    for (const item of sourceItems) {
       let keys: string[]
       if (groupBy === 'app') {
-        keys = [conn.metadata.process?.replace(/\.exe$/, '') || conn.metadata.sourceIP || 'Unknown']
+        keys = [item.subtitle || 'Unknown']
       } else if (groupBy === 'domain') {
-        keys = [getBaseDomain(conn) || 'Unknown']
+        keys = [getBaseDomainFromHost(item.title) || 'Unknown']
       } else if (groupBy === 'provider') {
-        keys = getConnectionProviders(conn)
+        keys = getOutboundProviders(item.badge, proxyProvidersMap)
       } else {
-        keys = [conn.chains[0] ? cleanNodeName(conn.chains[0]) : 'DIRECT']
+        keys = [item.badge ? cleanNodeName(item.badge) : 'DIRECT']
       }
-      for (const k of keys) {
-        const list = map.get(k)
-        if (list) list.push(conn)
-        else map.set(k, [conn])
+      for (const key of keys) {
+        const list = map.get(key)
+        if (list) list.push(item)
+        else map.set(key, [item])
       }
     }
-    return Array.from(map.entries()).map(([label, conns]) => ({
+    return Array.from(map.entries()).map(([label, groupItems]) => ({
       key: label,
       label,
-      items: mergeConnectionsIntoTimelineItems(
-        conns,
-        nowMs,
-        WINDOW_MS_MAP[timeWindow],
-        followNow ? undefined : timelineAnchor
-      )
+      items: groupItems
     }))
-  }, [
-    timeWindow,
-    isHistoryMode,
-    groupBy,
-    historyItems,
-    filteredConnections,
-    getConnectionProviders,
-    proxyProvidersMap,
-    followNow,
-    timelineAnchor
-  ])
+  }, [isHistoryMode, groupBy, historyItems, merged1hItems, proxyProvidersMap])
 
   const notionFilterProperties = useMemo<NotionFilterPropertyDef[]>(() => {
     const scopedProviderOptions = historyFilterStats
@@ -1176,11 +1221,6 @@ const Connections: React.FC<ConnectionsProps> = ({
     isHistoryMode
   )
 
-  const currentSortLabel = useMemo(
-    () => sortProperties.find((p) => p.key === activeSortKey)?.label ?? t('connections.time'),
-    [sortProperties, activeSortKey, t]
-  )
-
   const groupProperties = useMemo(
     () =>
       [
@@ -1239,6 +1279,27 @@ const Connections: React.FC<ConnectionsProps> = ({
 
   const headerControls = (
     <div className="page-toolbar app-nodrag">
+      {timeWindow === '1h' && isPaused && (
+        <button
+          type="button"
+          onClick={togglePause}
+          title={t('connections.resume')}
+          aria-label={t('connections.resume')}
+          className="h-7 px-2 rounded-full border border-amber-500/35 bg-amber-500/12 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition-colors inline-flex items-center gap-1 shrink-0"
+        >
+          <IoMdPause className="size-3" />
+          <span>Paused</span>
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setIsSettingsOpen(true)}
+        title="Time Frame"
+        aria-label={`Time Frame: ${timeWindow}`}
+        className="h-7 px-2 rounded-full border border-divider/60 bg-content1/80 text-[11px] font-medium text-default-600 hover:text-foreground hover:bg-default-100/70 transition-colors shrink-0"
+      >
+        {timeWindow}
+      </button>
       <InlineSearchButton
         open={searchOpen}
         onOpenChange={setSearchOpen}
@@ -1372,66 +1433,6 @@ const Connections: React.FC<ConnectionsProps> = ({
                     </button>
                   )
                 })}
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-2 border-t border-divider/60">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-2xs font-medium text-default-500">Sort</span>
-                <span className="text-2xs text-default-400">{currentSortLabel}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                {sortProperties.map((prop) => {
-                  const selectedSort = activeSortKey === prop.key
-                  return (
-                    <button
-                      key={prop.key}
-                      type="button"
-                      onClick={() => {
-                        if (prop.isLocal) {
-                          setLocalSortBy(prop.key)
-                        } else {
-                          setLocalSortBy(null)
-                          patchAppConfig({ connectionOrderBy: prop.key })
-                        }
-                      }}
-                      className={`flex items-center justify-between px-2 py-1.5 rounded-md text-xs transition-colors ${
-                        selectedSort
-                          ? 'bg-primary/10 text-primary font-medium'
-                          : 'hover:bg-default-100 text-foreground'
-                      }`}
-                    >
-                      <span className="truncate">{prop.label}</span>
-                      {selectedSort && <LuCheck className="text-xs text-primary shrink-0 ml-1" />}
-                    </button>
-                  )
-                })}
-              </div>
-              <div className="pt-1 flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => patchAppConfig({ connectionDirection: 'asc' })}
-                  className={`flex-1 flex items-center justify-center gap-1 py-1 rounded transition-colors ${
-                    connectionDirection === 'asc'
-                      ? 'bg-primary/10 text-primary font-medium'
-                      : 'text-default-500 hover:bg-default-100'
-                  }`}
-                >
-                  <HiSortAscending className="text-sm" />
-                  <span>Ascending</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => patchAppConfig({ connectionDirection: 'desc' })}
-                  className={`flex-1 flex items-center justify-center gap-1 py-1 rounded transition-colors ${
-                    connectionDirection === 'desc'
-                      ? 'bg-primary/10 text-primary font-medium'
-                      : 'text-default-500 hover:bg-default-100'
-                  }`}
-                >
-                  <HiSortDescending className="text-sm" />
-                  <span>Descending</span>
-                </button>
               </div>
             </div>
 
@@ -1669,7 +1670,10 @@ const Connections: React.FC<ConnectionsProps> = ({
           initialValue={ruleEditorDraft.ruleValue}
           data={ruleEditorDraft.data}
           onClose={() => setRuleEditorDraft(null)}
-          onSaved={() => undefined}
+          onSaved={() => {
+            toast.success('Rule saved')
+            mutateRules()
+          }}
         />
       )}
 
@@ -1687,16 +1691,6 @@ const Connections: React.FC<ConnectionsProps> = ({
             <DialogTitle className="flex items-center gap-2 min-w-0 pr-6 flag-emoji">
               <span className="truncate">{sheetInspect?.item.title || ''}</span>
             </DialogTitle>
-            {sheetInspect && (
-              <DialogDescription className="truncate font-mono">
-                {sheetInspect.item.subtitle || 'System'} ·{' '}
-                {formatInspectTimestamp(sheetInspect.item.startMs)} →{' '}
-                {sheetInspect.item.isActive
-                  ? 'Now'
-                  : formatInspectTimestamp(sheetInspect.item.endMs)}{' '}
-                · {formatTraffic(sheetInspect.item.total)}
-              </DialogDescription>
-            )}
           </DialogHeader>
 
           {sheetInspect && inspectedConnection ? (
@@ -1727,7 +1721,10 @@ const Connections: React.FC<ConnectionsProps> = ({
                   action={
                     <Badge
                       size="sm"
-                      variant={sheetInspect.item.isDirect ? 'success' : 'secondary'}
+                      variant={
+                        getRouteColors(sheetInspect.item.badge, sheetInspect.item.isDirect)
+                          .badgeVariant
+                      }
                       className="max-w-[160px] font-mono"
                     >
                       <span className="truncate">
@@ -1751,8 +1748,9 @@ const Connections: React.FC<ConnectionsProps> = ({
                   <DetailRow label="Total Traffic" value={formatTraffic(sheetInspect.item.total)} />
                 </DetailSection>
                 <p className="text-2xs text-muted-foreground">
-                  Aggregated historical session from {timeWindow} traffic log. Switch to 1h live
-                  window to inspect or close active sockets.
+                  {timeWindow === '1h'
+                    ? 'Aggregated closed session from recent 1h traffic log.'
+                    : `Aggregated historical session from ${timeWindow} traffic log. Switch to 1h live window to inspect or close active sockets.`}
                 </p>
               </>
             )
@@ -1777,6 +1775,7 @@ const Connections: React.FC<ConnectionsProps> = ({
           items={timeWindow === '1h' ? merged1hItems : historyItems}
           groups={timelineGroups}
           trendData={trendData}
+          isLoading={loadingOverview}
           windowMs={WINDOW_MS_MAP[timeWindow]}
           timeWindow={timeWindow}
           onChangeTimeWindow={setTimeWindow}

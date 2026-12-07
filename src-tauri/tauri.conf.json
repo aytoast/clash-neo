@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Clash Neo",
+  "version": "2.1.0",
+  "identifier": "party.mihomo.app",
+  "build": {
+    "beforeBuildCommand": "pnpm run build:web:tauri",
+    "beforeDevCommand": "pnpm exec vite --host 127.0.0.1 --port 5173",
+    "devUrl": "http://127.0.0.1:5173",
+    "frontendDist": "../dist-tauri-web"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Clash Neo",
+        "width": 980,
+        "height": 700,
+        "minWidth": 375,
+        "minHeight": 540,
+        "resizable": true,
+        "decorations": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["../build/icon.ico", "../build/icon.png"],
+    "resources": {
+      "../extra/sidecar/mihomo.exe": "sidecar/mihomo.exe",
+      "../extra/files/geoip.metadb": "files/geoip.metadb",
+      "../extra/files/geosite.dat": "files/geosite.dat"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    }
+  }
+}

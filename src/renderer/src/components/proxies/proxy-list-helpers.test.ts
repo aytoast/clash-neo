@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveProxiesEmptyState } from './proxy-list-helpers'
+import { hasRenderableGroupMembers, resolveProxiesEmptyState } from './proxy-list-helpers'
 
 describe('resolveProxiesEmptyState', () => {
   it('returns no-sources state when no profiles exist', () => {
@@ -64,5 +64,42 @@ describe('resolveProxiesEmptyState', () => {
         visibleRowCounts: [0, 2]
       })
     ).toBeNull()
+  })
+})
+
+describe('hasRenderableGroupMembers', () => {
+  it('excludes groups whose only entries are info banners or empty nested groups', () => {
+    const otherGroup = {
+      name: 'Other',
+      all: [{ name: '导航页：www.可乐云.net' }]
+    } as Pick<IMihomoMixedGroup, 'name' | 'all'>
+    const wrapperOnlyEmpty = {
+      name: 'EmptyWrapper',
+      all: [{ name: 'Other' }]
+    } as Pick<IMihomoMixedGroup, 'name' | 'all'>
+    const hkGroup = {
+      name: 'HK',
+      all: [{ name: '导航页：www.可乐云.net' }, { name: '🇭🇰 香港A[BGP]' }]
+    } as Pick<IMihomoMixedGroup, 'name' | 'all'>
+    const cyclicA = { name: 'CycleA', all: [{ name: 'CycleB' }] } as Pick<
+      IMihomoMixedGroup,
+      'name' | 'all'
+    >
+    const cyclicB = { name: 'CycleB', all: [{ name: 'CycleA' }] } as Pick<
+      IMihomoMixedGroup,
+      'name' | 'all'
+    >
+    const map = new Map([
+      ['Other', otherGroup],
+      ['EmptyWrapper', wrapperOnlyEmpty],
+      ['HK', hkGroup],
+      ['CycleA', cyclicA],
+      ['CycleB', cyclicB]
+    ])
+
+    expect(hasRenderableGroupMembers(otherGroup, map)).toBe(false)
+    expect(hasRenderableGroupMembers(wrapperOnlyEmpty, map)).toBe(false)
+    expect(hasRenderableGroupMembers(cyclicA, map)).toBe(false)
+    expect(hasRenderableGroupMembers(hkGroup, map)).toBe(true)
   })
 })

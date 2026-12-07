@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatGroupSelectionLabel } from './egress'
+import { formatGroupSelectionLabel, shouldUseDashboardEgress } from './egress'
 
 function makeGroup(name: string, type: MihomoGroupType, now: string): IMihomoMixedGroup {
   return {
@@ -71,5 +71,13 @@ describe('formatGroupSelectionLabel', () => {
       'SG · Blocked'
     )
     expect(formatGroupSelectionLabel(groups, groupMap, emptyAuto)).toBeNull()
+  })
+
+  it('ignores local CN or disconnected egress geo when a non-CN node is selected', () => {
+    expect(shouldUseDashboardEgress({ countryCode: 'CN' }, 'SG', false)).toBe(false)
+    expect(shouldUseDashboardEgress({ countryCode: 'CN' }, 'SG', true)).toBe(false)
+    expect(shouldUseDashboardEgress({ countryCode: 'SG' }, 'SG', true)).toBe(true)
+    expect(shouldUseDashboardEgress({ countryCode: 'SG' }, 'SG', false)).toBe(false)
+    expect(shouldUseDashboardEgress({ countryCode: 'CN' }, 'DIRECT', true)).toBe(false)
   })
 })

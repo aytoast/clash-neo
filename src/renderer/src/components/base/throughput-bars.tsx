@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 export interface ThroughputBarBucket {
   ts: number
@@ -19,9 +19,10 @@ export function buildThroughputHistogram(params: {
   startMs: number
   endMs: number
   bucketCount?: number
+  sourceBucketMs?: number
   fallbackSpans?: readonly { startMs: number; endMs: number; total: number }[]
 }): ThroughputHistogramSummary {
-  const { trendData, startMs, endMs, bucketCount = 24, fallbackSpans } = params
+  const { trendData, startMs, endMs, bucketCount = 24, sourceBucketMs, fallbackSpans } = params
   const spanMs = Math.max(1, endMs - startMs)
   const stepMs = spanMs / bucketCount
 
@@ -33,14 +34,39 @@ export function buildThroughputHistogram(params: {
 
   let hasTrendTraffic = false
   for (const pt of trendData) {
+    const down = Math.max(0, pt.download || 0)
+    const up = Math.max(0, pt.upload || 0)
+    if (down === 0 && up === 0) continue
+
+    if (sourceBucketMs && sourceBucketMs > stepMs) {
+      const ptStart = pt.timestamp
+      const ptEnd = pt.timestamp + sourceBucketMs
+      if (ptEnd < startMs || ptStart > endMs) continue
+      const clampedStart = Math.max(startMs, ptStart)
+      const clampedEnd = Math.min(endMs - 1, Math.max(clampedStart, ptEnd - 1))
+      const firstIdx = Math.min(
+        bucketCount - 1,
+        Math.max(0, Math.floor(((clampedStart - startMs) / spanMs) * bucketCount))
+      )
+      const lastIdx = Math.min(
+        bucketCount - 1,
+        Math.max(firstIdx, Math.floor(((clampedEnd - startMs) / spanMs) * bucketCount))
+      )
+      const sliceCount = lastIdx - firstIdx + 1
+      hasTrendTraffic = true
+      for (let i = firstIdx; i <= lastIdx; i++) {
+        buckets[i].downBytes += down / sliceCount
+        buckets[i].upBytes += up / sliceCount
+      }
+      continue
+    }
+
     if (pt.timestamp < startMs || pt.timestamp > endMs) continue
     const idx = Math.min(
       bucketCount - 1,
       Math.max(0, Math.floor(((pt.timestamp - startMs) / spanMs) * bucketCount))
     )
-    const down = Math.max(0, pt.download || 0)
-    const up = Math.max(0, pt.upload || 0)
-    if (down > 0 || up > 0) hasTrendTraffic = true
+    hasTrendTraffic = true
     buckets[idx].downBytes += down
     buckets[idx].upBytes += up
   }
@@ -88,6 +114,16 @@ export function buildThroughputHistogram(params: {
   }
 }
 
+export function niceScaleCeiling(peak: number, floor: number = 1024): number {
+  if (peak <= floor) return floor
+  const safe = peak
+  const exp = Math.pow(10, Math.floor(Math.log10(safe)))
+  const norm = safe / exp
+  const steps = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
+  const step = steps.find((s) => s >= norm) ?? 10
+  return step * exp
+}
+
 export function computeSplitBarHeights(
   downBytes: number,
   upBytes: number,
@@ -131,14 +167,40 @@ export const ThroughputBarStrip: React.FC<ThroughputBarStripProps> = ({
   getBucketAriaLabel
 }) => {
   const isUnderlay = variant === 'underlay'
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [containerWidth, setContainerWidth] = useState(0)
+
+  useEffect(() => {
+    if (isUnderlay || typeof ResizeObserver === 'undefined') return
+    const el = containerRef.current
+    if (!el) return
+    const update = (): void => setContainerWidth(el.clientWidth)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isUnderlay])
+
+  const TARGET_BAR_PITCH_PX = 8
+  const visibleCount =
+    !isUnderlay && containerWidth > 0
+      ? Math.max(
+          12,
+          Math.min(buckets.length, Math.floor((containerWidth + 2) / TARGET_BAR_PITCH_PX))
+        )
+      : buckets.length
+  const sliceOffset = buckets.length - visibleCount
+  const visibleBuckets = sliceOffset > 0 ? buckets.slice(sliceOffset) : buckets
 
   return (
     <div
+      ref={containerRef}
       className={className}
       aria-label={ariaLabel}
       onMouseLeave={onHoverIndex ? () => onHoverIndex(null) : undefined}
     >
-      {buckets.map((bucket, idx) => {
+      {visibleBuckets.map((bucket, localIdx) => {
+        const idx = sliceOffset + localIdx
         const { downPct, upPct, touchesMiddle } = computeSplitBarHeights(
           bucket.downBytes,
           bucket.upBytes,
@@ -149,7 +211,7 @@ export const ThroughputBarStrip: React.FC<ThroughputBarStripProps> = ({
 
         const slotClass = isUnderlay
           ? `flex h-full flex-1 flex-col justify-between overflow-hidden rounded-[3px] transition-colors duration-150 ${
-              isHovered ? 'bg-content3/40' : 'bg-content2/25'
+              isHovered ? 'bg-content3/30' : 'bg-transparent'
             }`
           : `flex h-full flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[4px] transition-[opacity,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
               isHovered
@@ -196,7 +258,7 @@ export const ThroughputBarStrip: React.FC<ThroughputBarStripProps> = ({
             : {}
 
         return (
-          <div key={`${bucket.ts}-${idx}`} className={slotClass} {...interactiveProps}>
+          <div key={bucket.ts} className={slotClass} {...interactiveProps}>
             {downPct > 0 ? (
               <div
                 className={`w-full shrink-0 transition-[height,background-color] duration-200 ease-out ${downBarClass} ${
@@ -214,14 +276,10 @@ export const ThroughputBarStrip: React.FC<ThroughputBarStripProps> = ({
                 }`}
                 style={{ height: `${upPct}%` }}
               />
-            ) : downPct > 0 ? (
+            ) : downPct > 0 || isUnderlay ? (
               <span aria-hidden="true" />
             ) : (
-              <div
-                className={`h-[2px] w-full ${
-                  isUnderlay ? 'rounded-[1px] bg-divider/35' : 'rounded-full bg-divider/50'
-                }`}
-              />
+              <div className="h-[2px] w-full rounded-full bg-divider/50" />
             )}
           </div>
         )

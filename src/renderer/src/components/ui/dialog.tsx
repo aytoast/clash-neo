@@ -49,12 +49,15 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86vh] w-full flex-col gap-3 overflow-y-auto custom-scrollbar rounded-t-[20px] rounded-b-none border-t border-divider/45 bg-content1 px-4 pt-0 pb-5 text-foreground outline-none ui-dialog-motion',
+          'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[86vh] w-full flex-col gap-3 overflow-y-auto custom-scrollbar rounded-t-[20px] rounded-b-none border-t border-divider/45 bg-content1 px-4 pt-0 pb-5 text-foreground outline-none ui-dialog-motion min-[440px]:inset-auto min-[440px]:top-1/2 min-[440px]:left-1/2 min-[440px]:w-[calc(100%-2rem)] min-[440px]:-translate-x-1/2 min-[440px]:-translate-y-1/2 min-[440px]:rounded-2xl min-[440px]:border min-[440px]:border-divider/60 min-[440px]:pt-4',
           className
         )}
         {...props}
       >
-        <div className="flex shrink-0 items-center justify-center pt-2.5 pb-0.5" aria-hidden="true">
+        <div
+          className="flex shrink-0 items-center justify-center pt-2.5 pb-0.5 min-[440px]:hidden"
+          aria-hidden="true"
+        >
           <div className="h-1 w-10 rounded-full bg-default-400/45" />
         </div>
         {children}

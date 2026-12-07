@@ -10,6 +10,8 @@ module.exports = [
       '**/node_modules/**',
       '**/dist/**',
       '**/dist-preview*/**',
+      '**/dist-tauri-web/**',
+      '**/src-tauri/**',
       '**/out/**',
       '**/extra/**',
       '**/src/native/**',

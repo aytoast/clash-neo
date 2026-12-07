@@ -12,7 +12,6 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import * as yaml from 'js-yaml'
 import WebSocket from 'ws'
-import monacoEditorPluginModule from 'vite-plugin-monaco-editor'
 import {
   computeIpApiComHealth,
   computeIpapiHealth,
@@ -27,18 +26,6 @@ import {
   type TrafficUsageOverview,
   type TrafficUsageTrendPoint
 } from './src/shared/trafficUsage'
-
-const isObjectWithDefaultFunction = (
-  module: unknown
-): module is { default: typeof monacoEditorPluginModule } =>
-  module != null &&
-  typeof module === 'object' &&
-  'default' in module &&
-  typeof module.default === 'function'
-
-const monacoEditorPlugin = isObjectWithDefaultFunction(monacoEditorPluginModule)
-  ? monacoEditorPluginModule.default
-  : monacoEditorPluginModule
 
 const TRAFFIC_COLUMNS: Record<TrafficUsageDimension, string> = {
   sourceIP: 'source_ip',
@@ -1027,18 +1014,5 @@ export default defineConfig({
       '@renderer': resolve('src/renderer/src')
     }
   },
-  plugins: [
-    react(),
-    tailwindcss(),
-    monacoEditorPlugin({
-      languageWorkers: ['editorWorkerService', 'typescript', 'css'],
-      customDistPath: (_, out) => `${out}/monacoeditorwork`,
-      customWorkers: [
-        {
-          label: 'yaml',
-          entry: 'monaco-yaml/yaml.worker'
-        }
-      ]
-    })
-  ]
+  plugins: [react(), tailwindcss()]
 })

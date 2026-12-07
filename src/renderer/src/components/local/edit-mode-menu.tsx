@@ -7,6 +7,7 @@ import {
   Switch
 } from '@heroui/react'
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 import { HiOutlineAdjustmentsHorizontal } from 'react-icons/hi2'
 import { MdEdit } from 'react-icons/md'
 
@@ -17,7 +18,10 @@ interface Props {
 }
 
 const EditModeMenu: React.FC<Props> = (props) => {
+  const { t } = useTranslation()
   const { enabled, disabled, onChange } = props
+  const settingsLabel = t('common.settings', 'Settings')
+  const editModeLabel = t('rules.actions.editMode', 'Edit mode')
   return (
     <Dropdown placement="bottom-end">
       <DropdownTrigger>
@@ -26,13 +30,13 @@ const EditModeMenu: React.FC<Props> = (props) => {
           isIconOnly
           variant="light"
           className="app-nodrag"
-          title="设置"
-          aria-label="设置"
+          title={settingsLabel}
+          aria-label={settingsLabel}
         >
           <HiOutlineAdjustmentsHorizontal className="text-lg" />
         </Button>
       </DropdownTrigger>
-      <DropdownMenu aria-label="设置" onAction={() => onChange(!enabled)}>
+      <DropdownMenu aria-label={settingsLabel} onAction={() => onChange(!enabled)}>
         <DropdownItem
           key="edit"
           isDisabled={disabled}
@@ -40,7 +44,7 @@ const EditModeMenu: React.FC<Props> = (props) => {
           endContent={
             <Switch
               size="sm"
-              aria-label="编辑模式"
+              aria-label={editModeLabel}
               isSelected={enabled}
               isReadOnly
               tabIndex={-1}
@@ -48,7 +52,7 @@ const EditModeMenu: React.FC<Props> = (props) => {
             />
           }
         >
-          编辑模式
+          {editModeLabel}
         </DropdownItem>
       </DropdownMenu>
     </Dropdown>

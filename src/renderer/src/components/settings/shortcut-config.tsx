@@ -2,7 +2,7 @@ import { toast } from '@renderer/components/base/toast'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import React, { KeyboardEvent, useState } from 'react'
+import React, { KeyboardEvent, useEffect, useState } from 'react'
 import { LuX } from 'react-icons/lu'
 import { platform } from '@renderer/utils/init'
 import { registerShortcut } from '@renderer/utils/ipc'
@@ -111,6 +111,10 @@ const ShortcutInput: React.FC<{
   const { t } = useTranslation()
   const { value, action, patchAppConfig } = props
   const [inputValue, setInputValue] = useState(value)
+
+  useEffect(() => {
+    setInputValue(value)
+  }, [value])
 
   const parseShortcut = (
     event: KeyboardEvent<HTMLInputElement>,

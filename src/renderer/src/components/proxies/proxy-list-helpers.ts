@@ -1,3 +1,5 @@
+import { isInfoNodeName } from '../../utils/clean-nodes'
+
 export interface ProxiesEmptyState {
   kind: 'no-sources' | 'empty-source' | 'no-search-results' | 'no-groups'
   title: string
@@ -6,10 +8,28 @@ export interface ProxiesEmptyState {
   showClearSource: boolean
 }
 
+/** True when a proxy group has at least one non-info leaf node or nested renderable group. */
+export function hasRenderableGroupMembers(
+  group: Pick<IMihomoMixedGroup, 'name' | 'all'> | undefined,
+  groupMap: ReadonlyMap<string, Pick<IMihomoMixedGroup, 'name' | 'all'>>,
+  visited: ReadonlySet<string> = new Set()
+): boolean {
+  if (!group || !Array.isArray(group.all) || visited.has(group.name)) return false
+  const nextVisited = new Set(visited)
+  nextVisited.add(group.name)
+  return group.all.some((member) => {
+    if (!member || !member.name || isInfoNodeName(member.name)) return false
+    const nested = groupMap.get(member.name)
+    if (nested) return hasRenderableGroupMembers(nested, groupMap, nextVisited)
+    return true
+  })
+}
+
 export function resolveProxiesEmptyState(params: {
   hasProfiles: boolean
   selectedSourceLabel: string | null
   searchValue: string
+  hasActiveFilters?: boolean
   groupCount: number
   visibleRowCounts: readonly number[]
   hideUnavailableProxies?: boolean
@@ -18,12 +38,14 @@ export function resolveProxiesEmptyState(params: {
     hasProfiles,
     selectedSourceLabel,
     searchValue,
+    hasActiveFilters = false,
     groupCount,
     visibleRowCounts,
     hideUnavailableProxies = false
   } = params
   const trimmedSearch = searchValue.trim()
   const isSearching = trimmedSearch !== ''
+  const isFiltering = isSearching || hasActiveFilters
   const hasVisibleRows = visibleRowCounts.some((count) => count > 0)
 
   if (!hasProfiles) {
@@ -57,7 +79,7 @@ export function resolveProxiesEmptyState(params: {
     }
   }
 
-  if (isSearching && !hasVisibleRows) {
+  if (isFiltering && !hasVisibleRows) {
     const qualifiers: string[] = []
     if (selectedSourceLabel) qualifiers.push(`in ${selectedSourceLabel}`)
     if (hideUnavailableProxies) qualifiers.push('with unavailable proxies hidden')
@@ -65,7 +87,9 @@ export function resolveProxiesEmptyState(params: {
     return {
       kind: 'no-search-results',
       title: 'No matching proxies',
-      description: `No proxies matched "${trimmedSearch}"${suffix}.`,
+      description: isSearching
+        ? `No proxies matched "${trimmedSearch}"${suffix}.`
+        : `No proxies matched active filters${suffix}.`,
       showClearSearch: true,
       showClearSource: Boolean(selectedSourceLabel)
     }

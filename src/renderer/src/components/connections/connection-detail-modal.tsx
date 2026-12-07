@@ -8,11 +8,13 @@ import {
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
+import { useRules } from '@renderer/hooks/use-rules'
+import { toast } from '@renderer/components/base/toast'
 import { calcTraffic } from '@renderer/utils/calc'
 import dayjs from '@renderer/utils/dayjs'
 import { getLocalRulesEditor } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
-import { LuArrowRightLeft, LuCheck, LuTrash2 } from 'react-icons/lu'
+import { LuArrowRightLeft, LuCheck, LuCopy, LuTrash2 } from 'react-icons/lu'
 import type { LocalRuleEditor } from '../../../../shared/local-config'
 import { DetailRow, DetailSection } from '../base/detail-sheet-rows'
 import { writeClipboardText } from '../proxies/proxy-detail-helpers'
@@ -82,6 +84,7 @@ const CopyableDetailRow: React.FC<{
   onOpenRuleEditor?: (ruleValue: string, editorData: LocalRuleEditor) => void
 }> = ({ title, value, displayName, prefix = [], copiedValue, onCopied, onOpenRuleEditor }) => {
   const { isLocalActive } = useActiveProfile()
+  const { mutate: mutateRules } = useRules()
   const [ruleEditor, setRuleEditor] = React.useState<LocalRuleEditor>()
   const [ruleValue, setRuleValue] = React.useState<string>()
 
@@ -126,12 +129,16 @@ const CopyableDetailRow: React.FC<{
                 title={renderedText}
                 aria-label={`${title}: ${renderedText}`}
                 data-copied={isCopied ? 'true' : undefined}
-                className={`inline-flex items-center gap-1 rounded-md px-1 py-0.5 max-w-full transition-colors hover:bg-content3/60 active:bg-content3 ${
+                className={`group inline-flex items-center gap-1 rounded-md px-1 py-0.5 max-w-full transition-colors hover:bg-content3/60 active:bg-content3 ${
                   isCopied ? 'text-emerald-500' : 'text-foreground'
                 }`}
               >
                 <span className="truncate">{renderedText}</span>
-                {isCopied && <LuCheck className="size-3 shrink-0 text-emerald-500" />}
+                {isCopied ? (
+                  <LuCheck className="size-3 shrink-0 text-emerald-500" />
+                ) : (
+                  <LuCopy className="size-3 shrink-0 text-default-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                )}
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-w-[280px]">
@@ -167,7 +174,10 @@ const CopyableDetailRow: React.FC<{
             setRuleEditor(undefined)
             setRuleValue(undefined)
           }}
-          onSaved={() => undefined}
+          onSaved={() => {
+            toast.success('Rule saved')
+            mutateRules()
+          }}
         />
       )}
     </>

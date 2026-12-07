@@ -1,0 +1,135 @@
+mod agent_control;
+mod config;
+mod ipc;
+mod mihomo;
+mod paths;
+mod profiles;
+mod traffic;
+
+use std::sync::Arc;
+
+use serde_json::json;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, WindowEvent,
+};
+
+use crate::ipc::AppState;
+use crate::mihomo::MihomoManager;
+use crate::paths::AppPaths;
+use crate::traffic::TrafficDb;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let resource_dir = app.path().resource_dir().ok();
+            let paths = AppPaths::resolve(resource_dir);
+            paths.ensure_dirs()?;
+            paths.ensure_geo_files();
+
+            let traffic_db = Arc::new(TrafficDb::open(&paths.traffic_db_path())?);
+            let mihomo = Arc::new(MihomoManager::new(paths.clone(), traffic_db.clone()));
+
+            app.manage(AppState {
+                paths: paths.clone(),
+                mihomo: mihomo.clone(),
+                traffic_db,
+            });
+
+            // Build system tray
+            let show_item = MenuItem::with_id(app, "show", "Show Clash Neo", true, None::<&str>)?;
+            let reload_item = MenuItem::with_id(app, "reload", "Reload Core", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &reload_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("Clash Neo")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "reload" => {
+                        let app_handle = app.clone();
+                        let state = app.state::<AppState>();
+                        let m = state.mihomo.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = m.hot_reload(&app_handle).await;
+                        });
+                    }
+                    "quit" => {
+                        let app_handle = app.clone();
+                        let state = app.state::<AppState>();
+                        let m = state.mihomo.clone();
+                        tauri::async_runtime::spawn(async move {
+                            m.stop().await;
+                            app_handle.exit(0);
+                        });
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app);
+
+            // Start Mihomo + WS streams + agent control in background so window opens immediately
+            let app_handle = app.handle().clone();
+            let paths_bg = paths.clone();
+            let mihomo_bg = mihomo.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = agent_control::start_agent_control(
+                    app_handle.clone(),
+                    paths_bg,
+                    mihomo_bg.clone(),
+                )
+                .await;
+                let _ = mihomo_bg.start(app_handle).await;
+            });
+
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::Focused(true) => {
+                let _ = window.app_handle().emit("windowFocused", json!(null));
+            }
+            WindowEvent::Resized(_) => {
+                let is_max = window.is_maximized().unwrap_or(false);
+                let _ = window
+                    .app_handle()
+                    .emit("windowMaximizedState", json!(is_max));
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![ipc::ipc_invoke, ipc::ipc_send])
+        .build(tauri::generate_context!())
+        .expect("error while building Clash Neo Tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let state = app_handle.state::<AppState>();
+                tauri::async_runtime::block_on(state.mihomo.stop());
+            }
+        });
+}

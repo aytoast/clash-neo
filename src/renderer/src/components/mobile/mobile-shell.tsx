@@ -5,17 +5,28 @@ import { toast } from '@renderer/components/base/toast'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useGroups } from '@renderer/hooks/use-groups'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
+import { useResizableSidebar } from '@renderer/hooks/use-resizable-sidebar'
 import { platform } from '@renderer/utils/init'
-import { isAlwaysOnTop, setAlwaysOnTop, windowClose, windowMinimize } from '@renderer/utils/ipc'
+import {
+  isAlwaysOnTop,
+  setAlwaysOnTop,
+  windowClose,
+  windowIsMaximized,
+  windowMaximize,
+  windowMinimize
+} from '@renderer/utils/ipc'
+import WorkspaceSidebar from '@renderer/components/sider/workspace-sidebar'
 import { markInitialContentPartReady } from '@renderer/utils/startup'
 import {
-  LuClock,
+  LuActivity,
   LuCompass,
+  LuCopy,
   LuHouse,
   LuLayers,
   LuMinus,
   LuPin,
   LuSettings,
+  LuSquare,
   LuX
 } from 'react-icons/lu'
 
@@ -44,7 +55,6 @@ const MOBILE_TABS: ReadonlyArray<{
     id: 'proxies',
     label: 'Proxies',
     route: '/proxies',
-    tourTarget: 'profiles',
     icon: LuLayers,
     matches: (pathname) =>
       pathname.startsWith('/proxies') ||
@@ -56,7 +66,6 @@ const MOBILE_TABS: ReadonlyArray<{
     id: 'routing',
     label: 'Routing',
     route: '/routing',
-    tourTarget: 'overrides',
     icon: LuCompass,
     matches: (pathname) =>
       pathname.startsWith('/routing') ||
@@ -68,7 +77,7 @@ const MOBILE_TABS: ReadonlyArray<{
     id: 'activity',
     label: 'Activity',
     route: '/connections',
-    icon: LuClock,
+    icon: LuActivity,
     matches: (pathname) =>
       pathname.startsWith('/connections') ||
       pathname.startsWith('/traffic') ||
@@ -79,7 +88,6 @@ const MOBILE_TABS: ReadonlyArray<{
     id: 'settings',
     label: 'Settings',
     route: '/settings',
-    tourTarget: 'dns',
     icon: LuSettings,
     matches: (pathname) =>
       pathname.startsWith('/settings') ||
@@ -102,9 +110,22 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
   const isBrowserShim = Boolean(
     (window.electron as { __isBrowserShim?: boolean } | undefined)?.__isBrowserShim
   )
-  const showWindowControls = (isBrowserShim || !useWindowFrame) && platform !== 'darwin'
+  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+  const showWindowControls = (isBrowserShim || isTauri || !useWindowFrame) && platform !== 'darwin'
 
   const [pinned, setPinned] = useState(false)
+  const [maximized, setMaximized] = useState(false)
+  const {
+    width: sidebarWidth,
+    isResizing: isResizingSidebar,
+    onPointerDownResize: onResizeSidebar,
+    onResetWidth: onResetSidebarWidth
+  } = useResizableSidebar({
+    storageKey: 'clash-neo-sidebar-width',
+    defaultWidth: 168,
+    minWidth: 136,
+    maxWidth: 260
+  })
 
   useEffect(() => {
     markInitialContentPartReady('sider')
@@ -114,6 +135,16 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
     void isAlwaysOnTop()
       .then((val) => setPinned(Boolean(val)))
       .catch(() => {})
+    void windowIsMaximized()
+      .then((val) => setMaximized(Boolean(val)))
+      .catch(() => {})
+    return window.electron.ipcRenderer.on('windowMaximizedState', (_e, state) => {
+      setMaximized(Boolean(state))
+    })
+  }, [])
+
+  const handleToggleMaximize = useCallback((): void => {
+    void windowMaximize()
   }, [])
 
   const handleTogglePin = useCallback(async (): Promise<void> => {
@@ -174,7 +205,9 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
       {/* Compact 32px Top Window Chrome */}
       <header
-        className={`app-drag flex h-8 shrink-0 items-center justify-between bg-background px-4 select-none ${
+        data-tauri-drag-region
+        onDoubleClick={showWindowControls ? handleToggleMaximize : undefined}
+        className={`app-drag flex h-8 shrink-0 items-center justify-between border-b border-divider/35 bg-background px-4 select-none ${
           !useWindowFrame && platform === 'darwin' ? 'pl-16' : ''
         }`}
       >
@@ -221,6 +254,15 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
               </button>
               <button
                 type="button"
+                title={maximized ? 'Restore' : 'Maximize'}
+                aria-label={maximized ? 'Restore' : 'Maximize'}
+                onClick={handleToggleMaximize}
+                className="inline-flex size-6 items-center justify-center rounded-lg text-default-500 transition-colors hover:bg-content2/70 hover:text-foreground"
+              >
+                {maximized ? <LuCopy className="size-3" /> : <LuSquare className="size-3" />}
+              </button>
+              <button
+                type="button"
                 title="Close"
                 aria-label="Close"
                 onClick={() => void windowClose()}
@@ -233,32 +275,58 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        {children}
-      </main>
+      {/* Responsive Workspace: Bottom Tabs (< 440px) vs Left Dashboard Sidebar (>= 440px) */}
+      <div
+        className={`flex min-h-0 flex-1 flex-col overflow-hidden @[440px]:flex-row ${isResizingSidebar ? 'select-none' : ''}`}
+      >
+        <aside
+          style={{ width: `${sidebarWidth}px` }}
+          className="relative hidden @[440px]:flex shrink-0 flex-col border-r border-divider/45 bg-content1"
+        >
+          <WorkspaceSidebar hasDegradedProxies={hasDegradedLane} />
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            title="Drag to resize sidebar (double-click to reset)"
+            onPointerDown={onResizeSidebar}
+            onDoubleClick={onResetSidebarWidth}
+            className="absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize transition-colors hover:bg-primary/35 active:bg-primary/50"
+          />
+        </aside>
 
-      {/* Bottom 5-Tab Translucent Navigation Bar */}
+        {/* Main Content Area */}
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          {children}
+        </main>
+      </div>
+
+      {/* Bottom 5-Tab Translucent Navigation Bar (Phone < 440px only) */}
       <nav
         aria-label="Primary navigation"
-        data-review-target="sider-nav"
-        className="glass-chrome grid h-14 shrink-0 grid-cols-5 border-t border-divider/35 px-2 select-none"
+        className="glass-chrome grid h-14 shrink-0 grid-cols-5 border-t border-divider/35 px-2 select-none @[440px]:hidden"
       >
         {MOBILE_TABS.map((tab) => {
           const Icon = tab.icon
-          const active = tab.matches(location.pathname)
+          const disabled = !hasProfiles && (tab.id === 'routing' || tab.id === 'activity')
+          const active = !disabled && tab.matches(location.pathname)
           const showExceptionDot = tab.id === 'proxies' && hasDegradedLane
           return (
             <button
               key={tab.id}
               type="button"
-              data-tour={tab.tourTarget}
+              disabled={disabled}
+              aria-disabled={disabled ? true : undefined}
               aria-current={active ? 'page' : undefined}
-              onClick={() => navigate(tab.route)}
-              className={`group relative my-1 flex flex-col items-center justify-center gap-0.5 rounded-xl transition-[color,background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.94] ${
-                active
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-default-500 hover:bg-content2/50 hover:text-foreground'
+              onClick={() => {
+                if (!disabled) navigate(tab.route)
+              }}
+              className={`group relative my-1 flex flex-col items-center justify-center gap-0.5 rounded-xl transition-[color,background-color,transform] duration-150 ease-[var(--ease-out)] ${
+                disabled
+                  ? 'opacity-30 text-default-400/60 cursor-not-allowed'
+                  : active
+                    ? 'bg-primary/10 text-primary active:scale-[0.94]'
+                    : 'text-default-500 hover:bg-content2/50 hover:text-foreground active:scale-[0.94]'
               }`}
             >
               <span className="relative inline-flex items-center justify-center">
@@ -282,7 +350,7 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
         })}
       </nav>
 
-      {/* Sheet Portal Container confined within mobile frame */}
+      {/* Sheet Portal Container scoped across full window */}
       <div id="mobile-sheet-portal" className="pointer-events-none absolute inset-0 z-50" />
     </div>
   )

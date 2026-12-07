@@ -10,6 +10,7 @@ import {
 } from '@heroui/react'
 import React, { useState } from 'react'
 import { mihomoHotReloadConfig } from '@renderer/utils/ipc'
+import { toast } from '@renderer/components/base/toast'
 import { useTranslation } from 'react-i18next'
 import SettingItem from '../base/base-setting-item'
 
@@ -21,12 +22,21 @@ interface Props {
 const EditInfoModal: React.FC<Props> = (props) => {
   const { item, updateOverrideItem, onClose } = props
   const [values, setValues] = useState(item)
+  const [saving, setSaving] = useState(false)
   const { t } = useTranslation()
 
   const onSave = async (): Promise<void> => {
-    await updateOverrideItem(values)
-    await mihomoHotReloadConfig()
-    onClose()
+    if (saving) return
+    setSaving(true)
+    try {
+      await updateOverrideItem(values)
+      await mihomoHotReloadConfig()
+      onClose()
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -74,10 +84,10 @@ const EditInfoModal: React.FC<Props> = (props) => {
           </SettingItem>
         </ModalBody>
         <ModalFooter>
-          <Button size="sm" variant="light" onPress={onClose}>
+          <Button size="sm" variant="light" isDisabled={saving} onPress={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button size="sm" color="primary" onPress={onSave}>
+          <Button size="sm" color="primary" isLoading={saving} onPress={() => void onSave()}>
             {t('common.save')}
           </Button>
         </ModalFooter>

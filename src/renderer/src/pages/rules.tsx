@@ -1,9 +1,9 @@
-import PageTitleHelp from '@renderer/components/base/page-title-help'
+import InlineSpinner from '@renderer/components/base/inline-spinner'
 import ScrollableChipStrip from '@renderer/components/base/scrollable-chip-strip'
 import BasePage from '@renderer/components/base/base-page'
 import BottomSheet from '@renderer/components/mobile/bottom-sheet'
 import RuleItem, { getRuleOrigin } from '@renderer/components/rules/rule-item'
-import { Virtuoso } from 'react-virtuoso'
+import { GroupedVirtuoso, Virtuoso } from 'react-virtuoso'
 import {
   buildRoutingTargets,
   getRuleFilterChoices,
@@ -14,7 +14,7 @@ import {
 } from '@renderer/components/rules/rule-filters'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { parse, stringify } from 'yaml'
-import { Button, Spinner, Switch } from '@heroui/react'
+import { Button, Popover, PopoverContent, PopoverTrigger, Spinner, Switch } from '@heroui/react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useRules } from '@renderer/hooks/use-rules'
@@ -27,8 +27,9 @@ import { includesIgnoreCase } from '@renderer/utils/includes'
 import { useTranslation } from 'react-i18next'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
 import useSWR from 'swr'
-import { MdAdd } from 'react-icons/md'
-import { LuEllipsis, LuPlus, LuRoute, LuScale, LuType } from 'react-icons/lu'
+import { MdAdd, MdEdit } from 'react-icons/md'
+import { LuChevronDown, LuEllipsis, LuPlus, LuRoute, LuScale, LuType } from 'react-icons/lu'
+import { HiOutlineAdjustmentsHorizontal } from 'react-icons/hi2'
 import { InlineSearchButton } from '@renderer/components/base/inline-search-button'
 import {
   NotionFilterBar,
@@ -60,12 +61,31 @@ import {
   verticalListSortingStrategy
 } from '@dnd-kit/sortable'
 import SortableGroup from '@renderer/components/proxies/sortable-group'
-import EditModeMenu from '@renderer/components/local/edit-mode-menu'
 import RuleEditorModal from '@renderer/components/rules/rule-editor-modal'
 import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
 import EditFileModal from '@renderer/components/profiles/edit-file-modal'
+import OverrideEditInfoModal from '@renderer/components/override/edit-info-modal'
+import OverrideEditFileModal from '@renderer/components/override/edit-file-modal'
 import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
-import GeoData from '@renderer/components/resources/geo-data'
+import { DetailRow, DetailSection } from '@renderer/components/base/detail-sheet-rows'
+import { Badge } from '@renderer/components/ui/badge'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@renderer/components/ui/dialog'
+import EditGeoSourceModal from '@renderer/components/rules/edit-geo-source-modal'
+import { useSources } from '@renderer/hooks/use-sources'
+import {
+  getGeoSourceForRuleType,
+  matchesGeoSourceRule,
+  normalizeSourceRuleKey,
+  type AppSource,
+  type GeoSourceKey
+} from '@renderer/utils/sources'
+import { getRouteColors } from '@renderer/utils/route-colors'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -77,8 +97,9 @@ import {
   getFilePath,
   getLocalRulesEditor,
   getOverride,
-  getProfileStr,
   mihomoHotReloadConfig,
+  mihomoRulesDisable,
+  mihomoUpgradeGeo,
   readTextFile,
   saveLocalRules,
   setOverride,
@@ -97,28 +118,11 @@ import {
   withoutCustomOccurrences
 } from '@renderer/components/rules/rule-provenance'
 import { parseLocalRule } from '../../../shared/local-rules'
-import { canEditProfileFile, type LocalRuleEditor } from '../../../shared/local-config'
+import { type LocalRuleEditor } from '../../../shared/local-config'
 
 const RULES_FILTER_KEY = 'rules-filter'
 
-type RuleOriginFilter =
-  'all' | 'geoip' | 'geosite' | 'mmdb' | 'asn' | `profile:${string}` | `override:${string}`
-
-type GeoDbKind = 'geoip' | 'geosite' | 'mmdb' | 'asn'
-
-const matchesGeoDb = (type: string, db: GeoDbKind): boolean => {
-  const norm = type.replace(/[-_]/g, '').toUpperCase()
-  if (db === 'geoip') return norm === 'GEOIP' || norm === 'SRCGEOIP'
-  if (db === 'geosite') return norm === 'GEOSITE'
-  if (db === 'mmdb') return norm === 'MMDB' || norm === 'GEOIP' || norm === 'SRCGEOIP'
-  return norm === 'IPASN' || norm === 'SRCIPASN'
-}
-
-const normalizeRuleKey = (type: string, payload?: string): string => {
-  const normType = type.replace(/[-_]/g, '').toUpperCase()
-  const normPayload = (payload ?? '').trim().toLowerCase()
-  return normType === 'MATCH' ? 'MATCH' : `${normType}:${normPayload}`
-}
+type RuleOriginFilter = 'all' | string
 
 interface RulesProps {
   embedded?: boolean
@@ -227,25 +231,31 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [showRuleSortPill, setShowRuleSortPill] = useState(false)
   const [ruleSortBy, setRuleSortBy] = useState<RuleSortField>('current')
   const [ruleSortDirection, setRuleSortDirection] = useState<RuleSortDirection>('asc')
+  const [ruleGroupBy, setRuleGroupBy] = useState<'none' | 'route' | 'type' | 'origin'>('none')
+  const [collapsedRuleGroups, setCollapsedRuleGroups] = useState<Set<string>>(() => new Set())
+  const [isDisplayMenuOpen, setIsDisplayMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [originFilter, setOriginFilter] = useState<RuleOriginFilter>('all')
   const isEditorFiltered =
     Boolean(filter.trim()) ||
     (showRuleFilters && (originFilter !== 'all' || notionRuleFilters.some(isNotionRuleActive)))
-  const {
-    profileConfig,
-    addProfileItem,
-    updateProfileItem,
-    removeProfileItem,
-    mutateProfileConfig
-  } = useProfileConfig()
+  const { addProfileItem, updateProfileItem, removeProfileItem, mutateProfileConfig } =
+    useProfileConfig()
+  const { ruleSources, profileRulesMap, mutateCapabilities } = useSources()
   const [importItem, setImportItem] = useState<Partial<IProfileItem>>()
   const [editingFileId, setEditingFileId] = useState<string | null>(null)
-  const [deleteConfirmItem, setDeleteConfirmItem] = useState<IProfileItem | null>(null)
+  const [editingOverrideInfo, setEditingOverrideInfo] = useState<IOverrideItem | null>(null)
+  const [editingOverrideFile, setEditingOverrideFile] = useState<IOverrideItem | null>(null)
+  const [deleteConfirmSource, setDeleteConfirmSource] = useState<AppSource | null>(null)
   const [sourceMenuId, setSourceMenuId] = useState<string | null>(null)
-  const [geoMenuKey, setGeoMenuKey] = useState<GeoDbKind | null>(null)
-  const [showGeoModal, setShowGeoModal] = useState(false)
-  const profileItems = useMemo(() => profileConfig?.items ?? [], [profileConfig?.items])
+  const [editingGeoSource, setEditingGeoSource] = useState<GeoSourceKey | null>(null)
+  const [updatingSourceId, setUpdatingSourceId] = useState<string | null>(null)
+  const [ruleToInspect, setRuleToInspect] = useState<{
+    rule: IMihomoRulesDetail
+    isOverride: boolean
+    listIndex: number
+  } | null>(null)
+  const [togglingInspectRule, setTogglingInspectRule] = useState(false)
 
   const handleToggleRoutingRules = useCallback(
     async (enabled: boolean): Promise<void> => {
@@ -270,33 +280,44 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     },
     [togglingRoutingRules, mutate, t]
   )
-  const profileKeyIds = useMemo(() => profileItems.map((i) => i.id).join(','), [profileItems])
-  const { data: profileRulesMap } = useSWR(
-    profileItems.length > 0 ? ['profileRulesMap', profileKeyIds] : null,
-    async () => {
-      const result: Record<string, Set<string>> = {}
-      await Promise.all(
-        profileItems.map(async (item) => {
-          const keys = new Set<string>()
-          try {
-            const raw = await getProfileStr(item.id)
-            const parsed = parse(raw) as Record<string, unknown> | null
-            if (parsed && typeof parsed === 'object' && Array.isArray(parsed.rules)) {
-              for (const entry of parsed.rules) {
-                if (typeof entry !== 'string') continue
-                const parsedRule = parseLocalRule(entry)
-                keys.add(normalizeRuleKey(parsedRule.type, parsedRule.payload))
-              }
-            }
-          } catch {
-            // ignore unparseable profile
-          }
-          result[item.id] = keys
-        })
-      )
-      return result
-    }
+
+  const handleUpdateSource = useCallback(
+    async (source: AppSource): Promise<void> => {
+      if (updatingSourceId !== null || !source.canUpdate) return
+      setUpdatingSourceId(source.id)
+      try {
+        if (source.backing === 'geo') {
+          await mihomoUpgradeGeo()
+          toast.success(t('resources.geoData.updateSuccess', `${source.name} updated`))
+        } else if (source.backing === 'profile' && source.profile) {
+          await addProfileItem(source.profile)
+          mutateProfileConfig()
+          mutateCapabilities()
+          toast.success(`${source.name} updated`)
+        } else if (source.backing === 'override' && source.override) {
+          await addOverrideItem(source.override)
+          mutateOverrideConfig()
+          toast.success(`${source.name} updated`)
+        }
+        mutate()
+      } catch (e) {
+        toast.error(String(e))
+      } finally {
+        setUpdatingSourceId(null)
+      }
+    },
+    [
+      updatingSourceId,
+      addProfileItem,
+      addOverrideItem,
+      mutateProfileConfig,
+      mutateOverrideConfig,
+      mutateCapabilities,
+      mutate,
+      t
+    ]
   )
+
   const { isLocalActive: localMode } = useActiveProfile()
   const [editMode, setEditMode] = useState(false)
   const editing = localMode && editMode
@@ -305,8 +326,8 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       const key = `${rule.type}|${rule.payload}|${rule.proxy}`.toLowerCase()
       const hasSource =
         overrideRuleSourceMap.has(key) ||
-        Object.values(profileRulesMap ?? {}).some((keys) =>
-          keys.has(normalizeRuleKey(rule.type, rule.payload))
+        Object.values(profileRulesMap).some((keys) =>
+          keys.has(normalizeSourceRuleKey(rule.type, rule.payload))
         )
       return !editing && classifyRuleOrigin(overrideRuleKeys.has(key), hasSource) === 'override'
     },
@@ -319,20 +340,19 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       const sourceName = overrideRuleSourceMap.get(overrideKey)
       if (sourceName) return sourceName
       if (isRuleFromOverride(rule)) return undefined
-      if (getRuleOrigin(rule.type, false) === 'database') {
-        return undefined
-      }
-      const normKey = normalizeRuleKey(rule.type, rule.payload)
-      if (profileRulesMap) {
-        for (const item of profileItems) {
-          if (profileRulesMap[item.id]?.has(normKey)) {
-            return item.name || item.id
+      const geoSource = getGeoSourceForRuleType(rule.type)
+      if (geoSource) return geoSource.label
+      const normKey = normalizeSourceRuleKey(rule.type, rule.payload)
+      for (const source of ruleSources) {
+        if (source.backing === 'profile' && source.profile) {
+          if (profileRulesMap[source.profile.id]?.has(normKey)) {
+            return source.name
           }
         }
       }
       return undefined
     },
-    [editing, isRuleFromOverride, overrideRuleSourceMap, profileRulesMap, profileItems, t]
+    [editing, isRuleFromOverride, overrideRuleSourceMap, profileRulesMap, ruleSources, t]
   )
   const {
     data,
@@ -353,6 +373,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   }, [editing, refresh])
   const [dragging, setDragging] = useState(false)
   const lastDragEnd = useRef(0)
+  const pendingAddRuleRef = useRef(false)
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -361,10 +382,19 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     void refresh()
     mutate()
   }
-  const open = (index: number | null, insertAt?: number): void => {
-    if (data && !error && !savingOrder && !dragging && Date.now() - lastDragEnd.current > 250)
-      setEditor({ index, insertAt, data })
-  }
+  const open = useCallback(
+    (index: number | null, insertAt?: number): void => {
+      if (data && !error && !savingOrder && !dragging && Date.now() - lastDragEnd.current > 250)
+        setEditor({ index, insertAt, data })
+    },
+    [data, error, savingOrder, dragging]
+  )
+  useEffect(() => {
+    if (editing && data && pendingAddRuleRef.current) {
+      pendingAddRuleRef.current = false
+      open(null, 0)
+    }
+  }, [editing, data, open])
   const renderInsertion = (index: number, before = false): React.ReactNode => {
     if (!data || isEditorFiltered || savingOrder || dragging || editor || error) return null
     return (
@@ -440,9 +470,14 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
   const deferredFilter = useDeferredValue(filter)
 
-  const sourceOverrideItems = useMemo(
+  const findPrimaryCustomRulesFile = useCallback(
     () =>
-      overrideItems.filter((item) => item.name !== 'Custom Rules' && item.id !== 'custom-rules'),
+      overrideItems.find(
+        (item) =>
+          item.type === 'local' &&
+          item.ext === 'yaml' &&
+          (item.id === 'custom-rules' || item.name === 'Custom Rules')
+      ),
     [overrideItems]
   )
 
@@ -455,7 +490,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         : `${quickRuleType},${payload},${quickRuleTarget}`
     setSavingQuickRule(true)
     try {
-      const existing = overrideItems.find((item) => isCustomRulesFile(item))
+      const existing = findPrimaryCustomRulesFile()
       if (existing) {
         let doc: Record<string, unknown> = {}
         try {
@@ -548,7 +583,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
     setSavingEditRule(true)
     try {
-      const existing = overrideItems.find((item) => isCustomRulesFile(item))
+      const existing = findPrimaryCustomRulesFile()
       if (ruleToEdit.isOverride) {
         let updated = false
         const activeYamlOverrides = overrideItems.filter(
@@ -655,8 +690,12 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           )
           const filtered = rulesList.filter((entry) => !sameRule(parseLocalRule(entry), rule))
           if (filtered.length !== rulesList.length) {
-            doc['+rules'] = filtered
-            await setOverride(item.id, 'yaml', stringify(doc))
+            if (filtered.length === 0 && item.name.startsWith('Route: ')) {
+              await removeOverrideItem(item.id)
+            } else {
+              doc['+rules'] = filtered
+              await setOverride(item.id, 'yaml', stringify(doc))
+            }
             await mihomoHotReloadConfig()
             await mutateOverrideConfig()
             mutate()
@@ -676,18 +715,14 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const baseFilteredRules = useMemo<IMihomoRulesDetail[]>(() => {
     let result = editing ? allRules : withoutCustomOccurrences(allRules, customRuleEntries)
 
-    if (
-      originFilter === 'geoip' ||
-      originFilter === 'geosite' ||
-      originFilter === 'mmdb' ||
-      originFilter === 'asn'
-    ) {
-      result = result.filter((rule) => matchesGeoDb(rule.type, originFilter))
+    if (originFilter.startsWith('geo:')) {
+      const geoKey = originFilter.slice('geo:'.length) as GeoSourceKey
+      result = result.filter((rule) => matchesGeoSourceRule(rule.type, geoKey))
     } else if (originFilter.startsWith('profile:')) {
       const profileId = originFilter.slice('profile:'.length)
-      const keys = profileRulesMap?.[profileId]
+      const keys = profileRulesMap[profileId]
       result = keys
-        ? result.filter((rule) => keys.has(normalizeRuleKey(rule.type, rule.payload)))
+        ? result.filter((rule) => keys.has(normalizeSourceRuleKey(rule.type, rule.payload)))
         : []
     } else if (originFilter.startsWith('override:')) {
       const source = overrideItems.find(
@@ -829,6 +864,53 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       : entries
   }, [filteredRules, overrideRules, originFilter, showRuleFilters, ruleSortBy, ruleSortDirection])
 
+  const groupedRuleSections = useMemo(() => {
+    if (ruleGroupBy === 'none' || isReviewCurrentVersion()) return null
+    const map = new Map<
+      string,
+      { key: string; label: string; items: UnifiedListEntry[]; totalHits: number }
+    >()
+    for (const entry of unifiedListItems) {
+      let label: string
+      if (ruleGroupBy === 'route') {
+        label = cleanNodeName(entry.rule.proxy) || entry.rule.proxy || 'DIRECT'
+      } else if (ruleGroupBy === 'type') {
+        label = entry.rule.type || 'Other'
+      } else {
+        const origin = getRuleOrigin(entry.rule.type, Boolean(entry.forceOverride))
+        if (origin === 'override') label = t('rules.origin.override', 'Override')
+        else if (origin === 'fallback') label = t('rules.origin.fallback', 'Fallback')
+        else label = getRuleOriginLabel(entry.rule) || t('rules.origin.source', 'Source')
+      }
+      const existing = map.get(label)
+      const hits = entry.rule.extra?.hitCount ?? 0
+      if (existing) {
+        existing.items.push(entry)
+        existing.totalHits += hits
+      } else {
+        map.set(label, { key: label, label, items: [entry], totalHits: hits })
+      }
+    }
+    const groupsList = Array.from(map.values())
+    const groupCounts = groupsList.map((g) => (collapsedRuleGroups.has(g.key) ? 0 : g.items.length))
+    const groupOffsets: number[] = []
+    let acc = 0
+    for (const count of groupCounts) {
+      groupOffsets.push(acc)
+      acc += count
+    }
+    return { groupsList, groupCounts, groupOffsets }
+  }, [ruleGroupBy, unifiedListItems, collapsedRuleGroups, getRuleOriginLabel, t])
+
+  const toggleRuleGroup = useCallback((key: string) => {
+    setCollapsedRuleGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }, [])
+
   const notionRuleProperties = useMemo<NotionFilterPropertyDef[]>(
     () => [
       {
@@ -925,8 +1007,14 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             size="sm"
             color="success"
             aria-label={t('rules.switch.ariaLabel', 'Enable routing rules')}
+            aria-busy={togglingRoutingRules}
             isSelected={routingRulesEnabled}
             isDisabled={togglingRoutingRules}
+            thumbIcon={
+              togglingRoutingRules ? (
+                <InlineSpinner className="size-2.5 text-zinc-700" />
+              ) : undefined
+            }
             classNames={{
               base: 'm-0',
               wrapper: 'm-0'
@@ -958,7 +1046,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         onChange={setFilter}
         placeholder={t('rules.filter')}
       />
-      {showRuleFilters && (
+      {showRuleFilters && !editing && (
         <NotionFilterTriggerButtons
           hasActiveFilters={activeRuleFilterCount > 0}
           isFilterBarOpen={isRuleFilterBarOpen}
@@ -967,37 +1055,114 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           rules={notionRuleFilters}
           onRulesChange={setNotionRuleFilters}
           onRequestOpenRule={requestOpenRuleFilterRule}
-          hasActiveSort={!editing && activeRuleSorts.length > 0}
-          sortProperties={editing ? [] : notionRuleSortProperties}
-          onSortsChange={!editing ? handleRuleSortsChange : undefined}
+          hasActiveSort={activeRuleSorts.length > 0}
+          sortProperties={notionRuleSortProperties}
+          onSortsChange={handleRuleSortsChange}
           onRequestOpenSortPopover={requestOpenRuleSortPopover}
           filterLabel={t('rules.toolbar.filter', 'Filter')}
           sortLabel={t('rules.toolbar.sort', 'Sort')}
         />
       )}
+      {(!isReviewCurrentVersion() || localMode) && (
+        <Popover
+          placement="bottom-end"
+          isOpen={isDisplayMenuOpen}
+          onOpenChange={setIsDisplayMenuOpen}
+        >
+          <PopoverTrigger>
+            <button
+              type="button"
+              title="Display options"
+              aria-label="Display options"
+              data-active={ruleGroupBy !== 'none' || editing ? 'true' : undefined}
+              className="page-icon-button"
+            >
+              <HiOutlineAdjustmentsHorizontal className="size-4" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent className="w-56 p-2.5 items-stretch justify-start">
+            <div className="space-y-2.5">
+              {!editing && !isReviewCurrentVersion() && (
+                <div className="space-y-1.5">
+                  <div className="px-1 text-2xs font-medium text-default-500">Group by</div>
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { key: 'none', label: 'None' },
+                        { key: 'route', label: 'Route' },
+                        { key: 'type', label: 'Type' },
+                        { key: 'origin', label: 'Origin' }
+                      ] as const
+                    ).map((opt) => {
+                      const selected = ruleGroupBy === opt.key
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => {
+                            setRuleGroupBy(opt.key)
+                            setCollapsedRuleGroups(new Set())
+                          }}
+                          className={`min-h-7 px-2.5 rounded-lg text-xs transition-colors ${
+                            selected
+                              ? 'bg-primary/14 text-primary font-medium'
+                              : 'bg-content2/60 text-default-600 hover:bg-default-100 hover:text-foreground'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              {localMode && (
+                <button
+                  type="button"
+                  disabled={savingOrder}
+                  onClick={() => {
+                    setEditMode(!editing)
+                    setEditor(undefined)
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-1.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-default-100 disabled:opacity-50 ${
+                    !editing && !isReviewCurrentVersion() ? 'border-t border-divider/60 pt-2.5' : ''
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                    <MdEdit className="size-4 text-default-500" />
+                    <span>{t('rules.actions.editMode', 'Edit mode')}</span>
+                  </span>
+                  <Switch
+                    size="sm"
+                    aria-label={t('rules.actions.editMode', 'Edit mode')}
+                    isSelected={editing}
+                    isReadOnly
+                    tabIndex={-1}
+                    className="pointer-events-none"
+                  />
+                </button>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
       {localMode && (
-        <>
-          <Button
-            size="sm"
-            color="primary"
-            className="h-8 px-3 text-xs font-medium rounded-[10px]"
-            startContent={<MdAdd className="text-sm" />}
-            onPress={() => {
-              if (!editMode) setEditMode(true)
+        <Button
+          size="sm"
+          color="primary"
+          className="h-8 px-3 text-xs font-medium rounded-[10px]"
+          startContent={<MdAdd className="text-sm" />}
+          onPress={() => {
+            if (!editMode) {
+              pendingAddRuleRef.current = true
+              setEditMode(true)
+            } else {
               open(null, 0)
-            }}
-          >
-            {t('rules.actions.addRule', 'Add Rule')}
-          </Button>
-          <EditModeMenu
-            enabled={editing}
-            disabled={savingOrder}
-            onChange={(enabled) => {
-              setEditMode(enabled)
-              setEditor(undefined)
-            }}
-          />
-        </>
+            }
+          }}
+        >
+          {t('rules.actions.addRule', 'Add Rule')}
+        </Button>
       )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -1077,6 +1242,195 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     </div>
   )
 
+  const subheaderContent = (
+    <div data-review-target="routing-toolbar" className="flex flex-col gap-1.5">
+      {!routingRulesEnabled && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-2xs">
+          <span className="min-w-0 truncate text-amber-800 dark:text-amber-300">
+            {t(
+              'rules.banner.disabledNotice',
+              'All routing rules turned off · traffic routes via selected proxy'
+            )}
+          </span>
+          <button
+            type="button"
+            disabled={togglingRoutingRules}
+            onClick={() => void handleToggleRoutingRules(true)}
+            className="shrink-0 font-medium text-primary hover:underline"
+          >
+            {t('rules.banner.turnOn', 'Turn on')}
+          </button>
+        </div>
+      )}
+
+      {showRuleFilters && !editing && (ruleSortBy !== 'current' || ruleGroupBy !== 'none') && (
+        <p className="text-2xs text-default-500 truncate">
+          {t('rules.banner.sortedNotice', 'Sorted for display; routing order is unchanged.')}
+        </p>
+      )}
+
+      {/* Unified Routing Rule Sources Filter Strip */}
+      {!editing && (
+        <ScrollableChipStrip
+          ariaLabel={t('rules.originStrip.ariaLabel', 'Source filters')}
+          stripClassName="gap-1"
+        >
+          <button
+            type="button"
+            data-review-origin="all"
+            onClick={() => setOriginFilter('all')}
+            data-selected={originFilter === 'all'}
+            aria-pressed={originFilter === 'all'}
+            className="filter-tab px-2.5"
+          >
+            {t('rules.all', 'All')}
+          </button>
+          {ruleSources.map((source) => {
+            const active = originFilter === source.id
+            const isUpdating = updatingSourceId === source.id
+            return (
+              <DropdownMenu
+                key={source.id}
+                open={sourceMenuId === source.id}
+                onOpenChange={(open) => setSourceMenuId(open ? source.id : null)}
+              >
+                <div
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setSourceMenuId(source.id)
+                  }}
+                  data-selected={active}
+                  className={`filter-tab ${!source.enabled ? 'opacity-55' : ''}`}
+                >
+                  <button
+                    type="button"
+                    data-review-origin={source.id}
+                    aria-pressed={active}
+                    onClick={() =>
+                      setOriginFilter((prev) => (prev === source.id ? 'all' : source.id))
+                    }
+                    className="pl-2.5 pr-1 h-full inline-flex items-center gap-1.5 font-medium"
+                  >
+                    <span title={source.name} className="max-w-36 truncate">
+                      {source.name}
+                    </span>
+                  </button>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={isUpdating}
+                      aria-busy={isUpdating}
+                      title={t('rules.originMenu.manage', {
+                        name: source.name,
+                        defaultValue: `Manage ${source.name}`
+                      })}
+                      aria-label={t('rules.originMenu.manage', {
+                        name: source.name,
+                        defaultValue: `Manage ${source.name}`
+                      })}
+                      className={`px-1.5 h-full inline-flex items-center transition-colors ${
+                        active
+                          ? 'text-primary-foreground/70 hover:text-primary-foreground'
+                          : 'text-default-400 hover:text-foreground'
+                      }`}
+                    >
+                      {isUpdating ? (
+                        <InlineSpinner className="size-3" />
+                      ) : (
+                        <LuEllipsis className="size-3.5" />
+                      )}
+                    </button>
+                  </DropdownMenuTrigger>
+                </div>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      if (source.backing === 'profile' && source.profile) {
+                        setImportItem(source.profile)
+                      } else if (source.backing === 'override' && source.override) {
+                        setEditingOverrideInfo(source.override)
+                      } else if (source.backing === 'geo' && source.geoKey) {
+                        setEditingGeoSource(source.geoKey)
+                      }
+                    }}
+                  >
+                    {t('profiles.editInfo.title')}
+                  </DropdownMenuItem>
+                  {source.canUpdate && (
+                    <DropdownMenuItem
+                      disabled={updatingSourceId !== null}
+                      onSelect={() => void handleUpdateSource(source)}
+                    >
+                      {t('common.update', 'Update')}
+                    </DropdownMenuItem>
+                  )}
+                  {source.canEditFile && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        if (source.backing === 'profile' && source.profile) {
+                          setEditingFileId(source.profile.id)
+                        } else if (source.backing === 'override' && source.override) {
+                          setEditingOverrideFile(source.override)
+                        }
+                      }}
+                    >
+                      {t('profiles.editFile.title')}
+                    </DropdownMenuItem>
+                  )}
+                  {source.backing === 'override' && source.override && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        const target = source.override
+                        if (!target) return
+                        void updateOverrideItem({ ...target, global: !target.global })
+                      }}
+                    >
+                      {source.enabled
+                        ? t('rules.originMenu.disable', 'Disable')
+                        : t('rules.originMenu.enable', 'Enable')}
+                    </DropdownMenuItem>
+                  )}
+                  {source.canDelete && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-danger focus:text-danger"
+                        onSelect={() => setDeleteConfirmSource(source)}
+                      >
+                        {t('common.delete')}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )
+          })}
+        </ScrollableChipStrip>
+      )}
+
+      {showRuleFilters && !editing && isRuleFilterBarOpen && (
+        <NotionFilterBar
+          open={isRuleFilterBarOpen}
+          properties={notionRuleProperties}
+          rules={notionRuleFilters}
+          onRulesChange={setNotionRuleFilters}
+          sortProperties={editing ? [] : notionRuleSortProperties}
+          sorts={activeRuleSorts}
+          onSortsChange={handleRuleSortsChange}
+          onReset={() => {
+            setNotionRuleFilters([])
+            setShowRuleSortPill(false)
+            setIsRuleFilterBarOpen(false)
+            setRuleSortBy('current')
+            setRuleSortDirection('asc')
+          }}
+          pendingOpen={pendingRuleFilterBarOpen}
+          onConsumePendingOpen={consumePendingRuleFilterBarOpen}
+        />
+      )}
+    </div>
+  )
+
   const bodyContent = (
     <div className="flex flex-1 min-h-0 flex-col w-full">
       {importItem && (
@@ -1088,31 +1442,218 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         />
       )}
       {editingFileId && <EditFileModal id={editingFileId} onClose={() => setEditingFileId(null)} />}
-      {deleteConfirmItem && (
+      {editingOverrideInfo && (
+        <OverrideEditInfoModal
+          item={editingOverrideInfo}
+          updateOverrideItem={updateOverrideItem}
+          onClose={() => setEditingOverrideInfo(null)}
+        />
+      )}
+      {editingOverrideFile && (
+        <OverrideEditFileModal
+          id={editingOverrideFile.id}
+          language={editingOverrideFile.ext === 'yaml' ? 'yaml' : 'javascript'}
+          onClose={() => setEditingOverrideFile(null)}
+        />
+      )}
+      {deleteConfirmSource && (
         <BaseConfirmModal
           isOpen
           title={t('profiles.deleteConfirm.title')}
           content={t('profiles.deleteConfirm.content', {
-            name: deleteConfirmItem.name || deleteConfirmItem.id
+            name: deleteConfirmSource.name
           })}
-          onCancel={() => setDeleteConfirmItem(null)}
+          onCancel={() => setDeleteConfirmSource(null)}
           onConfirm={async () => {
-            if (originFilter === `profile:${deleteConfirmItem.id}`) {
+            if (originFilter === deleteConfirmSource.id) {
               setOriginFilter('all')
             }
-            await removeProfileItem(deleteConfirmItem.id)
-            mutateProfileConfig()
-            setDeleteConfirmItem(null)
+            if (deleteConfirmSource.backing === 'profile' && deleteConfirmSource.profile) {
+              await removeProfileItem(deleteConfirmSource.profile.id)
+              mutateProfileConfig()
+            } else if (deleteConfirmSource.backing === 'override' && deleteConfirmSource.override) {
+              await removeOverrideItem(deleteConfirmSource.override.id)
+              mutateOverrideConfig()
+            }
+            mutateCapabilities()
+            setDeleteConfirmSource(null)
           }}
         />
       )}
-      <BottomSheet
-        open={showGeoModal}
-        onClose={() => setShowGeoModal(false)}
-        title={t('rules.geoModal.title', 'Geo Database Settings')}
+      {editingGeoSource && (
+        <EditGeoSourceModal kind={editingGeoSource} onClose={() => setEditingGeoSource(null)} />
+      )}
+      {/* Rule Details Modal (matching Activity Connection Details bottom sheet) */}
+      <Dialog
+        open={Boolean(ruleToInspect)}
+        onOpenChange={(open) => !open && setRuleToInspect(null)}
       >
-        <GeoData />
-      </BottomSheet>
+        <DialogContent
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            ;(e.currentTarget as HTMLElement | null)?.focus()
+          }}
+          className="max-w-md gap-3"
+        >
+          {ruleToInspect &&
+            (() => {
+              const { rule, isOverride: inspectOverride, listIndex: inspectIdx } = ruleToInspect
+              const displayPattern = rule.payload || '*'
+              const origin = getRuleOrigin(rule.type, inspectOverride)
+              const sourceLabel =
+                origin === 'override'
+                  ? t('rules.origin.override', 'Override')
+                  : origin === 'fallback'
+                    ? t('rules.origin.fallback', 'Fallback')
+                    : getRuleOriginLabel(rule) || t('rules.origin.source', 'Source')
+              const badgeVariant = getRouteColors(rule.proxy).badgeVariant
+              const isRuleEnabled = !rule.extra?.disabled
+              const ruleIndex = rule.index ?? inspectIdx
+
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle className="flex items-center gap-2 min-w-0 pr-6">
+                      <span className="truncate font-mono text-sm">{displayPattern}</span>
+                    </DialogTitle>
+                  </DialogHeader>
+
+                  <DetailSection
+                    title={t('rules.details.title', 'Rule Details')}
+                    action={
+                      <Badge size="sm" variant={badgeVariant} className="max-w-[160px] font-mono">
+                        <span className="truncate flag-emoji">{rule.proxy}</span>
+                      </Badge>
+                    }
+                  >
+                    <DetailRow
+                      label={t('rules.filterBy.type', 'Type')}
+                      value={<span className="font-mono">{rule.type}</span>}
+                    />
+                    <DetailRow
+                      label={t('rules.form.payload', 'Pattern')}
+                      value={<span className="font-mono break-all">{displayPattern}</span>}
+                    />
+                    <DetailRow
+                      label={t('rules.origin.source', 'Source')}
+                      value={
+                        origin === 'override' ? (
+                          <span className="font-semibold text-amber-700 dark:text-amber-400">
+                            {sourceLabel}
+                          </span>
+                        ) : (
+                          sourceLabel
+                        )
+                      }
+                    />
+                    <DetailRow
+                      label={t('rules.details.status', 'Status')}
+                      value={
+                        isRuleEnabled
+                          ? t('rules.originMenu.enabled', 'Enabled')
+                          : t('rules.originMenu.disabled', 'Disabled')
+                      }
+                    />
+                    {rule.extra && (
+                      <DetailRow
+                        label={t('rules.details.matches', 'Matches')}
+                        value={
+                          <span className="font-mono tabular-nums">
+                            {rule.extra.hitCount.toLocaleString()}
+                            {rule.extra.missCount > 0
+                              ? ` · ${rule.extra.missCount.toLocaleString()} misses`
+                              : ''}
+                          </span>
+                        }
+                      />
+                    )}
+                    {rule.extra?.hitAt && (
+                      <DetailRow
+                        label={t('rules.details.lastHit', 'Last Hit')}
+                        value={
+                          <span className="font-mono tabular-nums">
+                            {new Date(rule.extra.hitAt).toLocaleString()}
+                          </span>
+                        }
+                      />
+                    )}
+                  </DetailSection>
+
+                  <DialogFooter className="border-t border-divider/60 pt-3 sm:justify-between">
+                    <div className="flex items-center gap-2">
+                      {inspectOverride && (
+                        <Button
+                          size="sm"
+                          color="danger"
+                          variant="flat"
+                          className="text-xs"
+                          onPress={() => {
+                            void handleDeleteOverrideRule(rule).then(() => setRuleToInspect(null))
+                          }}
+                        >
+                          {t('common.delete', 'Delete')}
+                        </Button>
+                      )}
+                      {rule.extra && (
+                        <Button
+                          size="sm"
+                          variant="flat"
+                          className="text-xs"
+                          isDisabled={togglingInspectRule}
+                          onPress={() => {
+                            if (togglingInspectRule) return
+                            setTogglingInspectRule(true)
+                            const nextDisabled = isRuleEnabled
+                            void mihomoRulesDisable({ [ruleIndex]: nextDisabled })
+                              .then(() => {
+                                mutate()
+                                setRuleToInspect((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        rule: {
+                                          ...prev.rule,
+                                          extra: prev.rule.extra
+                                            ? { ...prev.rule.extra, disabled: nextDisabled }
+                                            : prev.rule.extra
+                                        }
+                                      }
+                                    : null
+                                )
+                              })
+                              .catch((err) => {
+                                toast.error(String(err))
+                              })
+                              .finally(() => setTogglingInspectRule(false))
+                          }}
+                        >
+                          {togglingInspectRule && <InlineSpinner className="size-3" />}
+                          {isRuleEnabled
+                            ? t('rules.item.disable', 'Disable')
+                            : t('rules.item.enable', 'Enable')}
+                        </Button>
+                      )}
+                    </div>
+                    <Button
+                      size="sm"
+                      color="primary"
+                      className="text-xs font-medium"
+                      onPress={() => {
+                        setRuleToInspect(null)
+                        openEditModal(rule, inspectOverride)
+                      }}
+                    >
+                      {inspectOverride
+                        ? t('rules.editSheet.editTitle', 'Edit Override')
+                        : t('rules.editSheet.createOverride', 'Create Override')}
+                    </Button>
+                  </DialogFooter>
+                </>
+              )
+            })()}
+        </DialogContent>
+      </Dialog>
       {editing && editor && (
         <RuleEditorModal
           index={editor.index}
@@ -1144,10 +1685,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="text-2xs font-medium text-muted-foreground">
-                {t('rules.form.ruleType', 'Rule Type')}
+                {t('rules.form.type', 'Type')}
               </label>
               <select
-                aria-label={t('rules.form.ruleType', 'Rule Type')}
+                aria-label={t('rules.form.type', 'Type')}
                 value={editRuleType}
                 onChange={(e) => setEditRuleType(e.target.value)}
                 className="w-full h-9 px-2.5 text-xs font-mono rounded-lg border border-divider bg-background text-foreground outline-none focus:border-primary"
@@ -1163,13 +1704,13 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             {editRuleType !== 'MATCH' && (
               <div className="space-y-1.5">
                 <label className="text-2xs font-medium text-muted-foreground">
-                  {t('rules.form.payload', 'Payload')}
+                  {t('rules.form.rule', 'Rule')}
                 </label>
                 {['AND', 'OR', 'NOT'].includes(editRuleType.toUpperCase()) ||
                 editRulePayload.length > 48 ? (
                   <textarea
                     rows={3}
-                    aria-label={t('rules.form.payload', 'Payload')}
+                    aria-label={t('rules.form.rule', 'Rule')}
                     value={editRulePayload}
                     onChange={(e) => setEditRulePayload(e.target.value)}
                     placeholder={t(
@@ -1181,7 +1722,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                 ) : (
                   <input
                     type="text"
-                    aria-label={t('rules.form.payload', 'Payload')}
+                    aria-label={t('rules.form.rule', 'Rule')}
                     value={editRulePayload}
                     onChange={(e) => setEditRulePayload(e.target.value)}
                     placeholder={t(
@@ -1196,10 +1737,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
             <div className="space-y-1.5">
               <label className="text-2xs font-medium text-muted-foreground">
-                {t('rules.form.targetProxy', 'Target Proxy')}
+                {t('rules.form.route', 'Route')}
               </label>
               <select
-                aria-label={t('rules.form.targetProxy', 'Target Proxy')}
+                aria-label={t('rules.form.route', 'Route')}
                 value={editRuleTarget}
                 onChange={(e) => setEditRuleTarget(e.target.value)}
                 className="w-full h-9 px-2.5 text-xs font-medium rounded-lg border border-divider bg-background text-foreground outline-none focus:border-primary"
@@ -1287,31 +1828,31 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         <div data-review-target="quick-rule-bar" className="space-y-3">
           <div className="space-y-1.5">
             <label className="text-2xs font-medium text-muted-foreground">
-              {t('rules.form.ruleType', 'Rule Type')}
+              {t('rules.form.type', 'Type')}
             </label>
             <select
-              aria-label={t('rules.form.ruleType', 'Rule Type')}
+              aria-label={t('rules.form.type', 'Type')}
               value={quickRuleType}
               onChange={(e) => setQuickRuleType(e.target.value)}
               className="w-full h-9 px-2.5 text-xs font-mono rounded-lg border border-divider bg-background text-foreground outline-none focus:border-primary"
             >
-              <option value="DOMAIN-SUFFIX">DOMAIN-SUFFIX</option>
-              <option value="DOMAIN">DOMAIN</option>
-              <option value="DOMAIN-KEYWORD">DOMAIN-KEYWORD</option>
-              <option value="IP-CIDR">IP-CIDR</option>
-              <option value="PROCESS-NAME">PROCESS-NAME</option>
-              <option value="MATCH">MATCH</option>
+              {editRuleTypeOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
             </select>
           </div>
 
           {quickRuleType !== 'MATCH' && (
             <div className="space-y-1.5">
               <label className="text-2xs font-medium text-muted-foreground">
-                {t('rules.form.hostPattern', 'Host / Pattern')}
+                {t('rules.form.rule', 'Rule')}
               </label>
               <input
                 type="text"
                 autoFocus
+                aria-label={t('rules.form.rule', 'Rule')}
                 placeholder={t(
                   'rules.form.hostPatternPlaceholder',
                   'e.g. openai.com or 192.168.1.0/24'
@@ -1328,10 +1869,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
           <div className="space-y-1.5">
             <label className="text-2xs font-medium text-muted-foreground">
-              {t('rules.form.destinationProxyGroup', 'Destination Proxy / Group')}
+              {t('rules.form.route', 'Route')}
             </label>
             <select
-              aria-label={t('rules.form.targetProxy', 'Target Proxy')}
+              aria-label={t('rules.form.route', 'Route')}
               value={quickRuleTarget}
               onChange={(e) => setQuickRuleTarget(e.target.value)}
               className="w-full h-9 px-2.5 text-xs font-medium rounded-lg border border-divider bg-background text-foreground outline-none focus:border-primary"
@@ -1387,303 +1928,15 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         </div>
       </BottomSheet>
 
-      <div data-review-target="routing-toolbar" className="shrink-0 z-30 glass-chrome">
-        {embedded && (
-          <div className="page-frame page-gutter py-2 flex items-center justify-between gap-2 border-b border-divider/45">
+      {embedded && (
+        <div className="border-b border-divider/45 bg-background/50">
+          <div className="page-frame page-gutter py-2 flex items-center justify-between gap-2">
             {routingRulesSwitch}
             {toolbarHeader}
           </div>
-        )}
-
-        {/* Unified Filter & Test Area */}
-        <div className={`page-frame page-gutter space-y-2 pb-2 ${embedded ? 'pt-2' : ''}`}>
-          {!routingRulesEnabled && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs">
-              <span className="min-w-0 truncate text-amber-800 dark:text-amber-300">
-                {t(
-                  'rules.banner.disabledNotice',
-                  'All routing rules turned off · traffic routes via selected proxy'
-                )}
-              </span>
-              <button
-                type="button"
-                disabled={togglingRoutingRules}
-                onClick={() => void handleToggleRoutingRules(true)}
-                className="shrink-0 font-medium text-primary hover:underline"
-              >
-                {t('rules.banner.turnOn', 'Turn on')}
-              </button>
-            </div>
-          )}
-
-          {showRuleFilters && !editing && ruleSortBy !== 'current' && (
-            <p className="text-xs text-default-500 truncate">
-              {t('rules.banner.sortedNotice', 'Sorted for display; routing order is unchanged.')}
-            </p>
-          )}
-
-          {/* Single Source & Database Filter Strip */}
-          <ScrollableChipStrip
-            ariaLabel={t('rules.originStrip.ariaLabel', 'Source and database filters')}
-            stripClassName="gap-1"
-          >
-            <button
-              type="button"
-              data-review-origin="all"
-              onClick={() => setOriginFilter('all')}
-              data-selected={originFilter === 'all'}
-              aria-pressed={originFilter === 'all'}
-              className="filter-tab px-2.5"
-            >
-              {t('rules.all', 'All')}
-            </button>
-            {(
-              [
-                { key: 'geoip', label: 'GeoIP' },
-                { key: 'geosite', label: 'GeoSite' },
-                { key: 'mmdb', label: 'MMDB' },
-                { key: 'asn', label: 'ASN' }
-              ] as const
-            ).map((db) => {
-              const active = originFilter === db.key
-              return (
-                <DropdownMenu
-                  key={db.key}
-                  open={geoMenuKey === db.key}
-                  onOpenChange={(open) => setGeoMenuKey(open ? db.key : null)}
-                >
-                  <div
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      setGeoMenuKey(db.key)
-                    }}
-                    data-selected={active}
-                    className="filter-tab"
-                  >
-                    <button
-                      type="button"
-                      data-review-origin={db.key}
-                      aria-pressed={active}
-                      onClick={() => setOriginFilter((prev) => (prev === db.key ? 'all' : db.key))}
-                      className="pl-2.5 pr-1 h-full inline-flex items-center gap-1 font-medium"
-                    >
-                      <span>{db.label}</span>
-                    </button>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        title={t('rules.originMenu.manage', {
-                          name: db.label,
-                          defaultValue: `Manage ${db.label}`
-                        })}
-                        aria-label={t('rules.originMenu.manage', {
-                          name: db.label,
-                          defaultValue: `Manage ${db.label}`
-                        })}
-                        className={`px-1.5 h-full inline-flex items-center transition-colors ${
-                          active
-                            ? 'text-primary-foreground/70 hover:text-primary-foreground'
-                            : 'text-default-400 hover:text-foreground'
-                        }`}
-                      >
-                        <LuEllipsis className="size-3.5" />
-                      </button>
-                    </DropdownMenuTrigger>
-                  </div>
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuItem onSelect={() => setShowGeoModal(true)}>
-                      {t('rules.originMenu.configureGeoData', 'Configure GeoData')}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )
-            })}
-            {profileItems.map((item) => {
-              const flagKey: RuleOriginFilter = `profile:${item.id}`
-              const active = originFilter === flagKey
-              const label = item.name || item.id || 'source'
-              return (
-                <DropdownMenu
-                  key={flagKey}
-                  open={sourceMenuId === item.id}
-                  onOpenChange={(open) => setSourceMenuId(open ? item.id : null)}
-                >
-                  <div
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      setSourceMenuId(item.id)
-                    }}
-                    data-selected={active}
-                    className="filter-tab"
-                  >
-                    <button
-                      type="button"
-                      data-review-origin={flagKey}
-                      aria-pressed={active}
-                      onClick={() =>
-                        setOriginFilter((prev) => (prev === flagKey ? 'all' : flagKey))
-                      }
-                      className="pl-2.5 pr-1 h-full inline-flex items-center gap-1.5 font-medium"
-                    >
-                      <span title={label} className="max-w-36 truncate">
-                        {label}
-                      </span>
-                    </button>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        title={t('rules.originMenu.manage', {
-                          name: label,
-                          defaultValue: `Manage ${label}`
-                        })}
-                        aria-label={t('rules.originMenu.manage', {
-                          name: label,
-                          defaultValue: `Manage ${label}`
-                        })}
-                        className={`px-1.5 h-full inline-flex items-center transition-colors ${
-                          active
-                            ? 'text-primary-foreground/70 hover:text-primary-foreground'
-                            : 'text-default-400 hover:text-foreground'
-                        }`}
-                      >
-                        <LuEllipsis className="size-3.5" />
-                      </button>
-                    </DropdownMenuTrigger>
-                  </div>
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuItem onSelect={() => setImportItem(item)}>
-                      {t('profiles.editInfo.title')}
-                    </DropdownMenuItem>
-                    {canEditProfileFile(item) && (
-                      <DropdownMenuItem onSelect={() => setEditingFileId(item.id)}>
-                        {t('profiles.editFile.title')}
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-danger focus:text-danger"
-                      onSelect={() => setDeleteConfirmItem(item)}
-                    >
-                      {t('common.delete')}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )
-            })}
-            {sourceOverrideItems.map((item) => {
-              const flagKey: RuleOriginFilter = `override:${item.id}`
-              const active = originFilter === flagKey
-              const label = item.name || item.id || 'script'
-              return (
-                <DropdownMenu
-                  key={flagKey}
-                  open={sourceMenuId === `ovr:${item.id}`}
-                  onOpenChange={(open) => setSourceMenuId(open ? `ovr:${item.id}` : null)}
-                >
-                  <div
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      setSourceMenuId(`ovr:${item.id}`)
-                    }}
-                    data-selected={active}
-                    className="filter-tab"
-                  >
-                    <button
-                      type="button"
-                      data-review-origin={flagKey}
-                      aria-pressed={active}
-                      onClick={() =>
-                        setOriginFilter((prev) => (prev === flagKey ? 'all' : flagKey))
-                      }
-                      className="pl-2.5 pr-1 h-full inline-flex items-center gap-1.5 font-medium"
-                    >
-                      {item.global && (
-                        <span
-                          title={t('rules.originMenu.enabled', 'Enabled')}
-                          className="size-1.5 rounded-full shrink-0 bg-emerald-500"
-                        />
-                      )}
-                      <span title={label} className="max-w-36 truncate">
-                        {label}
-                      </span>
-                      <span
-                        className={`text-2xs ${
-                          active ? 'text-primary-foreground/75' : 'text-default-400'
-                        }`}
-                      >
-                        {item.ext || 'js'}
-                      </span>
-                    </button>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        title={t('rules.originMenu.manage', {
-                          name: label,
-                          defaultValue: `Manage ${label}`
-                        })}
-                        aria-label={t('rules.originMenu.manage', {
-                          name: label,
-                          defaultValue: `Manage ${label}`
-                        })}
-                        className={`px-1.5 h-full inline-flex items-center transition-colors ${
-                          active
-                            ? 'text-primary-foreground/70 hover:text-primary-foreground'
-                            : 'text-default-400 hover:text-foreground'
-                        }`}
-                      >
-                        <LuEllipsis className="size-3.5" />
-                      </button>
-                    </DropdownMenuTrigger>
-                  </div>
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        void updateOverrideItem({ ...item, global: !item.global })
-                      }}
-                    >
-                      {item.global
-                        ? t('rules.originMenu.disable', 'Disable')
-                        : t('rules.originMenu.enable', 'Enable')}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-danger focus:text-danger"
-                      onSelect={async () => {
-                        if (originFilter === flagKey) setOriginFilter('all')
-                        await removeOverrideItem(item.id)
-                        mutateOverrideConfig()
-                      }}
-                    >
-                      {t('common.delete')}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )
-            })}
-          </ScrollableChipStrip>
-
-          {showRuleFilters && isRuleFilterBarOpen && (
-            <NotionFilterBar
-              open={isRuleFilterBarOpen}
-              properties={notionRuleProperties}
-              rules={notionRuleFilters}
-              onRulesChange={setNotionRuleFilters}
-              sortProperties={editing ? [] : notionRuleSortProperties}
-              sorts={activeRuleSorts}
-              onSortsChange={handleRuleSortsChange}
-              onReset={() => {
-                setNotionRuleFilters([])
-                setShowRuleSortPill(false)
-                setIsRuleFilterBarOpen(false)
-                setRuleSortBy('current')
-                setRuleSortDirection('asc')
-              }}
-              pendingOpen={pendingRuleFilterBarOpen}
-              onConsumePendingOpen={consumePendingRuleFilterBarOpen}
-            />
-          )}
+          <div className="page-frame page-gutter pb-2">{subheaderContent}</div>
         </div>
-      </div>
+      )}
       {editing ? (
         <>
           {!data && !error && (
@@ -1751,11 +2004,33 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       ) : (
         <div
           data-review-target="routing-list"
-          className={`page-frame flex-1 min-h-0 transition-opacity ${
+          className={`@container flex flex-1 min-h-0 flex-col border-t border-divider transition-opacity ${
             routingRulesEnabled ? '' : 'opacity-50'
           }`}
         >
-          {unifiedListItems.length === 0 ? (
+          {rules === undefined ? (
+            <div
+              className="flex-1 min-h-0 overflow-hidden"
+              role="status"
+              aria-label={t('rules.loading', 'Loading rules')}
+            >
+              {Array.from({ length: 10 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="flex h-[30px] items-center justify-between gap-3 border-b border-divider/35 px-2.5"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span
+                      className="skeleton-shimmer h-3 rounded"
+                      style={{ width: `${32 + ((idx * 17) % 34)}%` }}
+                    />
+                    <span className="skeleton-shimmer h-2.5 w-14 rounded opacity-70" />
+                  </div>
+                  <span className="skeleton-shimmer h-4 w-16 shrink-0 rounded" />
+                </div>
+              ))}
+            </div>
+          ) : unifiedListItems.length === 0 ? (
             <div className="page-gutter py-10 text-center space-y-1.5">
               <div className="empty-state-title">
                 {t('rules.empty.title', 'No matching rules found')}
@@ -1768,31 +2043,180 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
               </div>
             </div>
           ) : (
-            <Virtuoso
-              className="h-full"
-              data={unifiedListItems}
-              itemContent={(i, entry) => {
-                const overrideRow = Boolean(entry.forceOverride)
-                return (
-                  <div className={isReviewCurrentVersion() && i === 0 ? 'pt-3' : ''}>
-                    <RuleItem
-                      index={entry.rule.index ?? entry.listIndex}
-                      type={entry.rule.type}
-                      payload={entry.rule.payload}
-                      proxy={entry.rule.proxy}
-                      size={entry.rule.size}
-                      extra={entry.rule.extra}
-                      isOverride={overrideRow}
-                      originLabel={getRuleOriginLabel(entry.rule)}
-                      onEdit={() => openEditModal(entry.rule, overrideRow)}
-                      onDelete={
-                        overrideRow ? () => handleDeleteOverrideRule(entry.rule) : undefined
-                      }
-                    />
+            <>
+              {!isReviewCurrentVersion() && (
+                <div className="flex h-7 shrink-0 items-center gap-2 px-2.5 border-b border-divider/60 bg-content1/50 text-2xs font-medium text-default-500">
+                  <div className="flex-1 min-w-0 truncate">
+                    {t('rules.filterBy.payload', 'Rule')}
                   </div>
-                )
-              }}
-            />
+                  <div className="hidden @[760px]:block w-[112px] shrink-0 truncate">
+                    {t('rules.filterBy.type', 'Type')}
+                  </div>
+                  <div className="hidden @[540px]:block w-[96px] @[760px]:w-[104px] shrink-0 truncate">
+                    {t('rules.origin.source', 'Source')}
+                  </div>
+                  <div className="hidden @[640px]:block w-[64px] shrink-0 text-right whitespace-nowrap">
+                    Hits
+                  </div>
+                  <div className="w-[92px] @[540px]:w-[116px] shrink-0 truncate text-right @[540px]:text-left">
+                    {t('rules.filterBy.destination', 'Route')}
+                  </div>
+                  <div className="w-6 shrink-0" aria-hidden="true" />
+                </div>
+              )}
+              <div className="flex-1 min-h-0">
+                {groupedRuleSections ? (
+                  <GroupedVirtuoso
+                    key={`grouped-${ruleGroupBy}`}
+                    className="h-full"
+                    groupCounts={groupedRuleSections.groupCounts}
+                    defaultItemHeight={30}
+                    computeItemKey={(index, groupIndex) => `${ruleGroupBy}-${groupIndex}-${index}`}
+                    groupContent={(groupIndex) => {
+                      const group = groupedRuleSections.groupsList[groupIndex]
+                      if (!group) return null
+                      const isExpanded = !collapsedRuleGroups.has(group.key)
+                      const hasVisibleChildren = isExpanded && group.items.length > 0
+                      return (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleRuleGroup(group.key)}
+                          className={`w-full h-[30px] px-2.5 flex items-center justify-between gap-2 text-left border-b bg-content1/70 hover:bg-content2/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                            hasVisibleChildren ? 'border-divider/55' : 'border-divider/45'
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                            <span className="flag-emoji truncate text-xs font-semibold text-foreground">
+                              {group.label}
+                            </span>
+                            <span className="text-2xs font-mono tabular-nums text-default-400 shrink-0">
+                              {group.items.length.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {group.totalHits > 0 && (
+                              <span className="metric-badge bg-content2 text-default-700 font-mono tabular-nums">
+                                {group.totalHits.toLocaleString()} hits
+                              </span>
+                            )}
+                            <span
+                              aria-hidden="true"
+                              className="inline-flex size-5 items-center justify-center rounded text-default-500"
+                            >
+                              <LuChevronDown
+                                className={`size-3.5 transition-transform duration-150 ease-[var(--ease-out)] ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </span>
+                          </div>
+                        </button>
+                      )
+                    }}
+                    itemContent={(index, groupIndex) => {
+                      const group = groupedRuleSections.groupsList[groupIndex]
+                      if (!group) return null
+                      const innerIndex = index - groupedRuleSections.groupOffsets[groupIndex]
+                      const entry = group.items[innerIndex]
+                      if (!entry) return null
+                      const overrideRow = Boolean(entry.forceOverride)
+                      return (
+                        <RuleItem
+                          index={entry.rule.index ?? entry.listIndex}
+                          type={entry.rule.type}
+                          payload={entry.rule.payload}
+                          proxy={entry.rule.proxy}
+                          size={entry.rule.size}
+                          extra={entry.rule.extra}
+                          isOverride={overrideRow}
+                          striped={innerIndex % 2 === 1}
+                          grouped
+                          originLabel={getRuleOriginLabel(entry.rule)}
+                          onInspect={() =>
+                            setRuleToInspect({
+                              rule: entry.rule,
+                              isOverride: overrideRow,
+                              listIndex: entry.listIndex
+                            })
+                          }
+                          onEdit={() => openEditModal(entry.rule, overrideRow)}
+                          onDelete={
+                            overrideRow ? () => handleDeleteOverrideRule(entry.rule) : undefined
+                          }
+                        />
+                      )
+                    }}
+                  />
+                ) : (
+                  <Virtuoso
+                    key="flat"
+                    className="h-full"
+                    data={unifiedListItems}
+                    defaultItemHeight={30}
+                    itemContent={(i, entry) => {
+                      const overrideRow = Boolean(entry.forceOverride)
+                      return (
+                        <div className={isReviewCurrentVersion() && i === 0 ? 'pt-3' : ''}>
+                          <RuleItem
+                            index={entry.rule.index ?? entry.listIndex}
+                            type={entry.rule.type}
+                            payload={entry.rule.payload}
+                            proxy={entry.rule.proxy}
+                            size={entry.rule.size}
+                            extra={entry.rule.extra}
+                            isOverride={overrideRow}
+                            striped={i % 2 === 1}
+                            originLabel={getRuleOriginLabel(entry.rule)}
+                            onInspect={() =>
+                              setRuleToInspect({
+                                rule: entry.rule,
+                                isOverride: overrideRow,
+                                listIndex: entry.listIndex
+                              })
+                            }
+                            onEdit={() => openEditModal(entry.rule, overrideRow)}
+                            onDelete={
+                              overrideRow ? () => handleDeleteOverrideRule(entry.rule) : undefined
+                            }
+                          />
+                        </div>
+                      )
+                    }}
+                  />
+                )}
+              </div>
+              {!isReviewCurrentVersion() && (
+                <footer className="shrink-0 h-6 px-2.5 border-t border-divider bg-content1/50 flex items-center justify-between gap-2 text-2xs font-mono tabular-nums text-default-500">
+                  <span className="truncate">
+                    {groupedRuleSections
+                      ? `${groupedRuleSections.groupsList.length} groups · `
+                      : ''}
+                    {unifiedListItems.length.toLocaleString()} rules
+                    {overrideRules.length > 0 ? ` · ${overrideRules.length} overrides` : ''}
+                  </span>
+                  <span className="shrink-0">
+                    {ruleGroupBy !== 'none'
+                      ? `Grouped: ${
+                          { none: 'None', route: 'Route', type: 'Type', origin: 'Origin' }[
+                            ruleGroupBy
+                          ]
+                        }`
+                      : ruleSortBy === 'current'
+                        ? 'Match order'
+                        : `Sorted: ${
+                            {
+                              current: 'Match order',
+                              payload: 'Rule',
+                              type: 'Type',
+                              proxy: 'Route',
+                              origin: 'Origin'
+                            }[ruleSortBy]
+                          } (${ruleSortDirection === 'asc' ? 'A→Z' : 'Z→A'})`}
+                  </span>
+                </footer>
+              )}
+            </>
           )}
         </div>
       )}
@@ -1808,11 +2232,12 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       scrollable={false}
       title={
         <div className="inline-flex max-w-full min-w-0 items-center gap-1.5">
-          <PageTitleHelp kind="rules" title={t('rules.routingTitle', 'Routing')} />
+          <span className="truncate">{t('rules.routingTitle', 'Routing')}</span>
           {routingRulesSwitch}
         </div>
       }
       header={toolbarHeader}
+      subheader={subheaderContent}
     >
       {bodyContent}
     </BasePage>

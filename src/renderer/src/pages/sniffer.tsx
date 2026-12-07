@@ -19,9 +19,11 @@ interface SnifferProps {
 const Sniffer: React.FC<SnifferProps> = ({ embedded = false }) => {
   const { t } = useTranslation()
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
-  const { appConfig } = useAppConfig()
+  const { appConfig, patchAppConfig } = useAppConfig()
   const { isLocalActive } = useActiveProfile()
   const { controlSniff = DEFAULT_CONTROL_SNIFF } = appConfig || {}
+  const [saving, setSaving] = useState(false)
+  const [togglingControlSniff, setTogglingControlSniff] = useState(false)
   const { sniffer } = controledMihomoConfig || {}
   const {
     enable = DEFAULT_MIHOMO_SNIFFER_CONFIG.enable,
@@ -55,15 +57,18 @@ const Sniffer: React.FC<SnifferProps> = ({ embedded = false }) => {
   }
 
   const onSave = async (patch: Partial<IMihomoConfig>): Promise<void> => {
+    setSaving(true)
     try {
-      setChanged(false)
       await patchControledMihomoConfig(patch)
 
       if (!isLocalActive && controlSniff) {
         await mihomoHotReloadConfig()
       }
+      setChanged(false)
     } catch (e) {
       showErrorSync(e, t('common.error.snifferConfigSaveFailed'))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -125,6 +130,7 @@ const Sniffer: React.FC<SnifferProps> = ({ embedded = false }) => {
       size="sm"
       className="app-nodrag"
       color="primary"
+      isLoading={saving}
       onPress={() =>
         onSave({
           sniffer: {
@@ -146,13 +152,36 @@ const Sniffer: React.FC<SnifferProps> = ({ embedded = false }) => {
   ) : null
 
   const content = (
-    <div className={embedded ? 'w-full flex flex-col gap-4' : 'mobile-page flex flex-col gap-4'}>
+    <div
+      className={embedded ? 'w-full flex flex-col gap-2.5' : 'mobile-page flex flex-col gap-2.5'}
+    >
       {embedded && saveButton && (
         <div className="flex justify-end sticky top-0 z-10 bg-background/90 backdrop-blur-sm py-2 border-b border-divider/60">
           {saveButton}
         </div>
       )}
       <SettingCard title={t('sniffer.title')}>
+        {!isLocalActive && (
+          <SettingItem title={t('sniffer.controlSniff', 'Override Profile Sniffer')} divider>
+            <Switch
+              size="sm"
+              isSelected={controlSniff}
+              isDisabled={togglingControlSniff}
+              onValueChange={async (v) => {
+                if (togglingControlSniff) return
+                setTogglingControlSniff(true)
+                try {
+                  await patchAppConfig({ controlSniff: v })
+                  await mihomoHotReloadConfig()
+                } catch (e) {
+                  showErrorSync(e, t('common.error.snifferConfigSaveFailed'))
+                } finally {
+                  setTogglingControlSniff(false)
+                }
+              }}
+            />
+          </SettingItem>
+        )}
         {!isLocalActive && (
           <SettingItem title={t('sniffer.enable')} divider>
             <Switch

@@ -7,8 +7,6 @@ import { Button } from '@renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { LuSettings, LuCpu, LuNetwork, LuDatabase } from 'react-icons/lu'
 import { IoLogoGithub } from 'react-icons/io5'
-import { FaTelegramPlane } from 'react-icons/fa'
-import { CgWebsite } from 'react-icons/cg'
 import { useSearchParams } from 'react-router-dom'
 import MihomoPage from '@renderer/pages/mihomo'
 import TunPage from '@renderer/pages/tun'
@@ -221,7 +219,9 @@ const SettingsHubV2: React.FC = () => {
   useEffect(() => {
     if (!targetSection) return
     const timer = window.setTimeout(() => {
-      const el = document.getElementById(`settings-section-${targetSection}`)
+      const el =
+        document.getElementById(`v2-${targetSection}`) ??
+        document.getElementById(`settings-section-${targetSection}`)
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       setTargetSection(undefined)
     }, 60)
@@ -293,42 +293,14 @@ const SettingsHubV2: React.FC = () => {
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label="Docs"
-            className="size-7 text-default-500 hover:text-foreground"
-            onClick={() => window.open('https://mihomo.party')}
-          >
-            <CgWebsite className="size-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Docs</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            size="icon-sm"
-            variant="ghost"
             aria-label="GitHub"
             className="size-7 text-default-500 hover:text-foreground"
-            onClick={() => window.open('https://github.com/mihomo-party-org/clash-party')}
+            onClick={() => window.open('https://github.com/clash-neo/clash-neo')}
           >
             <IoLogoGithub className="size-4" />
           </Button>
         </TooltipTrigger>
         <TooltipContent>GitHub</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Telegram"
-            className="size-7 text-default-500 hover:text-foreground"
-            onClick={() => window.open('https://t.me/clash_party')}
-          >
-            <FaTelegramPlane className="size-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Telegram</TooltipContent>
       </Tooltip>
     </div>
   )

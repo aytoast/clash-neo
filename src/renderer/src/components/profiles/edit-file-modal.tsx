@@ -1,4 +1,5 @@
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button } from '@heroui/react'
+import { toast } from '@renderer/components/base/toast'
 import React, { useEffect, useState } from 'react'
 import { getProfileStr, setProfileStr } from '@renderer/utils/ipc'
 import { useNavigate } from 'react-router-dom'
@@ -13,6 +14,7 @@ interface Props {
 const EditFileModal: React.FC<Props> = (props) => {
   const { id, onClose } = props
   const [currData, setCurrData] = useState('')
+  const [saving, setSaving] = useState(false)
   const navigate = useNavigate()
   const { t } = useTranslation()
 
@@ -27,12 +29,13 @@ const EditFileModal: React.FC<Props> = (props) => {
     <Modal
       backdrop="blur"
       classNames={{ backdrop: 'top-[32px]' }}
-      size="md"
+      size="5xl"
+      hideCloseButton
       isOpen={true}
       onOpenChange={onClose}
       scrollBehavior="inside"
     >
-      <ModalContent className="h-[78vh]">
+      <ModalContent className="h-full w-[calc(100%-100px)]">
         <ModalHeader className="flex">
           <div className="flex justify-start">
             <div className="flex items-center">{t('profiles.editFile.title')}</div>
@@ -44,6 +47,7 @@ const EditFileModal: React.FC<Props> = (props) => {
                 variant="light"
                 className="app-nodrag"
                 onPress={() => {
+                  onClose()
                   navigate('/override')
                 }}
               >
@@ -57,15 +61,24 @@ const EditFileModal: React.FC<Props> = (props) => {
           <BaseEditor language="yaml" value={currData} onChange={(value) => setCurrData(value)} />
         </ModalBody>
         <ModalFooter className="pt-0">
-          <Button size="sm" variant="light" onPress={onClose}>
+          <Button size="sm" variant="light" isDisabled={saving} onPress={onClose}>
             {t('common.cancel')}
           </Button>
           <Button
             size="sm"
             color="primary"
+            isLoading={saving}
             onPress={async () => {
-              await setProfileStr(id, currData)
-              onClose()
+              if (saving) return
+              setSaving(true)
+              try {
+                await setProfileStr(id, currData)
+                onClose()
+              } catch (e) {
+                toast.error(String(e))
+              } finally {
+                setSaving(false)
+              }
             }}
           >
             {t('common.confirm')}

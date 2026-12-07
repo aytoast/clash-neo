@@ -1,7 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { ThemeProvider as NextThemesProvider } from 'next-themes'
 import { HeroUIProvider } from '@heroui/react'
+import { ThemeProvider } from '@renderer/hooks/use-theme'
 import '@renderer/assets/floating.css'
 import FloatingApp from '@renderer/FloatingApp'
 import BaseErrorBoundary from './components/base/base-error-boundary'
@@ -12,7 +12,7 @@ import { ControledMihomoConfigProvider } from './hooks/use-controled-mihomo-conf
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     <HeroUIProvider>
-      <NextThemesProvider attribute="class" enableSystem defaultTheme="dark">
+      <ThemeProvider defaultTheme="dark">
         <BaseErrorBoundary>
           <AppConfigProvider>
             <ControledMihomoConfigProvider>
@@ -22,7 +22,7 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
             </ControledMihomoConfigProvider>
           </AppConfigProvider>
         </BaseErrorBoundary>
-      </NextThemesProvider>
+      </ThemeProvider>
     </HeroUIProvider>
   </React.StrictMode>
 )

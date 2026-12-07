@@ -185,7 +185,7 @@ const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
           {headerControls}
         </div>
       </div>
-      <div className={embedded ? 'flex-1 min-h-0' : 'h-[calc(100vh-76px)]'}>
+      <div className="flex-1 min-h-0">
         <Virtuoso
           ref={virtuosoRef}
           data={filteredLogs}

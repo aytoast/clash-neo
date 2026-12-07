@@ -5,6 +5,7 @@ import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { getProfileStr } from '@renderer/utils/ipc'
 import { cleanNodeName } from '@renderer/utils/clean-nodes'
 import { mergeAndDedupProfiles } from '@renderer/utils/profile-merge'
+import { LEGACY_SIMPLE_PROFILE_ID, LOCAL_PROFILE_ID } from '../../../shared/local-config'
 
 interface ProfileProxiesData {
   proxies: ReturnType<typeof mergeAndDedupProfiles>['proxies']
@@ -17,7 +18,9 @@ export function useProfileProxies(): {
   nameProviders: Record<string, string[]>
 } {
   const { profileConfig } = useProfileConfig()
-  const profileItems = profileConfig?.items ?? []
+  const profileItems = (profileConfig?.items ?? []).filter(
+    (item) => item.id !== LOCAL_PROFILE_ID && item.id !== LEGACY_SIMPLE_PROFILE_ID
+  )
   const profileIdsKey = profileItems.map((p) => p.id).join(',')
 
   const { data, mutate } = useSWR<ProfileProxiesData>(

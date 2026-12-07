@@ -20,19 +20,17 @@ interface WindowState {
   isMaximized?: boolean
 }
 
-const MOBILE_DEFAULT_WIDTH = 410
-const MOBILE_DEFAULT_HEIGHT = 780
-const MOBILE_MIN_WIDTH = 375
-const MOBILE_MAX_WIDTH = 460
-const MOBILE_MIN_HEIGHT = 640
-const MOBILE_MAX_HEIGHT = 960
+const WINDOW_DEFAULT_WIDTH = 980
+const WINDOW_DEFAULT_HEIGHT = 700
+const WINDOW_MIN_WIDTH = 375
+const WINDOW_MIN_HEIGHT = 540
 
-function clampBound(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
+function clampMin(value: number, min: number): number {
+  return Math.max(min, value)
 }
 
 // 内存态，最大化期间保留上次普通尺寸（#1954）。
-let windowState: WindowState = { width: MOBILE_DEFAULT_WIDTH, height: MOBILE_DEFAULT_HEIGHT }
+let windowState: WindowState = { width: WINDOW_DEFAULT_WIDTH, height: WINDOW_DEFAULT_HEIGHT }
 
 function windowStateFile(): string {
   return join(dataDir(), 'window-state.json')
@@ -52,17 +50,17 @@ function loadWindowState(): WindowState {
     const parsed = JSON.parse(readFileSync(windowStateFile(), 'utf-8')) as Partial<WindowState>
     if (isValidSize(parsed.width) && isValidSize(parsed.height)) {
       return {
-        width: clampBound(parsed.width, MOBILE_MIN_WIDTH, MOBILE_MAX_WIDTH),
-        height: clampBound(parsed.height, MOBILE_MIN_HEIGHT, MOBILE_MAX_HEIGHT),
+        width: clampMin(parsed.width, WINDOW_MIN_WIDTH),
+        height: clampMin(parsed.height, WINDOW_MIN_HEIGHT),
         x: isValidCoord(parsed.x) ? parsed.x : undefined,
         y: isValidCoord(parsed.y) ? parsed.y : undefined,
-        isMaximized: false
+        isMaximized: parsed.isMaximized === true
       }
     }
   } catch {
     // 缺失/损坏，回退默认
   }
-  return { width: MOBILE_DEFAULT_WIDTH, height: MOBILE_DEFAULT_HEIGHT }
+  return { width: WINDOW_DEFAULT_WIDTH, height: WINDOW_DEFAULT_HEIGHT }
 }
 
 function isNormalWindow(window: BrowserWindow): boolean {
@@ -202,19 +200,17 @@ async function createWindowInternal(): Promise<void> {
 
   Menu.setApplicationMenu(null)
   mainWindow = new BrowserWindow({
-    minWidth: MOBILE_MIN_WIDTH,
-    maxWidth: MOBILE_MAX_WIDTH,
-    minHeight: MOBILE_MIN_HEIGHT,
-    maxHeight: MOBILE_MAX_HEIGHT,
+    minWidth: WINDOW_MIN_WIDTH,
+    minHeight: WINDOW_MIN_HEIGHT,
     width: savedState.width,
     height: savedState.height,
     x: savedState.x,
     y: savedState.y,
     show: is.dev ? true : false,
     frame: useWindowFrame,
-    resizable: false,
-    maximizable: false,
-    fullscreenable: false,
+    resizable: true,
+    maximizable: true,
+    fullscreenable: true,
     titleBarStyle: useWindowFrame ? 'default' : 'hidden',
     titleBarOverlay: false,
     autoHideMenuBar: true,
@@ -257,6 +253,9 @@ async function createWindowInternal(): Promise<void> {
   // 开发模式下始终显示窗口
   if (!silentStart || is.dev) {
     clearQuitTimeout()
+    if (savedState.isMaximized) {
+      mainWindow.maximize()
+    }
     mainWindow.show()
     mainWindow.focusOnWebView()
   }

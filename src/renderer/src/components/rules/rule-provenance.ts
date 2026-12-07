@@ -7,7 +7,7 @@ export function isCustomRulesFile(item: {
   return (
     item.type === 'local' &&
     item.ext === 'yaml' &&
-    (item.id === 'custom-rules' || item.name === 'Custom Rules')
+    (item.id === 'custom-rules' || item.name === 'Custom Rules' || item.name.startsWith('Route: '))
   )
 }
 

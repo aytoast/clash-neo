@@ -7,9 +7,17 @@ import {
 } from './rule-provenance'
 
 describe('rule provenance', () => {
-  it('recognizes only the dedicated local custom rules file', () => {
+  it('recognizes local custom rules and quick-route override files', () => {
     expect(
       isCustomRulesFile({ id: 'custom-rules', name: 'Custom Rules', type: 'local', ext: 'yaml' })
+    ).toBe(true)
+    expect(
+      isCustomRulesFile({
+        id: '1a246529e88',
+        name: 'Route: taobao.com',
+        type: 'local',
+        ext: 'yaml'
+      })
     ).toBe(true)
     expect(
       isCustomRulesFile({ id: 'remote', name: 'Custom Rules', type: 'remote', ext: 'yaml' })

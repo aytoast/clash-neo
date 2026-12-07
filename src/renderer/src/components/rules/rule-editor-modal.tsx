@@ -12,6 +12,7 @@ import {
   Textarea
 } from '@heroui/react'
 import React, { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { saveLocalRules } from '@renderer/utils/ipc'
 import { parseLocalRule, LOCAL_RULE_TYPES } from '../../../../shared/local-rules'
 import type { LocalRuleEditor } from '../../../../shared/local-config'
@@ -26,6 +27,7 @@ interface Props {
 }
 
 const RuleEditorModal: React.FC<Props> = (props) => {
+  const { t } = useTranslation()
   const { index, data, onClose, onSaved } = props
   const original = index === null ? undefined : data.rules[index]
   const initialValue = original ?? props.initialValue
@@ -56,8 +58,12 @@ const RuleEditorModal: React.FC<Props> = (props) => {
     setSaving(true)
     setError('')
     try {
-      if (!form.target || !targets.includes(form.target)) throw new Error('请选择有效的目标')
-      if (form.type !== 'MATCH' && !form.payload.trim()) throw new Error('规则内容不能为空')
+      if (!form.target || !targets.includes(form.target)) {
+        throw new Error(t('rules.editor.invalidTarget', 'Please select a valid target'))
+      }
+      if (form.type !== 'MATCH' && !form.payload.trim()) {
+        throw new Error(t('rules.editor.payloadRequired', 'Rule payload cannot be empty'))
+      }
       const value =
         original && form.options.length <= 1 && JSON.stringify(form) === JSON.stringify(initial)
           ? original
@@ -70,8 +76,9 @@ const RuleEditorModal: React.FC<Props> = (props) => {
       if (
         index === null &&
         (!Number.isInteger(insertAt) || insertAt < 0 || insertAt > data.rules.length)
-      )
-        throw new Error('插入位置无效')
+      ) {
+        throw new Error(t('rules.editor.invalidInsertIndex', 'Invalid insert position'))
+      }
       await saveLocalRules(
         { action: index === null ? 'add' : 'edit', index: index ?? insertAt, value },
         data.rules
@@ -96,12 +103,16 @@ const RuleEditorModal: React.FC<Props> = (props) => {
       classNames={{ backdrop: 'top-[32px]' }}
     >
       <ModalContent>
-        <ModalHeader>{index === null ? '添加规则' : '编辑规则'}</ModalHeader>
+        <ModalHeader>
+          {index === null
+            ? t('rules.editor.addTitle', 'Add Rule')
+            : t('rules.editor.editTitle', 'Edit Rule')}
+        </ModalHeader>
         <ModalBody>
           <fieldset disabled={saving} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
             <Select
               size="sm"
-              label="类型"
+              label={t('rules.form.type', 'Type')}
               disallowEmptySelection
               selectedKeys={[form.type]}
               onSelectionChange={(keys) => {
@@ -127,7 +138,11 @@ const RuleEditorModal: React.FC<Props> = (props) => {
             </Select>
             <Select
               size="sm"
-              label={form.type === 'SUB-RULE' ? '子规则' : '目标代理'}
+              label={
+                form.type === 'SUB-RULE'
+                  ? t('rules.editor.subRule', 'Sub-rule')
+                  : t('rules.form.route', 'Route')
+              }
               selectedKeys={form.target ? [form.target] : []}
               onSelectionChange={(keys) =>
                 setForm({ ...form, target: String(Array.from(keys)[0] || '') })
@@ -141,7 +156,7 @@ const RuleEditorModal: React.FC<Props> = (props) => {
               <Select
                 size="sm"
                 className="sm:col-span-2"
-                label="规则集"
+                label={t('rules.editor.ruleSet', 'Rule Set')}
                 selectedKeys={form.payload ? [form.payload] : []}
                 onSelectionChange={(keys) =>
                   setForm({ ...form, payload: String(Array.from(keys)[0] || '') })
@@ -162,7 +177,9 @@ const RuleEditorModal: React.FC<Props> = (props) => {
                   size="sm"
                   className="sm:col-span-2 font-mono"
                   label={
-                    ['AND', 'OR', 'NOT', 'SUB-RULE'].includes(form.type) ? '匹配表达式' : '规则内容'
+                    ['AND', 'OR', 'NOT', 'SUB-RULE'].includes(form.type)
+                      ? t('rules.editor.expression', 'Match Expression')
+                      : t('rules.form.rule', 'Rule')
                   }
                   minRows={2}
                   value={form.payload}
@@ -173,7 +190,7 @@ const RuleEditorModal: React.FC<Props> = (props) => {
             {(supportsResolve || supportsSource) && (
               <RadioGroup
                 className="sm:col-span-2"
-                label="匹配方式"
+                label={t('rules.editor.matchMode', 'Match Options')}
                 size="sm"
                 orientation="horizontal"
                 classNames={{ wrapper: 'gap-x-6 gap-y-3' }}
@@ -185,9 +202,15 @@ const RuleEditorModal: React.FC<Props> = (props) => {
                   }))
                 }
               >
-                <Radio value="default">默认</Radio>
-                {supportsResolve && <Radio value="no-resolve">不解析</Radio>}
-                {supportsSource && <Radio value="src">匹配来源</Radio>}
+                <Radio value="default">{t('rules.editor.optionDefault', 'Default')}</Radio>
+                {supportsResolve && (
+                  <Radio value="no-resolve">
+                    {t('rules.editor.optionNoResolve', 'No Resolve')}
+                  </Radio>
+                )}
+                {supportsSource && (
+                  <Radio value="src">{t('rules.editor.optionSrc', 'Match Source')}</Radio>
+                )}
               </RadioGroup>
             )}
           </fieldset>
@@ -199,7 +222,7 @@ const RuleEditorModal: React.FC<Props> = (props) => {
         </ModalBody>
         <ModalFooter>
           <Button size="sm" variant="light" isDisabled={saving} onPress={onClose}>
-            取消
+            {t('common.cancel', 'Cancel')}
           </Button>
           <Button
             size="sm"
@@ -208,7 +231,7 @@ const RuleEditorModal: React.FC<Props> = (props) => {
             isDisabled={saving}
             onPress={() => save()}
           >
-            保存
+            {t('common.save', 'Save')}
           </Button>
         </ModalFooter>
       </ModalContent>

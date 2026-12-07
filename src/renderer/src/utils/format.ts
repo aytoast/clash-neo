@@ -4,7 +4,7 @@ export type LatencyTone = 'untested' | 'timeout' | 'fast' | 'medium' | 'slow'
 
 export function getLatencyTone(delay: number | undefined | null): LatencyTone {
   if (delay === undefined || delay === null || delay < 0) return 'untested'
-  if (delay === 0) return 'timeout'
+  if (delay === 0 || delay >= 9999) return 'timeout'
   if (delay < 150) return 'fast'
   if (delay < 350) return 'medium'
   return 'slow'
@@ -17,7 +17,7 @@ export function formatLatency(
   if (delay === undefined || delay === null || delay < 0) {
     return labels?.untested ?? 'Untested'
   }
-  if (delay === 0) {
+  if (delay === 0 || delay >= 9999) {
     return labels?.timeout ?? 'Timeout'
   }
   return `${Math.round(delay)} ms`

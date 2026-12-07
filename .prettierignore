@@ -1,6 +1,9 @@
 out
 dist
 dist-preview*
+dist-tauri-web
+src-tauri/gen
+src-tauri/target
 /review
 .claude
 pnpm-lock.yaml
@@ -8,3 +11,4 @@ LICENSE.md
 tsconfig.json
 tsconfig.*.json
 .codex-review
+vpn-homepage-concepts
