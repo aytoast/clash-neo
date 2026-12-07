@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useCallback } from 'react'
 import { FaMapPin } from 'react-icons/fa6'
-import { LuCheck, LuChevronRight, LuInfo } from 'react-icons/lu'
+import { LuChevronRight, LuInfo } from 'react-icons/lu'
 import { useTranslation } from 'react-i18next'
 import { KeyedMutator } from 'swr'
 import { mihomoUnfixedProxy } from '@renderer/utils/ipc'
@@ -124,25 +124,22 @@ const ProxyItemBase: React.FC<Props> = (props) => {
       data-active-exit={isActiveExit ? 'true' : undefined}
       className={`relative flex h-[30px] w-full cursor-pointer items-center justify-between gap-1.5 overflow-hidden px-2.5 text-left transition-[color,background-color,box-shadow,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
         isActiveExit
-          ? 'bg-primary/[0.14]'
+          ? 'bg-primary/[0.12]'
           : selected
-            ? 'bg-primary/[0.10]'
+            ? 'bg-primary/[0.08]'
             : 'bg-transparent hover:bg-content2/65'
       }`}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      {selected && (
         <span
           aria-hidden="true"
-          className="inline-flex size-3 shrink-0 items-center justify-center"
-        >
-          {isSwitching ? (
-            <InlineSpinner className="size-3 text-primary" />
-          ) : (
-            selected && (
-              <LuCheck className={`size-3 ${isActiveExit ? 'text-primary' : 'text-default-500'}`} />
-            )
-          )}
-        </span>
+          className={`pointer-events-none absolute inset-y-1 left-0 w-[3px] rounded-r-full ${
+            isActiveExit ? 'bg-primary' : 'bg-default-400/75'
+          }`}
+        />
+      )}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1">
+        {isSwitching && <InlineSpinner className="size-3 shrink-0 text-primary" />}
         {nodeFlagCode && (
           <span
             className={`fi fi-${nodeFlagCode} rounded-xs text-2xs shrink-0`}

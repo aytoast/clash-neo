@@ -49,24 +49,41 @@ beforeEach(() => {
   root = '/app-info'
   files.clear()
   directories.clear()
-  vi.spyOn(fs.promises, 'stat').mockImplementation(async (file) => {
-    if (!directories.has(String(file)) && !files.has(String(file))) throw new Error('ENOENT')
+  const realStat = fs.promises.stat.bind(fs.promises)
+  const realAccess = fs.promises.access.bind(fs.promises)
+  const realReaddir = fs.promises.readdir.bind(fs.promises)
+  const realReadFile = fs.promises.readFile.bind(fs.promises)
+  const isVirtualPath = (target: string): boolean =>
+    target.startsWith(root) ||
+    target.startsWith('/resources') ||
+    target === 'relative.exe' ||
+    /^[A-Z]:\\(?:app|readme|directory)/i.test(target)
+  vi.spyOn(fs.promises, 'stat').mockImplementation(async (file, opts) => {
+    const key = String(file)
+    if (!isVirtualPath(key)) return realStat(file, opts)
+    if (!directories.has(key) && !files.has(key)) throw new Error('ENOENT')
     return {
-      isDirectory: () => directories.has(String(file)),
-      isFile: () => files.has(String(file))
+      isDirectory: () => directories.has(key),
+      isFile: () => files.has(key)
     } as fs.Stats
   })
-  vi.spyOn(fs.promises, 'access').mockImplementation(async (file) => {
-    if (!directories.has(String(file)) && !files.has(String(file))) throw new Error('ENOENT')
+  vi.spyOn(fs.promises, 'access').mockImplementation(async (file, mode) => {
+    const key = String(file)
+    if (!isVirtualPath(key)) return realAccess(file, mode)
+    if (!directories.has(key) && !files.has(key)) throw new Error('ENOENT')
   })
-  vi.spyOn(fs.promises, 'readdir').mockImplementation(async (directory) => {
-    if (!directories.has(String(directory))) throw new Error('ENOENT')
+  vi.spyOn(fs.promises, 'readdir').mockImplementation(async (directory, opts) => {
+    const key = String(directory)
+    if (!isVirtualPath(key)) return realReaddir(directory, opts as never) as never
+    if (!directories.has(key)) throw new Error('ENOENT')
     return [...directories, ...files.keys()]
-      .filter((file) => file !== String(directory) && path.dirname(file) === String(directory))
+      .filter((file) => file !== key && path.dirname(file) === key)
       .map((file) => path.basename(file)) as never
   })
-  vi.spyOn(fs.promises, 'readFile').mockImplementation(async (file) => {
-    const content = files.get(String(file))
+  vi.spyOn(fs.promises, 'readFile').mockImplementation(async (file, opts) => {
+    const key = String(file)
+    if (!isVirtualPath(key)) return realReadFile(file, opts as never) as never
+    const content = files.get(key)
     if (content === undefined) throw new Error('ENOENT')
     return content
   })

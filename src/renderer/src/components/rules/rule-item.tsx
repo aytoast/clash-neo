@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { mihomoRulesDisable } from '@renderer/utils/ipc'
 import { isReviewCurrentVersion } from '@renderer/review/version'
 import { isGeoRuleType } from '../../utils/sources'
-import { getRouteColors } from '../../utils/route-colors'
 import InlineSpinner from '../base/inline-spinner'
+import RoutePill from '../base/route-pill'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -127,7 +127,6 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
             ? t(dbLabel.key, dbLabel.fallback)
             : t(originStyle.key, originStyle.fallback))
   const displayPayload = payload || '*'
-  const routeBadgeClass = getRouteColors(proxy).badgeClass
 
   const hitsLabel =
     extra && extra.hitCount > 0
@@ -248,7 +247,7 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
       }
       className={`w-full h-[30px] ${bordered ? 'border-b border-divider/35' : ''} ${
         striped ? 'bg-content1/35' : 'bg-background'
-      } hover:bg-content2/60 px-2.5 flex flex-row items-center gap-2 transition-[color,background-color,opacity] duration-150 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${rowClick ? 'cursor-pointer' : ''} ${!isEnabled ? 'opacity-50' : ''}`}
+      } hover:bg-content2/60 px-2.5 flex flex-row items-center gap-2 transition-[color,background-color,opacity,transform] duration-150 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${rowClick ? 'cursor-pointer active:scale-[0.995]' : ''} ${!isEnabled ? 'opacity-50' : ''}`}
     >
       {/* Rule / Primary Cell (always single line) */}
       <div
@@ -282,20 +281,7 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
         title={resolvedOriginLabel}
         className="hidden @[540px]:flex w-[96px] @[760px]:w-[104px] h-full shrink-0 items-center overflow-hidden"
       >
-        {origin === 'override' ? (
-          <span className="meta-tag max-w-full bg-amber-500/12 text-amber-700 dark:text-amber-400 font-medium">
-            <span className="truncate">{resolvedOriginLabel}</span>
-          </span>
-        ) : (
-          <span className={`truncate text-2xs ${originStyle.className}`}>
-            {resolvedOriginLabel}
-          </span>
-        )}
-      </div>
-
-      {/* Hit Count (>= 640px) */}
-      <div className="hidden @[640px]:flex w-[64px] h-full shrink-0 items-center justify-end font-mono text-2xs tabular-nums whitespace-nowrap text-default-500">
-        {hitsLabel ?? ''}
+        <span className={`truncate text-2xs ${originStyle.className}`}>{resolvedOriginLabel}</span>
       </div>
 
       {/* Route Badge (always visible) */}
@@ -303,9 +289,12 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
         title={proxy}
         className="flex w-[92px] @[540px]:w-[116px] h-full shrink-0 items-center justify-end @[540px]:justify-start overflow-hidden"
       >
-        <span className={`metric-badge max-w-full font-mono flag-emoji ${routeBadgeClass}`}>
-          <span className="truncate">{proxy}</span>
-        </span>
+        <RoutePill route={proxy} />
+      </div>
+
+      {/* Hit Count (>= 640px) */}
+      <div className="hidden @[640px]:flex w-[64px] h-full shrink-0 items-center justify-start font-mono text-2xs tabular-nums whitespace-nowrap text-default-500">
+        {hitsLabel ?? ''}
       </div>
 
       {/* Actions Menu (always visible) */}

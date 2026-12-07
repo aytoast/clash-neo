@@ -1,4 +1,4 @@
-import { spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import dns from 'dns/promises'
 import fs from 'fs'
 import http from 'http'
@@ -1002,6 +1002,208 @@ function clashNeoWebappBridge(): Plugin {
   }
 }
 
+const DEV_WIN_APP_ICON_SCRIPT = `
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Drawing
+$procPath = $env:CLASH_DEV_PROC_PATH
+$procName = $env:CLASH_DEV_PROC_NAME
+$clean = if ($procName) { $procName -replace '\\.exe$', '' } else { '' }
+$exe = ''
+
+if ($procPath -and ($procPath -match '\\.(exe|dll)$') -and (Test-Path -LiteralPath $procPath -PathType Leaf)) {
+  $exe = $procPath
+}
+
+if (-not $exe -and $clean) {
+  $running = Get-Process -Name $clean -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1 -ExpandProperty Path
+  if ($running -and (Test-Path -LiteralPath $running -PathType Leaf)) {
+    $exe = $running
+  }
+}
+
+if (-not $exe -and $clean) {
+  foreach ($reg in @(
+    "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$clean.exe",
+    "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$clean.exe"
+  )) {
+    $val = (Get-ItemProperty -Path $reg -ErrorAction SilentlyContinue).'(default)'
+    if ($val) {
+      $val = $val.Trim('"')
+      if (Test-Path -LiteralPath $val -PathType Leaf) {
+        $exe = $val
+        break
+      }
+    }
+  }
+}
+
+if (-not $exe -and $clean) {
+  $candidates = @(
+    (Join-Path $env:ProgramFiles "$clean\\$clean.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\\$clean\\$clean.exe")
+  )
+  foreach ($cand in $candidates) {
+    if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) {
+      $exe = $cand
+      break
+    }
+  }
+}
+
+if (-not $exe -and $clean) {
+  $uninstallRoots = @(
+    'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
+    'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
+    'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
+  )
+  foreach ($entry in (Get-ItemProperty $uninstallRoots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and ($_.DisplayName -ieq $clean -or $_.DisplayName -like "*$clean*") })) {
+    $rawIcon = $entry.DisplayIcon
+    if ($rawIcon) {
+      $cand = ($rawIcon -replace ',\\s*-?\\d+$', '').Trim().Trim('"')
+      if ($cand -and ($cand -match '\\.(exe|ico)$') -and (Test-Path -LiteralPath $cand -PathType Leaf)) {
+        $exe = $cand
+        break
+      }
+    }
+    if ($entry.InstallLocation) {
+      $loc = $entry.InstallLocation.Trim().Trim('"')
+      $cand = Join-Path $loc "$clean.exe"
+      if (Test-Path -LiteralPath $cand -PathType Leaf) {
+        $exe = $cand
+        break
+      }
+    }
+  }
+}
+
+if (-not $exe -and $clean) {
+  $cmd = Get-Command "$clean.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+  if ($cmd -and (Test-Path -LiteralPath $cmd -PathType Leaf)) {
+    $exe = $cmd
+  }
+}
+
+if (-not $exe) {
+  [Console]::Write((ConvertTo-Json -Compress @{ name = $clean; icon = '' }))
+  exit 0
+}
+
+$name = $clean
+try {
+  $v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+  if ($v.FileDescription -and $v.FileDescription.Trim()) { $name = $v.FileDescription.Trim() }
+  elseif ($v.ProductName -and $v.ProductName.Trim()) { $name = $v.ProductName.Trim() }
+} catch {}
+
+$icon = ''
+try {
+  $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+  if ($ico) {
+    $bmp = $ico.ToBitmap()
+    $ms = New-Object System.IO.MemoryStream
+    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $icon = 'data:image/png;base64,' + [Convert]::ToBase64String($ms.ToArray())
+    $ms.Dispose()
+    $bmp.Dispose()
+    $ico.Dispose()
+  }
+} catch {}
+
+[Console]::Write((ConvertTo-Json -Compress @{ name = $name; icon = $icon }))
+`
+
+function devOsAppInfoPlugin(): Plugin {
+  const cache = new Map<
+    string,
+    { expires: number; value: Promise<{ name: string; icon: string }> }
+  >()
+
+  const lookup = (procName: string, procPath: string): Promise<{ name: string; icon: string }> => {
+    const clean = procName.replace(/\.exe$/i, '').trim()
+    if (process.platform !== 'win32' || (!clean && !procPath)) {
+      return Promise.resolve({ name: clean, icon: '' })
+    }
+    const key = `${procPath.toLowerCase()}::${clean.toLowerCase()}`
+    const existing = cache.get(key)
+    if (existing && existing.expires > Date.now()) return existing.value
+
+    if (cache.size >= 128) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+
+    const promise = new Promise<{ name: string; icon: string }>((resolveResult) => {
+      const psExe = join(
+        process.env.SystemRoot || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe'
+      )
+      execFile(
+        psExe,
+        ['-NoProfile', '-NonInteractive', '-Command', DEV_WIN_APP_ICON_SCRIPT],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 5000,
+          maxBuffer: 512 * 1024,
+          env: {
+            ...process.env,
+            CLASH_DEV_PROC_NAME: procName,
+            CLASH_DEV_PROC_PATH: procPath
+          }
+        },
+        (error, stdout) => {
+          if (error || !stdout) {
+            resolveResult({ name: clean, icon: '' })
+            return
+          }
+          try {
+            const parsed = JSON.parse(stdout) as { name?: string; icon?: string }
+            resolveResult({
+              name:
+                typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : clean,
+              icon: typeof parsed.icon === 'string' ? parsed.icon : ''
+            })
+          } catch {
+            resolveResult({ name: clean, icon: '' })
+          }
+        }
+      )
+    })
+
+    const entry = { expires: Infinity, value: promise }
+    cache.set(key, entry)
+    void promise.then((info) => {
+      entry.expires = Date.now() + (info.icon ? 300_000 : 30_000)
+    })
+    return promise
+  }
+
+  return {
+    name: 'dev-os-app-info',
+    configureServer(server) {
+      server.middlewares.use('/__dev/app-info', (req, res) => {
+        const url = new URL(req.url || '/', 'http://127.0.0.1')
+        const procName = url.searchParams.get('process') || ''
+        const procPath = url.searchParams.get('processPath') || ''
+        void lookup(procName, procPath)
+          .then((info) => {
+            res.statusCode = 200
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify(info))
+          })
+          .catch(() => {
+            res.statusCode = 200
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ name: procName.replace(/\.exe$/i, ''), icon: '' }))
+          })
+      })
+    }
+  }
+}
+
 export default defineConfig({
   root: resolve('src/renderer'),
   define: { __LEGACY_BUILD__: JSON.stringify(process.env.LEGACY_BUILD === 'true') },
@@ -1014,5 +1216,5 @@ export default defineConfig({
       '@renderer': resolve('src/renderer/src')
     }
   },
-  plugins: [react(), tailwindcss()]
+  plugins: [react(), tailwindcss(), devOsAppInfoPlugin()]
 })

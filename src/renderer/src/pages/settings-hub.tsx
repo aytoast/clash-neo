@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { motion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import BasePage from '@renderer/components/base/base-page'
 import { InlineSearchButton } from '@renderer/components/base/inline-search-button'
@@ -232,6 +232,7 @@ const SettingsHub: React.FC = () => {
 const MobileSettingsHub: React.FC = () => {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const reducedMotion = useReducedMotion()
   const initialResolved = resolveTabParam(searchParams.get('tab'))
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategory | null>(
@@ -513,8 +514,8 @@ const MobileSettingsHub: React.FC = () => {
         {activeCategoryMeta ? (
           <motion.div
             key={activeCategoryMeta.id}
-            initial={{ opacity: 0, x: 14 }}
-            animate={{ opacity: 1, x: 0 }}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateX(12px)' }}
+            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, transform: 'translateX(0px)' }}
             transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
             data-review-target="settings-content"
             className="mobile-page space-y-2.5"

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { motion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import BasePage from '@renderer/components/base/base-page'
 import { InlineSearchButton } from '@renderer/components/base/inline-search-button'
 import { Badge } from '@renderer/components/ui/badge'
@@ -162,6 +162,7 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
 
 const SettingsHubV2: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
+  const reducedMotion = useReducedMotion()
   const initialResolved = resolveTabParam(searchParams.get('tab'))
 
   const [tab, setTab] = useState<SettingsTab>(initialResolved.tab)
@@ -259,7 +260,9 @@ const SettingsHubV2: React.FC = () => {
             {tab === t.key && (
               <motion.span
                 layoutId="settings-tab-pill-v2"
-                transition={{ type: 'spring', duration: 0.25, bounce: 0.12 }}
+                transition={
+                  reducedMotion ? { duration: 0 } : { type: 'spring', duration: 0.25, bounce: 0.12 }
+                }
                 className="absolute inset-0 rounded-sm bg-primary/15 -z-0"
               />
             )}
@@ -311,8 +314,8 @@ const SettingsHubV2: React.FC = () => {
         <div className="flex-1 overflow-y-auto">
           <motion.div
             key={tab}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(4px)' }}
+            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, transform: 'translateY(0px)' }}
             transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
           >
             {tab === 'app' && (

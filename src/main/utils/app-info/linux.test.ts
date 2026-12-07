@@ -40,9 +40,14 @@ beforeEach(() => {
   vi.stubEnv('XDG_DATA_DIRS', path.relative(process.cwd(), path.join(root, 'system')))
   procLinks.clear()
   const readlink = fs.promises.readlink.bind(fs.promises)
+  const realpath = fs.promises.realpath.bind(fs.promises)
   vi.spyOn(fs.promises, 'readlink').mockImplementation((file, options) => {
     const target = procLinks.get(String(file))
     return target === undefined ? readlink(file, options) : Promise.resolve(target)
+  })
+  vi.spyOn(fs.promises, 'realpath').mockImplementation((file, options) => {
+    const target = procLinks.get(String(file))
+    return target === undefined ? realpath(file, options) : Promise.resolve(target)
   })
   vi.stubEnv('HOME', root)
   vi.stubEnv('PATH', path.join(root, 'bin'))
@@ -63,7 +68,15 @@ it('resolves quoted env launchers, symlinks, localized names and inherited SVG i
     '#!/bin/sh\nexec -a "$0" "$HERE/chrome" "$@"\n'
   )
   fs.mkdirSync(path.join(root, 'bin'))
-  fs.symlinkSync(launcher, path.join(root, 'bin/google-chrome'))
+  try {
+    fs.symlinkSync(launcher, path.join(root, 'bin/google-chrome'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+      procLink(launcher, 'bin/google-chrome')
+    } else {
+      throw error
+    }
+  }
   fs.chmodSync(launcher, 0o755)
   desktop(
     'browser',

@@ -2,7 +2,7 @@ import BasePage from '@renderer/components/base/base-page'
 import LogItem from '@renderer/components/logs/log-item'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { Input } from '@heroui/react'
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso'
 import { IoLocationSharp } from 'react-icons/io5'
@@ -64,6 +64,7 @@ interface LogsProps {
 
 const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
   const { t } = useTranslation()
+  const reducedMotion = useReducedMotion()
   const navigate = useNavigate()
   const [logs, setLogs] = useState<IMihomoLogInfo[]>(cachedLogs.log)
   const [filter, setFilter] = useState(() => {
@@ -133,7 +134,9 @@ const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
             {levelFilter === lvl && (
               <motion.span
                 layoutId="logs-level-pill"
-                transition={{ type: 'spring', duration: 0.25, bounce: 0.12 }}
+                transition={
+                  reducedMotion ? { duration: 0 } : { type: 'spring', duration: 0.25, bounce: 0.12 }
+                }
                 className="absolute inset-0 rounded-sm bg-primary/15 -z-0"
               />
             )}

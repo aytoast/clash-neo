@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
+import { useSingleAppInfo } from '@renderer/hooks/use-app-info'
 import { useRules } from '@renderer/hooks/use-rules'
 import { toast } from '@renderer/components/base/toast'
 import { calcTraffic } from '@renderer/utils/calc'
@@ -19,6 +20,7 @@ import type { LocalRuleEditor } from '../../../../shared/local-config'
 import { DetailRow, DetailSection } from '../base/detail-sheet-rows'
 import { writeClipboardText } from '../proxies/proxy-detail-helpers'
 import RuleEditorModal from '../rules/rule-editor-modal'
+import AppIconBadge from './app-icon-badge'
 
 export interface ConnectionInspectorPanelProps {
   connection: IMihomoConnectionDetail
@@ -235,6 +237,7 @@ export const ConnectionInspectorPanel: React.FC<ConnectionInspectorPanelProps> =
   )
 
   const { metadata } = displayedConn
+  const appVisual = useSingleAppInfo(metadata)
   const hasDestinationInfo = Boolean(
     metadata.host ||
     metadata.sniffHost ||
@@ -445,7 +448,22 @@ export const ConnectionInspectorPanel: React.FC<ConnectionInspectorPanelProps> =
           )}
 
           {hasSourceInfo && (
-            <DetailSection title="Source & Process">
+            <DetailSection
+              title="Source & Process"
+              action={
+                metadata.process ? (
+                  <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-foreground">
+                    <AppIconBadge
+                      icon={appVisual.icon}
+                      label={appVisual.label}
+                      kind={appVisual.kind}
+                      size="md"
+                    />
+                    <span className="truncate max-w-[140px]">{appVisual.label}</span>
+                  </span>
+                ) : undefined
+              }
+            >
               {metadata.process && (
                 <CopyableDetailRow
                   title={t('connections.detail.processName')}

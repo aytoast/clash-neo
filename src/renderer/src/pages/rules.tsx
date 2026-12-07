@@ -1,4 +1,5 @@
 import InlineSpinner from '@renderer/components/base/inline-spinner'
+import RoutePill from '@renderer/components/base/route-pill'
 import ScrollableChipStrip from '@renderer/components/base/scrollable-chip-strip'
 import BasePage from '@renderer/components/base/base-page'
 import BottomSheet from '@renderer/components/mobile/bottom-sheet'
@@ -68,7 +69,6 @@ import OverrideEditInfoModal from '@renderer/components/override/edit-info-modal
 import OverrideEditFileModal from '@renderer/components/override/edit-file-modal'
 import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
 import { DetailRow, DetailSection } from '@renderer/components/base/detail-sheet-rows'
-import { Badge } from '@renderer/components/ui/badge'
 import {
   Dialog,
   DialogContent,
@@ -85,7 +85,6 @@ import {
   type AppSource,
   type GeoSourceKey
 } from '@renderer/utils/sources'
-import { getRouteColors } from '@renderer/utils/route-colors'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1017,7 +1016,8 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             }
             classNames={{
               base: 'm-0',
-              wrapper: 'm-0'
+              wrapper: 'm-0 h-4 w-7 px-0.5',
+              thumb: 'size-3 group-data-[selected=true]:ms-3'
             }}
             onValueChange={(next) => void handleToggleRoutingRules(next)}
           />
@@ -1507,7 +1507,6 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                   : origin === 'fallback'
                     ? t('rules.origin.fallback', 'Fallback')
                     : getRuleOriginLabel(rule) || t('rules.origin.source', 'Source')
-              const badgeVariant = getRouteColors(rule.proxy).badgeVariant
               const isRuleEnabled = !rule.extra?.disabled
               const ruleIndex = rule.index ?? inspectIdx
 
@@ -1521,11 +1520,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
                   <DetailSection
                     title={t('rules.details.title', 'Rule Details')}
-                    action={
-                      <Badge size="sm" variant={badgeVariant} className="max-w-[160px] font-mono">
-                        <span className="truncate flag-emoji">{rule.proxy}</span>
-                      </Badge>
-                    }
+                    action={<RoutePill route={rule.proxy} className="max-w-[160px]" />}
                   >
                     <DetailRow
                       label={t('rules.filterBy.type', 'Type')}
@@ -2055,11 +2050,11 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                   <div className="hidden @[540px]:block w-[96px] @[760px]:w-[104px] shrink-0 truncate">
                     {t('rules.origin.source', 'Source')}
                   </div>
-                  <div className="hidden @[640px]:block w-[64px] shrink-0 text-right whitespace-nowrap">
-                    Hits
-                  </div>
                   <div className="w-[92px] @[540px]:w-[116px] shrink-0 truncate text-right @[540px]:text-left">
                     {t('rules.filterBy.destination', 'Route')}
+                  </div>
+                  <div className="hidden @[640px]:block w-[64px] shrink-0 text-left whitespace-nowrap">
+                    Hits
                   </div>
                   <div className="w-6 shrink-0" aria-hidden="true" />
                 </div>

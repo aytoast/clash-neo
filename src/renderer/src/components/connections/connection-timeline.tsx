@@ -2,14 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { calcTraffic } from '@renderer/utils/calc'
 import dayjs from '@renderer/utils/dayjs'
 import { LuChevronDown, LuRotateCcw } from 'react-icons/lu'
-import { cleanNodeName, resolveFlagCode, stripLeadingFlagEmoji } from '../../utils/clean-nodes'
-import { classifyRouteKind, ROUTE_COLORS } from '../../utils/route-colors'
+import { resolveFlagCode, stripLeadingFlagEmoji } from '../../utils/clean-nodes'
+import { ROUTE_COLORS } from '../../utils/route-colors'
 import {
   buildThroughputHistogram,
   niceScaleCeiling,
   ThroughputBarStrip
 } from '../base/throughput-bars'
+import RoutePill from '../base/route-pill'
 import { formatDurationShort, matchConnectionForFeedItem } from './activity-helpers'
+import AppIconBadge from './app-icon-badge'
 
 export type TimelineTimeWindow = '1h' | '24h' | '7d' | '30d'
 
@@ -27,6 +29,10 @@ export interface TimelineItem {
   id: string
   title: string
   subtitle?: string
+  processPath?: string
+  appIcon?: string
+  appLabel?: string
+  appKind?: 'app' | 'system' | 'network'
   total: number
   startMs: number
   endMs: number
@@ -40,6 +46,8 @@ export interface TimelineItem {
 export interface TimelineGroup {
   key: string
   label: string
+  icon?: string
+  iconKind?: 'app' | 'system' | 'network'
   items: TimelineItem[]
 }
 
@@ -470,30 +478,6 @@ export function resolveTimelineRowAction(params: {
   return false
 }
 
-function getTimelineRouteMeta(
-  badge?: string,
-  isDirect?: boolean
-): {
-  label: string
-  textClass: string
-  badgeClass: string
-  barClass: string
-  overviewClass: string
-} {
-  const raw = (badge || 'DIRECT').trim()
-  const kind = classifyRouteKind(raw, isDirect)
-  const colors = ROUTE_COLORS[kind]
-  const label =
-    kind === 'direct' ? 'Direct' : kind === 'blocked' ? 'Blocked' : cleanNodeName(raw) || raw
-  return {
-    label,
-    textClass: colors.textClass,
-    badgeClass: colors.badgeClass,
-    barClass: colors.barClass,
-    overviewClass: colors.overviewClass
-  }
-}
-
 function formatAxisTick(ts: number, spanMs: number): string {
   if (spanMs <= 3.5 * 60 * 1000) return dayjs(ts).format('HH:mm:ss')
   if (spanMs <= 24 * 60 * 60 * 1000) return dayjs(ts).format('HH:mm')
@@ -692,6 +676,8 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
         type: 'group'
         key: string
         label: string
+        icon?: string
+        iconKind?: 'app' | 'system' | 'network'
         count: number
         total: number
         startMs: number
@@ -727,6 +713,8 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
           type: 'group',
           key: group.key,
           label: group.label,
+          icon: group.icon,
+          iconKind: group.iconKind,
           count: filteredMembers.length,
           total,
           startMs: minStart,
@@ -1123,7 +1111,7 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
         <div className="relative h-7 shrink-0 flex items-center gap-2 px-2.5 border-b border-divider/60 bg-content1/50 text-2xs font-medium text-default-500">
           <div className="flex-1 min-w-0 truncate">Name</div>
           <div className="w-[96px] @[520px]:w-[120px] shrink-0 truncate">Route</div>
-          <div className="hidden @[680px]:block w-[104px] shrink-0 truncate">App</div>
+          <div className="hidden @[680px]:block w-[116px] shrink-0 truncate">App</div>
           <div className="w-[72px] @[520px]:w-[80px] shrink-0 text-right whitespace-nowrap">
             Size
           </div>
@@ -1188,22 +1176,36 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                       }`}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                        {(() => {
-                          const rowFlagCode = resolveFlagCode(row.label)
-                          return (
-                            <>
-                              {rowFlagCode && (
-                                <span
-                                  className={`fi fi-${rowFlagCode} rounded-xs text-2xs shrink-0`}
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <span className="flag-emoji truncate text-xs font-semibold text-foreground">
-                                {rowFlagCode ? stripLeadingFlagEmoji(row.label) : row.label}
-                              </span>
-                            </>
-                          )
-                        })()}
+                        {row.icon || row.iconKind ? (
+                          <>
+                            <AppIconBadge
+                              icon={row.icon}
+                              label={row.label}
+                              kind={row.iconKind}
+                              size="sm"
+                            />
+                            <span className="flag-emoji truncate text-xs font-semibold text-foreground">
+                              {row.label}
+                            </span>
+                          </>
+                        ) : (
+                          (() => {
+                            const rowFlagCode = resolveFlagCode(row.label)
+                            return (
+                              <>
+                                {rowFlagCode && (
+                                  <span
+                                    className={`fi fi-${rowFlagCode} rounded-xs text-2xs shrink-0`}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className="flag-emoji truncate text-xs font-semibold text-foreground">
+                                  {rowFlagCode ? stripLeadingFlagEmoji(row.label) : row.label}
+                                </span>
+                              </>
+                            )
+                          })()
+                        )}
                         <span className="text-2xs font-mono tabular-nums text-default-400 shrink-0">
                           {row.count}
                         </span>
@@ -1231,7 +1233,6 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                 itemStripeIndex += 1
 
                 const { item } = row
-                const routeMeta = getTimelineRouteMeta(item.badge, item.isDirect)
                 const duration = formatDurationShort(
                   Math.max(0, (item.isActive ? nowMs : item.endMs) - item.startMs)
                 )
@@ -1250,7 +1251,7 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                         handleRowClick(item, undefined, 'details')
                       }
                     }}
-                    className={`w-full px-2.5 flex items-center gap-2 text-left cursor-pointer border-b border-divider/35 transition-[color,background-color] duration-150 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                    className={`w-full px-2.5 flex items-center gap-2 text-left cursor-pointer border-b border-divider/35 transition-[color,background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
                       isSelected
                         ? 'bg-primary/[0.10]'
                         : stripeOdd
@@ -1260,11 +1261,19 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                   >
                     {/* Name Column */}
                     <div
-                      title={`${item.title}${item.subtitle ? ` · ${item.subtitle}` : ''}`}
-                      className={`flex-1 min-w-0 flex items-center overflow-hidden ${
+                      title={`${item.title}${item.appLabel || item.subtitle ? ` · ${item.appLabel || item.subtitle}` : ''}`}
+                      className={`flex-1 min-w-0 flex items-center gap-1.5 overflow-hidden ${
                         row.grouped ? 'pl-3' : ''
                       }`}
                     >
+                      <span className="inline-flex shrink-0 @[680px]:hidden">
+                        <AppIconBadge
+                          icon={item.appIcon}
+                          label={item.appLabel || item.subtitle || 'System'}
+                          kind={item.appKind || (!item.subtitle ? 'system' : 'app')}
+                          size="xs"
+                        />
+                      </span>
                       <span
                         className={`truncate text-xs tracking-tight ${
                           item.isActive === false
@@ -1281,34 +1290,21 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                       title={item.badge || 'DIRECT'}
                       className="w-[96px] @[520px]:w-[120px] shrink-0 flex items-center overflow-hidden"
                     >
-                      {(() => {
-                        const routeFlagCode = resolveFlagCode(routeMeta.label)
-                        return (
-                          <span
-                            className={`metric-badge max-w-full font-mono flag-emoji ${routeMeta.badgeClass}`}
-                          >
-                            {routeFlagCode && (
-                              <span
-                                className={`fi fi-${routeFlagCode} rounded-xs text-[10px] shrink-0 mr-1`}
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span className="truncate">
-                              {routeFlagCode
-                                ? stripLeadingFlagEmoji(routeMeta.label)
-                                : routeMeta.label}
-                            </span>
-                          </span>
-                        )
-                      })()}
+                      <RoutePill route={item.badge} isDirect={item.isDirect} />
                     </div>
 
                     {/* App Column (@[680px]+) */}
                     <div
-                      title={item.subtitle || 'System'}
-                      className="hidden @[680px]:block w-[104px] shrink-0 truncate text-2xs text-default-500"
+                      title={item.processPath || item.subtitle || 'System'}
+                      className="hidden @[680px]:flex w-[116px] shrink-0 items-center gap-1.5 overflow-hidden text-2xs text-default-500"
                     >
-                      {item.subtitle || 'System'}
+                      <AppIconBadge
+                        icon={item.appIcon}
+                        label={item.appLabel || item.subtitle || 'System'}
+                        kind={item.appKind || (!item.subtitle ? 'system' : 'app')}
+                        size="sm"
+                      />
+                      <span className="truncate">{item.appLabel || item.subtitle || 'System'}</span>
                     </div>
 
                     {/* Size Column */}

@@ -509,6 +509,7 @@ body:has([data-open='true'] [role='menu']) .app-drag {
   .ui-dialog-motion,
   .ui-popover-motion {
     transform: none;
+    scale: 1;
     transition: opacity 150ms ease;
   }
 
@@ -518,6 +519,7 @@ body:has([data-open='true'] [role='menu']) .app-drag {
     @starting-style {
       opacity: 0;
       transform: none;
+      scale: 1;
     }
   }
 }
@@ -597,12 +599,19 @@ section[role='dialog'] > button[aria-label='Close'] {
   color: hsl(var(--heroui-default-500)) !important;
   transition:
     background-color 150ms,
-    color 150ms;
+    color 150ms,
+    transform var(--duration-fast) var(--ease-out);
 }
 
-section[role='dialog'] > button[aria-label='Close']:hover {
-  background-color: hsl(var(--heroui-content2)) !important;
-  color: hsl(var(--heroui-foreground)) !important;
+@media (hover: hover) and (pointer: fine) {
+  section[role='dialog'] > button[aria-label='Close']:hover {
+    background-color: hsl(var(--heroui-content2)) !important;
+    color: hsl(var(--heroui-foreground)) !important;
+  }
+}
+
+section[role='dialog'] > button[aria-label='Close']:active {
+  transform: scale(0.96);
 }
 
 section[role='dialog'] > header {
@@ -704,9 +713,11 @@ section[role='dialog'] > footer {
     color: hsl(var(--heroui-default-600));
   }
 
-  .page-icon-button:hover {
-    background-color: hsl(var(--heroui-content2));
-    color: hsl(var(--heroui-foreground));
+  @media (hover: hover) and (pointer: fine) {
+    .page-icon-button:hover {
+      background-color: hsl(var(--heroui-content2));
+      color: hsl(var(--heroui-foreground));
+    }
   }
 
   .page-icon-button[data-active='true'],
@@ -724,8 +735,10 @@ section[role='dialog'] > footer {
     font-weight: 600;
   }
 
-  .page-icon-button-primary:hover {
-    opacity: 0.9;
+  @media (hover: hover) and (pointer: fine) {
+    .page-icon-button-primary:hover {
+      opacity: 0.9;
+    }
   }
 
   .page-icon-button-quiet {
@@ -735,9 +748,11 @@ section[role='dialog'] > footer {
     color: hsl(var(--heroui-default-500));
   }
 
-  .page-icon-button-quiet:hover {
-    background-color: hsl(var(--heroui-content2) / 0.8);
-    color: hsl(var(--heroui-foreground));
+  @media (hover: hover) and (pointer: fine) {
+    .page-icon-button-quiet:hover {
+      background-color: hsl(var(--heroui-content2) / 0.8);
+      color: hsl(var(--heroui-foreground));
+    }
   }
 
   .page-icon-button:active,

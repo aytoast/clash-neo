@@ -1734,6 +1734,26 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
       }
     },
     getSmartOverrideContent: () => null,
+    getAppInfo: async (metadataArg) => {
+      const meta = (metadataArg || {}) as { process?: string; processPath?: string }
+      const clean = (meta.process || '').replace(/\.exe$/i, '')
+      try {
+        const params = new URLSearchParams()
+        if (meta.process) params.set('process', meta.process)
+        if (meta.processPath) params.set('processPath', meta.processPath)
+        const resp = await fetch(`/__dev/app-info?${params.toString()}`)
+        if (resp.ok) {
+          const data = (await resp.json()) as { name?: string; icon?: string }
+          return {
+            name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : clean,
+            icon: typeof data.icon === 'string' ? data.icon : ''
+          }
+        }
+      } catch {
+        // ignore outside Vite dev server
+      }
+      return { name: clean, icon: '' }
+    },
     getProxyTags: () => ({}),
     setProxyTags: () => undefined,
     getProxyHealth: () => ({ ...state.proxyHealth }),

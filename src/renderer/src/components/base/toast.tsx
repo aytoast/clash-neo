@@ -135,7 +135,7 @@ const ToastItem: React.FC<{
           <div className="relative" style={{ zIndex: 99999 }}>
             <button
               onClick={handleCopy}
-              className="p-2 rounded-lg hover:bg-default-200 transition-colors"
+              className="p-2 rounded-lg hover:bg-default-200 transition-[background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.96]"
             >
               <div className="relative w-4 h-4">
                 <IoCopy
@@ -161,7 +161,7 @@ const ToastItem: React.FC<{
         </div>
         <button
           onClick={handleClose}
-          className="self-end px-4 py-1.5 text-sm font-medium text-white bg-danger rounded-lg hover:bg-danger/90 transition-colors"
+          className="self-end px-4 py-1.5 text-sm font-medium text-white bg-danger rounded-lg hover:bg-danger/90 transition-[background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.97]"
         >
           {i18next.t('common.ok')}
         </button>

@@ -51,7 +51,6 @@ import { ROUTE_COLORS } from '@renderer/utils/route-colors'
 import { useNavigate } from 'react-router-dom'
 import {
   getFilePath,
-  fetchIPInfo,
   getImageDataURL,
   mihomoChangeProxy,
   mihomoUnfixedProxy,
@@ -66,13 +65,7 @@ import {
 } from '@renderer/utils/ipc'
 import { cleanNodeName, isInfoNodeName } from '@renderer/utils/clean-nodes'
 import { switchProxyGroup } from '@renderer/utils/switch-proxy-group'
-import {
-  IP_ENDPOINTS,
-  formatGroupSelectionLabel,
-  parseIpProvider,
-  resolveExitTarget,
-  type IPProvider
-} from '@renderer/utils/egress'
+import { formatGroupSelectionLabel, resolveExitTarget } from '@renderer/utils/egress'
 import { formatLatency, latencyBadgeClass } from '@renderer/utils/format'
 import {
   LuActivity,
@@ -103,7 +96,6 @@ import { driver } from 'driver.js'
 import { subscribePluginFile, takePendingPluginFile } from '@renderer/utils/plugin-file-open'
 import { MdCheck, MdAdd, MdEdit, MdVisibilityOff } from 'react-icons/md'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
-import { motion } from 'motion/react'
 import { GroupedVirtuoso, GroupedVirtuosoHandle } from 'react-virtuoso'
 import ProxyItem from '@renderer/components/proxies/proxy-item'
 import { useGroups } from '@renderer/hooks/use-groups'
@@ -762,18 +754,6 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       activeLeafName: resolved.leafNode?.name || primary?.now || ''
     }
   }, [groupData, hasProfiles])
-
-  const ipProvider = ((appConfig?.networkIPProvider as IPProvider) || 'ip.sb') as IPProvider
-  const { data: activeCity } = useSWR(
-    activeLeafName && !['DIRECT', 'REJECT'].includes(activeLeafName.toUpperCase())
-      ? ['proxy-active-city', activeLeafName, ipProvider]
-      : null,
-    async () => {
-      const data = (await fetchIPInfo(IP_ENDPOINTS[ipProvider])) as Record<string, unknown>
-      return parseIpProvider(ipProvider, data).city
-    },
-    { revalidateOnFocus: false, dedupingInterval: 60000 }
-  )
 
   useEffect(() => {
     if (editing) setIsOpen((prev) => prev.map(() => false))
@@ -1476,10 +1456,6 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       const activeItem = grp.all.find((p) => p.name === grp.now)
       const rawGroups = groupData ?? []
       const rawMap = new Map(rawGroups.map((g) => [g.name, g]))
-      const leafName = resolveExitTarget(rawGroups, rawMap, grp.now).leafNode?.name
-      const city = leafName
-        ? proxyHealthMap[leafName]?.city || (leafName === activeLeafName ? activeCity : undefined)
-        : undefined
       const activeDelay =
         activeItem?.history && activeItem.history.length > 0
           ? activeItem.history[activeItem.history.length - 1].delay
@@ -1516,8 +1492,6 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
         !editing && !isExpanded && isAutoSpeedGroup && grp.name.trim().toLowerCase() === 'auto'
           ? formatGroupSelectionLabel(rawGroups, rawMap, grp)
           : null
-      const secondaryLabel = autoSelectionLabel ?? (city && !isActiveRouteGroup ? city : undefined)
-      const secondaryTitle = autoSelectionLabel ? grp.now || autoSelectionLabel : city
       const memberCount = (grp.all ?? []).filter(
         (item) => item && !isInfoNodeName(item.name)
       ).length
@@ -1560,57 +1534,24 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                 }
               }
             }}
-            className={`px-2.5 h-[30px] border-b transition-colors cursor-pointer flex items-center ${
+            className={`group/header relative px-2.5 h-[30px] border-b transition-colors cursor-pointer flex items-center ${
               hasVisibleChildren ? 'border-divider/55' : 'border-divider/45'
             } ${
               isActiveRouteGroup
-                ? 'bg-primary/[0.08] hover:bg-primary/[0.12]'
+                ? 'bg-primary/[0.09] hover:bg-primary/[0.13]'
                 : 'bg-content1/70 hover:bg-content2/60'
             }`}
           >
+            {isActiveRouteGroup && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-1 left-0 w-[3px] rounded-r-full bg-primary"
+              />
+            )}
             <div className="flex items-center justify-between gap-2 w-full min-w-0">
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                {canSelectRegion && !editing && !isProxyKindReview() && (
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={isActiveRouteGroup}
-                    data-review-select-region={grp.name}
-                    disabled={switchingRegion !== null}
-                    title={
-                      isActiveRouteGroup
-                        ? 'Default route for unmatched proxied traffic'
-                        : `Set ${grp.name} as default route`
-                    }
-                    aria-label={
-                      isActiveRouteGroup
-                        ? `${grp.name} is default route`
-                        : `Set ${grp.name} as default route`
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void handleSelectRegion(grp.name)
-                    }}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-60"
-                  >
-                    {switchingRegion === grp.name ? (
-                      <InlineSpinner className="size-3 text-primary" />
-                    ) : (
-                      <span
-                        className={`inline-flex size-3.5 items-center justify-center rounded-full border-[1.5px] transition-colors ${
-                          isActiveRouteGroup
-                            ? 'border-primary bg-primary/15'
-                            : 'border-default-300 dark:border-default-600 hover:border-primary hover:bg-primary/10'
-                        }`}
-                      >
-                        {isActiveRouteGroup && (
-                          <span className="size-1.5 rounded-full bg-primary" />
-                        )}
-                      </span>
-                    )}
-                  </button>
+                {switchingRegion === grp.name && (
+                  <InlineSpinner className="size-3 shrink-0 text-primary" />
                 )}
                 {grp.icon ? (
                   <Avatar
@@ -1684,14 +1625,32 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                       </span>
                     ))
                 })()}
-                {secondaryLabel && (
+                {autoSelectionLabel && (
                   <span
-                    title={secondaryTitle}
-                    data-review-group-selection={autoSelectionLabel ?? undefined}
+                    title={grp.now || autoSelectionLabel}
+                    data-review-group-selection={autoSelectionLabel}
                     className="flag-emoji truncate text-2xs text-default-500"
                   >
-                    · {secondaryLabel}
+                    · {autoSelectionLabel}
                   </span>
+                )}
+                {!isActiveRouteGroup && canSelectRegion && !editing && !isProxyKindReview() && (
+                  <button
+                    type="button"
+                    aria-label={`Set ${grp.name} as default route`}
+                    title={`Set ${grp.name} as default route`}
+                    disabled={switchingRegion !== null}
+                    data-review-select-region={grp.name}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleSelectRegion(grp.name)
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="hidden shrink-0 items-center rounded px-1.5 py-0.5 text-2xs font-medium text-default-500 hover:bg-primary/12 hover:text-primary group-hover/header:inline-flex group-focus-within/header:inline-flex disabled:opacity-50"
+                  >
+                    Use
+                  </button>
                 )}
               </div>
 
@@ -1814,9 +1773,6 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       handleSelectRegion,
       handleSetRegionMode,
       groupData,
-      proxyHealthMap,
-      activeLeafName,
-      activeCity,
       showProxyKind,
       isProxyActive,
       switchingRegion,
@@ -1852,16 +1808,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       const isLastRow = innerIndex === groupCounts[groupIndex] - 1
 
       return allProxies[groupIndex] ? (
-        <motion.div
-          initial={{ opacity: 0, y: -3 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{
-            duration: 0.14,
-            ease: [0.23, 1, 0.32, 1],
-            delay: Math.min(innerIndex * 0.014, 0.056)
-          }}
-          className="w-full"
-        >
+        <div className="w-full">
           <div
             style={{
               gridTemplateColumns: `repeat(${proxyCols === 'auto' ? cols : parseInt(proxyCols)}, minmax(0, 1fr))`
@@ -1933,7 +1880,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
               )
             })}
           </div>
-        </motion.div>
+        </div>
       ) : (
         <div>Never See This</div>
       )

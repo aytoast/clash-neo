@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { motion } from 'motion/react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
@@ -210,21 +209,14 @@ const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         }}
         className={`relative w-full text-left group flex items-center ${
           collapsed ? 'justify-center px-1.5 py-2' : 'justify-between gap-2 px-2.5 py-1.5'
-        } rounded-md transition-[color,opacity,background-color] duration-150 outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+        } rounded-md transition-[color,opacity,background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.98] outline-none focus-visible:ring-1 focus-visible:ring-primary ${
           opts.disabled
             ? 'text-default-400/60 opacity-30 cursor-not-allowed'
             : active
-              ? 'text-foreground font-medium opacity-100 cursor-pointer'
+              ? 'bg-content2 text-foreground font-medium opacity-100 cursor-pointer'
               : 'text-default-600 opacity-75 hover:opacity-100 hover:bg-content2/60 hover:text-foreground font-normal cursor-pointer'
         }`}
       >
-        {active && (
-          <motion.span
-            layoutId={collapsed ? 'sider-active-bg-collapsed' : 'sider-active-bg'}
-            transition={{ type: 'spring', duration: 0.28, bounce: 0.12 }}
-            className="absolute inset-0 rounded-md bg-content2 -z-0"
-          />
-        )}
         <div
           className={`relative z-10 flex items-center ${collapsed ? 'justify-center' : 'gap-2 min-w-0'}`}
         >

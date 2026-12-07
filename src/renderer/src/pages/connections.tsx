@@ -1,4 +1,5 @@
 import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
+import { useAppInfoRegistry } from '@renderer/hooks/use-app-info'
 import { useRules } from '@renderer/hooks/use-rules'
 import BasePage from '@renderer/components/base/base-page'
 import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
@@ -284,6 +285,7 @@ function mergeConnectionsIntoTimelineItems(
         id: conn.id,
         title,
         subtitle,
+        processPath: conn.metadata.processPath || undefined,
         total,
         startMs: connStart,
         endMs: connEnd,
@@ -426,6 +428,7 @@ const Connections: React.FC<ConnectionsProps> = ({
   const appConfigValues: Partial<IAppConfig> = appConfig ?? {}
   const { connectionDirection = 'desc', connectionOrderBy = 'time' } = appConfigValues
   const [allConnections, setAllConnections] = useState<IMihomoConnectionDetail[]>(cachedConnections)
+  const { resolveAppVisual } = useAppInfoRegistry(allConnections)
   const [activeConnections, setActiveConnections] = useState<IMihomoConnectionDetail[]>([])
   const [closedConnections, setClosedConnections] = useState<IMihomoConnectionDetail[]>([])
   const [statusFilter, setStatusFilter] = useState<'active' | 'closed' | 'all'>('all')
@@ -978,7 +981,16 @@ const Connections: React.FC<ConnectionsProps> = ({
         existing.startMs = Math.min(existing.startMs, ...earlierSpans.map((sp) => sp.startMs))
       }
     }
-    return extraHist.length > 0 ? [...liveItems, ...extraHist] : liveItems
+    const combined = extraHist.length > 0 ? [...liveItems, ...extraHist] : liveItems
+    return combined.map((item) => {
+      const visual = resolveAppVisual(item.subtitle, item.processPath)
+      return {
+        ...item,
+        appIcon: visual.icon,
+        appLabel: visual.label,
+        appKind: visual.kind
+      }
+    })
   }, [
     timeWindow,
     filteredConnections,
@@ -996,7 +1008,8 @@ const Connections: React.FC<ConnectionsProps> = ({
     notionFilters,
     localSortBy,
     connectionOrderBy,
-    connectionDirection
+    connectionDirection,
+    resolveAppVisual
   ])
 
   const historyItems = useMemo((): TimelineItem[] | undefined => {
@@ -1012,7 +1025,6 @@ const Connections: React.FC<ConnectionsProps> = ({
       sortBy: (localSortBy ?? connectionOrderBy) as ActivitySortKey,
       direction: connectionDirection
     })
-    if (!notionFilters.some(isNotionRuleActive)) return baseItems
     const kindMap = new Map<string, NotionPropertyKind>([
       ['host', 'text'],
       ['route', 'select'],
@@ -1020,24 +1032,35 @@ const Connections: React.FC<ConnectionsProps> = ({
       ['domain', 'select'],
       ['app', 'select']
     ])
-    return baseItems.filter((item) =>
-      matchesAllNotionRules(item, notionFilters, kindMap, (entry, propId) => {
-        switch (propId) {
-          case 'host':
-            return entry.title
-          case 'route':
-            return entry.isDirect ? 'direct' : 'proxied'
-          case 'provider':
-            return getOutboundProviders(entry.badge, proxyProvidersMap)
-          case 'domain':
-            return getBaseDomainFromHost(entry.title)
-          case 'app':
-            return entry.subtitle || 'System'
-          default:
-            return ''
-        }
-      })
-    )
+    const filtered = !notionFilters.some(isNotionRuleActive)
+      ? baseItems
+      : baseItems.filter((item) =>
+          matchesAllNotionRules(item, notionFilters, kindMap, (entry, propId) => {
+            switch (propId) {
+              case 'host':
+                return entry.title
+              case 'route':
+                return entry.isDirect ? 'direct' : 'proxied'
+              case 'provider':
+                return getOutboundProviders(entry.badge, proxyProvidersMap)
+              case 'domain':
+                return getBaseDomainFromHost(entry.title)
+              case 'app':
+                return entry.subtitle || 'System'
+              default:
+                return ''
+            }
+          })
+        )
+    return filtered.map((item) => {
+      const visual = resolveAppVisual(item.subtitle, item.processPath)
+      return {
+        ...item,
+        appIcon: visual.icon,
+        appLabel: visual.label,
+        appKind: visual.kind
+      }
+    })
   }, [
     isHistoryMode,
     historySessions,
@@ -1050,7 +1073,8 @@ const Connections: React.FC<ConnectionsProps> = ({
     notionFilters,
     localSortBy,
     connectionOrderBy,
-    connectionDirection
+    connectionDirection,
+    resolveAppVisual
   ])
 
   const timelineGroups = useMemo((): TimelineGroup[] | undefined => {
@@ -1061,7 +1085,7 @@ const Connections: React.FC<ConnectionsProps> = ({
     for (const item of sourceItems) {
       let keys: string[]
       if (groupBy === 'app') {
-        keys = [item.subtitle || 'Unknown']
+        keys = [item.appLabel || item.subtitle || 'System']
       } else if (groupBy === 'domain') {
         keys = [getBaseDomainFromHost(item.title) || 'Unknown']
       } else if (groupBy === 'provider') {
@@ -1075,11 +1099,16 @@ const Connections: React.FC<ConnectionsProps> = ({
         else map.set(key, [item])
       }
     }
-    return Array.from(map.entries()).map(([label, groupItems]) => ({
-      key: label,
-      label,
-      items: groupItems
-    }))
+    return Array.from(map.entries()).map(([label, groupItems]) => {
+      const first = groupItems[0]
+      return {
+        key: label,
+        label,
+        icon: groupBy === 'app' ? first?.appIcon : undefined,
+        iconKind: groupBy === 'app' ? first?.appKind || 'app' : undefined,
+        items: groupItems
+      }
+    })
   }, [isHistoryMode, groupBy, historyItems, merged1hItems, proxyProvidersMap])
 
   const notionFilterProperties = useMemo<NotionFilterPropertyDef[]>(() => {

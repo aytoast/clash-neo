@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { LuX } from 'react-icons/lu'
 
 interface BottomSheetProps {
@@ -27,6 +27,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
   preventDismiss = false
 }) => {
   const titleId = useId()
+  const reducedMotion = useReducedMotion()
   const [isCentered, setIsCentered] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 440px)').matches : false
   )
@@ -119,15 +120,35 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
             className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
           />
           <motion.div
-            initial={isCentered ? { opacity: 0, scale: 0.96, y: 6 } : { y: '100%', opacity: 0.92 }}
-            animate={isCentered ? { opacity: 1, scale: 1, y: 0 } : { y: dragY, opacity: 1 }}
-            exit={isCentered ? { opacity: 0, scale: 0.96, y: 6 } : { y: '100%', opacity: 0.9 }}
+            initial={
+              reducedMotion
+                ? { opacity: 0 }
+                : isCentered
+                  ? { opacity: 0, transform: 'translateY(6px) scale(0.96)' }
+                  : { opacity: 0.92, transform: 'translateY(100%)' }
+            }
+            animate={
+              reducedMotion
+                ? { opacity: 1 }
+                : isCentered
+                  ? { opacity: 1, transform: 'translateY(0px) scale(1)' }
+                  : { opacity: 1, transform: `translateY(${dragY}px)` }
+            }
+            exit={
+              reducedMotion
+                ? { opacity: 0 }
+                : isCentered
+                  ? { opacity: 0, transform: 'translateY(6px) scale(0.96)' }
+                  : { opacity: 0.9, transform: 'translateY(100%)' }
+            }
             transition={
-              isCentered
-                ? { duration: 0.18, ease: SHEET_EASE }
-                : isDragging
-                  ? { duration: 0 }
-                  : { duration: 0.28, ease: SHEET_EASE }
+              reducedMotion
+                ? { duration: 0.15, ease: 'easeOut' }
+                : isCentered
+                  ? { duration: 0.18, ease: SHEET_EASE }
+                  : isDragging
+                    ? { duration: 0 }
+                    : { type: 'spring', duration: 0.34, bounce: 0.12 }
             }
             className={`relative z-10 mx-auto flex w-full max-w-none @[440px]:max-w-md @[700px]:max-w-lg flex-col overflow-hidden rounded-t-[20px] rounded-b-none @[440px]:rounded-2xl @[440px]:border border-t border-divider/45 bg-content1 text-foreground ${maxHeightClassName}`}
           >

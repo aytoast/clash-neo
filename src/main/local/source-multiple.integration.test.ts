@@ -21,6 +21,22 @@ const items = [
   { id: 'remote', type: 'remote', name: 'Current' }
 ]
 vi.mock('electron', () => ({ app: {}, dialog: {}, BrowserWindow: { getAllWindows: () => [] } }))
+vi.mock('@electron-toolkit/utils', () => ({
+  is: { dev: false },
+  electronApp: {},
+  optimizer: {}
+}))
+vi.mock('../window', () => ({
+  mainWindow: undefined,
+  showMainWindow: vi.fn(),
+  triggerMainWindow: vi.fn(),
+  closeMainWindow: vi.fn(),
+  saveMainWindowState: vi.fn()
+}))
+vi.mock('../resolve/floatingWindow', () => ({
+  floatingWindow: undefined,
+  triggerFloatingWindow: vi.fn()
+}))
 vi.mock('../utils/dirs', () => ({
   dataDir: () => ctx.dir,
   profilePath: (id: string) => path.join(ctx.dir, `${id}.yaml`),
@@ -124,18 +140,21 @@ describe('linked source integration', () => {
     await configureLocalSource('two', { mode: 'nodes' })
     let work = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
       rules: string[]
     }
     expect(work.proxies.map((proxy) => proxy.name)).toEqual(['one', 'two'])
-    expect(work['proxy-groups'][0].proxies).toEqual(['one', 'DIRECT', 'two'])
-    expect(work.rules).toEqual(['DOMAIN,example.org,PICK', 'MATCH,DIRECT'])
+    expect(work['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toEqual([
+      'one',
+      'two'
+    ])
+    expect(work.rules).toEqual(['DOMAIN,example.org,Proxy', 'MATCH,DIRECT'])
 
     ctx.fixtures.one.rules = ['DOMAIN,updated.example.org,PICK', 'MATCH,DIRECT']
     await configureLocalSource('one')
     work = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as typeof work
     expect(work.proxies.map((proxy) => proxy.name)).toEqual(['one', 'two'])
-    expect(work.rules).toEqual(['DOMAIN,updated.example.org,PICK', 'MATCH,DIRECT'])
+    expect(work.rules).toEqual(['DOMAIN,updated.example.org,Proxy', 'MATCH,DIRECT'])
   })
   it('combines matching chains from linked sources while retaining the first selected names', async () => {
     ctx.fixtures.one = {
@@ -209,12 +228,14 @@ describe('linked source integration', () => {
     expect(catalog.sources.every((source) => source.status === 'ready')).toBe(true)
     const work = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<Record<string, unknown>>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
     }
     expect(work.proxies).toContainEqual(
       expect.objectContaining({ name: 'one-new', udp: false, 'routing-mark': 123 })
     )
-    expect(work['proxy-groups'][0].proxies).toContain('one-new')
+    expect(work['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toContain(
+      'one-new'
+    )
   })
   it('keeps same-endpoint nodes distinct when their source overrides change their behavior', async () => {
     ctx.current = 'remote'
@@ -303,11 +324,13 @@ describe('linked source integration', () => {
     })
     const work = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
     }
     expect(work.proxies.map((node) => node.name).sort()).toEqual(['keep', 'remote'])
-    expect(work['proxy-groups'][0].proxies).toContain('keep')
-    expect(work['proxy-groups'][0].proxies).not.toContain('keep slow')
+    expect(work['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toContain('keep')
+    expect(work['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).not.toContain(
+      'keep slow'
+    )
   })
   it('applies a source type exclusion before merging into the active profile', async () => {
     ctx.current = 'remote'
@@ -335,11 +358,13 @@ describe('linked source integration', () => {
     })
     const work = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
     }
     expect(work.proxies.map((node) => node.name).sort()).toEqual(['kept', 'remote'])
-    expect(work['proxy-groups'][0].proxies).toContain('kept')
-    expect(work['proxy-groups'][0].proxies).not.toContain('excluded')
+    expect(work['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toContain('kept')
+    expect(work['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).not.toContain(
+      'excluded'
+    )
   })
   it('merges a linked source with a remote profile using an inline provider', async () => {
     ctx.current = 'remote'
@@ -371,11 +396,11 @@ describe('linked source integration', () => {
     expect(catalog.proxies.find((node) => node.origins.length === 2)).toBeDefined()
     const work = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[]; use: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[]; use: string[] }>
     }
     expect(work.proxies).toEqual([expect.objectContaining({ name: 'new' })])
-    expect(work['proxy-groups'][0].use).toContain('Cloud')
-    expect(work['proxy-groups'][0].proxies).toContain('new')
+    expect(work['proxy-groups'].find((group) => group.name === 'Proxy')?.use).toContain('Cloud')
+    expect(work['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toContain('new')
   })
   it('reuses an existing provider node after its options are applied', async () => {
     ctx.current = 'remote'
@@ -681,8 +706,12 @@ describe('linked source integration', () => {
       rules: string[]
     }
     expect(profile.proxies.map((proxy) => proxy.name).sort()).toEqual(['one', 'remote', 'two'])
-    expect(profile['proxy-groups'][0].proxies.sort()).toEqual(['one', 'remote', 'two'])
-    expect(profile.rules).toEqual(['MATCH,PICK'])
+    expect(profile['proxy-groups'].find((group) => group.name === 'Auto')?.proxies.sort()).toEqual([
+      'one',
+      'remote',
+      'two'
+    ])
+    expect(profile.rules).toEqual(['MATCH,Proxy'])
   })
   it('writes only one connection when linked sources duplicate an active proxy', async () => {
     ctx.current = 'remote'
@@ -695,10 +724,12 @@ describe('linked source integration', () => {
     await configureLocalSource('two', { mode: 'nodes', prefix: '' })
     const profile = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
     }
     expect(profile.proxies.map((node) => node.name)).toEqual(['remote'])
-    expect(profile['proxy-groups'][0].proxies).toEqual(['remote'])
+    expect(profile['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toEqual([
+      'remote'
+    ])
   })
   it('merges sources with matching node names without crossing their proxy chains', async () => {
     ctx.current = 'remote'
@@ -751,10 +782,12 @@ describe('linked source integration', () => {
     await configureLocalSource('one', { mode: 'group', prefix: '' })
     const profile = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
     }
     expect(profile.proxies.map((proxy) => proxy.name)).toEqual(['old-hop', 'old-exit'])
-    expect(profile['proxy-groups'][0].proxies).toContain('old-exit')
+    expect(profile['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toContain(
+      'old-exit'
+    )
   })
   it('keeps the last available linked nodes in the generated profile when reading a source fails', async () => {
     ctx.current = 'remote'
@@ -767,20 +800,26 @@ describe('linked source integration', () => {
     await generateProfile()
     const profile = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
     }
     expect(profile.proxies.map((node) => node.name)).toEqual(['remote', 'one'])
-    expect(profile['proxy-groups'][0].proxies).toEqual(['remote', 'one'])
+    expect(profile['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toEqual([
+      'remote',
+      'one'
+    ])
 
     ctx.failSource = ''
     ctx.firstNames = ['updated']
     await generateProfile()
     const recovered = parse(await readFile(path.join(ctx.dir, 'work.yaml'), 'utf8')) as {
       proxies: Array<{ name: string }>
-      'proxy-groups': Array<{ proxies: string[] }>
+      'proxy-groups': Array<{ name: string; proxies: string[] }>
     }
     expect(recovered.proxies.map((node) => node.name)).toEqual(['remote', 'updated'])
-    expect(recovered['proxy-groups'][0].proxies).toEqual(['remote', 'updated'])
+    expect(recovered['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toEqual([
+      'remote',
+      'updated'
+    ])
   })
   it('does not replace the last generated profile when a source has no available snapshot', async () => {
     ctx.current = 'remote'
@@ -826,10 +865,13 @@ describe('linked source integration', () => {
       await generateProfile()
       const profile = parse(await readFile(path.join(originalDir, 'work.yaml'), 'utf8')) as {
         proxies: Array<{ name: string }>
-        'proxy-groups': Array<{ proxies: string[] }>
+        'proxy-groups': Array<{ name: string; proxies: string[] }>
       }
       expect(profile.proxies.map((node) => node.name)).toEqual(['remote', 'one'])
-      expect(profile['proxy-groups'][0].proxies).toEqual(['remote', 'one'])
+      expect(profile['proxy-groups'].find((group) => group.name === 'Auto')?.proxies).toEqual([
+        'remote',
+        'one'
+      ])
       const catalog = await getUnifiedProxyCatalog()
       expect(catalog.sources.find((source) => source.name === 'One')?.status).toBe('error')
       expect(catalog.sources.find((source) => source.name === 'One')?.usingSnapshot).toBe(true)

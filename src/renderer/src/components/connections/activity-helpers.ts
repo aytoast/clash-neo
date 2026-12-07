@@ -25,6 +25,10 @@ export interface ActivityTimelineItem {
   id: string
   title: string
   subtitle?: string
+  processPath?: string
+  appIcon?: string
+  appLabel?: string
+  appKind?: 'app' | 'system' | 'network'
   total: number
   startMs: number
   endMs: number

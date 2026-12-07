@@ -622,12 +622,26 @@ function ensureLocationProxyGroups(profile: IMihomoConfig): void {
     proxies: buckets.get(region) ?? []
   }))
 
+  const existingGroups = Array.isArray(profileObj['proxy-groups'])
+    ? (profileObj['proxy-groups'] as Array<Record<string, unknown>>)
+    : []
+  const preservedUse = Array.from(
+    new Set(
+      existingGroups.flatMap((g) =>
+        Array.isArray(g?.use)
+          ? g.use.filter((item): item is string => typeof item === 'string' && item.length > 0)
+          : []
+      )
+    )
+  )
+
   const regionNames = regionGroups.map((g) => g.name)
   profileObj['proxy-groups'] = [
     {
       name: 'Proxy',
       type: 'select',
-      proxies: ['Auto', ...regionNames, 'DIRECT']
+      proxies: ['Auto', ...regionNames, 'DIRECT'],
+      ...(preservedUse.length > 0 ? { use: preservedUse } : {})
     },
     {
       name: 'Auto',
