@@ -29,18 +29,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["../build/icon.ico", "../build/icon.png"],
+    "icon": ["../build/icon.png"],
     "resources": {
-      "../extra/sidecar/mihomo.exe": "sidecar/mihomo.exe",
       "../extra/files/geoip.metadb": "files/geoip.metadb",
       "../extra/files/geosite.dat": "files/geosite.dat"
-    },
-    "windows": {
-      "nsis": {
-        "installMode": "perMachine",
-        "installerHooks": "nsis/hooks.nsh"
-      }
     }
   }
 }

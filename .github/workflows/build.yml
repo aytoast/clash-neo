@@ -761,3 +761,91 @@ jobs:
           release-tag: v${{env.VERSION}}
           installers-regex: 'clash-party-windows-.*setup\.exe$'
           token: ${{ secrets.POMPURIN404_TOKEN }}
+
+  android:
+    needs: [cleanup-dev-release]
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: 'pnpm'
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Install Dependencies
+        run: pnpm install --ignore-scripts
+      - name: Prepare Geo Data
+        run: node scripts/prepare.mjs
+      - name: Init Android & Bundle Mihomo Core
+        run: |
+          pnpm exec tauri android init --ci
+          mkdir -p src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+          VER=$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/version.txt | tr -d '\r\n')
+          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/mihomo-android-arm64-v8-${VER}.gz" -o /tmp/mihomo.gz
+          gunzip -c /tmp/mihomo.gz > src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
+          chmod +x src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
+      - name: Build Android APK & AAB
+        run: |
+          pnpm exec tauri android build --apk --aab --target aarch64
+      - name: Sign & Package Android Release Artifacts
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-android
+          VER=$(node -p "require('./package.json').version")
+          APK_IN=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          AAB_IN=$(find src-tauri/gen/android/app/build/outputs/bundle -name "*.aab" | head -n 1)
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release.jks
+            "$APKSIGNER" sign \
+              --ks /tmp/release.jks \
+              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --key-pass "env:ANDROID_KEY_PASSWORD" \
+              --out "dist-android/clash-neo-android-${VER}-arm64.apk" \
+              "$APK_IN"
+            jarsigner -keystore /tmp/release.jks \
+              -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+              -keypass "$ANDROID_KEY_PASSWORD" \
+              "$AAB_IN" "$ANDROID_KEY_ALIAS"
+            cp "$AAB_IN" "dist-android/clash-neo-android-${VER}-arm64.aab"
+            rm -f /tmp/release.jks
+          else
+            cp "$APK_IN" "dist-android/clash-neo-android-${VER}-arm64-unsigned.apk"
+            cp "$AAB_IN" "dist-android/clash-neo-android-${VER}-arm64-unsigned.aab"
+          fi
+          (cd dist-android && sha256sum * > "clash-neo-android-${VER}.sha256")
+      - name: Upload APK & AAB Artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: clash-neo-android
+          path: dist-android/*
+      - name: Upload to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-android/*

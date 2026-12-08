@@ -8,16 +8,19 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    pub fn resolve(tauri_resource_dir: Option<PathBuf>) -> Self {
+    pub fn resolve(
+        tauri_resource_dir: Option<PathBuf>,
+        tauri_app_data_dir: Option<PathBuf>,
+    ) -> Self {
         let data_dir = if let Ok(custom) = std::env::var("CLASH_NEO_DATA_DIR") {
             let trimmed = custom.trim();
             if !trimmed.is_empty() {
                 PathBuf::from(trimmed)
             } else {
-                default_data_dir()
+                tauri_app_data_dir.unwrap_or_else(default_data_dir)
             }
         } else {
-            default_data_dir()
+            tauri_app_data_dir.unwrap_or_else(default_data_dir)
         };
 
         let resource_dir = tauri_resource_dir
@@ -122,7 +125,23 @@ impl AppPaths {
         let bin = "mihomo.exe";
         #[cfg(not(target_os = "windows"))]
         let bin = "mihomo";
-        self.resource_dir.join("sidecar").join(bin)
+
+        let sidecar = self.resource_dir.join("sidecar").join(bin);
+        if sidecar.exists() {
+            return sidecar;
+        }
+        #[cfg(target_os = "android")]
+        {
+            let local_bin = self.data_dir.join("bin").join("mihomo");
+            if local_bin.exists() {
+                return local_bin;
+            }
+            let lib_so = self.resource_dir.join("libmihomo.so");
+            if lib_so.exists() {
+                return lib_so;
+            }
+        }
+        sidecar
     }
 
     pub fn ensure_geo_files(&self) {

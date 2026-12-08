@@ -97,6 +97,18 @@ impl MihomoManager {
             return Err(format!("Mihomo binary not found at {}", bin.display()));
         }
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&bin) {
+                let mut perms = meta.permissions();
+                if perms.mode() & 0o111 == 0 {
+                    perms.set_mode(0o755);
+                    let _ = fs::set_permissions(&bin, perms);
+                }
+            }
+        }
+
         let log_path = self.paths.data_dir.join("logs").join("tauri-core.log");
         let _ = fs::create_dir_all(self.paths.data_dir.join("logs"));
         let (stdout_cfg, stderr_cfg) = match OpenOptions::new()

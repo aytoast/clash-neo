@@ -23,9 +23,16 @@ if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     }
   }
 
+  const detectedPlatform =
+    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)
+      ? 'android'
+      : typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent)
+        ? 'ios'
+        : 'win32'
+
   win.electron = {
     process: {
-      platform: 'win32'
+      platform: detectedPlatform
     },
     ipcRenderer: {
       invoke: (channel: string, ...args: unknown[]): Promise<unknown> =>

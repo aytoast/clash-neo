@@ -172,7 +172,7 @@ const App: React.FC = () => {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="@container relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      <div className="@container relative flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground">
         <CommandPalette />
         {shellContent}
       </div>

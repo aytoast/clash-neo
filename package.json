@@ -39,7 +39,10 @@
     "build:linux:dev": "pnpm run prepare:dev && electron-vite build && electron-builder --publish never --linux",
     "build:web:tauri": "vite build --config vite.tauri.config.ts",
     "tauri:dev": "tauri dev",
-    "build:tauri": "tauri build"
+    "tauri:android:init": "tauri android init",
+    "tauri:android:dev": "tauri android dev",
+    "build:tauri": "tauri build",
+    "build:android": "tauri android build --apk"
   },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",

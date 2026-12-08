@@ -63,6 +63,10 @@ async fn dispatch_invoke(
             "win32"
         } else if cfg!(target_os = "macos") {
             "darwin"
+        } else if cfg!(target_os = "android") {
+            "android"
+        } else if cfg!(target_os = "ios") {
+            "ios"
         } else {
             "linux"
         })),
@@ -442,14 +446,16 @@ async fn dispatch_invoke(
         | "updateTrayIconImmediate" | "updateTrayMenu" | "updateFloatingWindow"
         | "startMonitor" => Ok(Value::Null),
 
-        // Window controls
+        // Window controls (desktop only)
         "windowMinimize" => {
+            #[cfg(desktop)]
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.minimize();
             }
             Ok(Value::Null)
         }
         "windowMaximize" => {
+            #[cfg(desktop)]
             if let Some(w) = app.get_webview_window("main") {
                 let is_max = w.is_maximized().unwrap_or(false);
                 if is_max {
@@ -462,19 +468,24 @@ async fn dispatch_invoke(
             Ok(Value::Null)
         }
         "windowIsMaximized" => {
+            #[cfg(desktop)]
             let is_max = app
                 .get_webview_window("main")
                 .and_then(|w| w.is_maximized().ok())
                 .unwrap_or(false);
+            #[cfg(not(desktop))]
+            let is_max = false;
             Ok(json!(is_max))
         }
         "windowClose" | "closeMainWindow" => {
+            #[cfg(desktop)]
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.hide();
             }
             Ok(Value::Null)
         }
         "showMainWindow" => {
+            #[cfg(desktop)]
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.set_focus();
@@ -483,16 +494,22 @@ async fn dispatch_invoke(
         }
         "setAlwaysOnTop" => {
             let top = args.first().and_then(|v| v.as_bool()).unwrap_or(false);
+            #[cfg(desktop)]
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_always_on_top(top);
             }
+            #[cfg(not(desktop))]
+            let _ = top;
             Ok(Value::Null)
         }
         "isAlwaysOnTop" => {
+            #[cfg(desktop)]
             let top = app
                 .get_webview_window("main")
                 .and_then(|w| w.is_always_on_top().ok())
                 .unwrap_or(false);
+            #[cfg(not(desktop))]
+            let top = false;
             Ok(json!(top))
         }
         "quitApp" => {

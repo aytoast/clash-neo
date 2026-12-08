@@ -111,7 +111,10 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
     (window.electron as { __isBrowserShim?: boolean } | undefined)?.__isBrowserShim
   )
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-  const showWindowControls = (isBrowserShim || isTauri || !useWindowFrame) && platform !== 'darwin'
+  const isMobileOs =
+    platform === ('android' as NodeJS.Platform) || platform === ('ios' as NodeJS.Platform)
+  const showWindowControls =
+    !isMobileOs && (isBrowserShim || isTauri || !useWindowFrame) && platform !== 'darwin'
 
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
@@ -203,77 +206,81 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-      {/* Compact 32px Top Window Chrome */}
-      <header
-        data-tauri-drag-region
-        onDoubleClick={showWindowControls ? handleToggleMaximize : undefined}
-        className={`app-drag flex h-8 shrink-0 items-center justify-between border-b border-divider/35 bg-background px-4 select-none ${
-          !useWindowFrame && platform === 'darwin' ? 'pl-16' : ''
-        }`}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="app-nodrag truncate text-2xs font-semibold tracking-tight text-foreground/85 hover:text-foreground"
-          >
-            Clash Neo
-          </button>
-          <div className="app-nodrag flex items-center">
-            <UpdaterButton />
+      {/* Compact 32px Top Window Chrome (hidden on mobile OS, uses safe-area top instead) */}
+      {isMobileOs ? (
+        <div className="shrink-0 bg-background pt-[env(safe-area-inset-top)]" />
+      ) : (
+        <header
+          data-tauri-drag-region
+          onDoubleClick={showWindowControls ? handleToggleMaximize : undefined}
+          className={`app-drag flex h-8 shrink-0 items-center justify-between border-b border-divider/35 bg-background px-4 select-none ${
+            !useWindowFrame && platform === 'darwin' ? 'pl-16' : ''
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              className="app-nodrag truncate text-2xs font-semibold tracking-tight text-foreground/85 hover:text-foreground"
+            >
+              Clash Neo
+            </button>
+            <div className="app-nodrag flex items-center">
+              <UpdaterButton />
+            </div>
           </div>
-        </div>
 
-        <div className="app-nodrag flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            title={pinned ? 'Unpin window' : 'Always on top'}
-            aria-label={pinned ? 'Unpin window' : 'Always on top'}
-            aria-pressed={pinned}
-            onClick={() => void handleTogglePin()}
-            className={`inline-flex size-6 items-center justify-center rounded-lg transition-colors ${
-              pinned
-                ? 'bg-primary/15 text-primary'
-                : 'text-default-500 hover:bg-content2/70 hover:text-foreground'
-            }`}
-          >
-            <LuPin className="size-3.5" />
-          </button>
+          <div className="app-nodrag flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              title={pinned ? 'Unpin window' : 'Always on top'}
+              aria-label={pinned ? 'Unpin window' : 'Always on top'}
+              aria-pressed={pinned}
+              onClick={() => void handleTogglePin()}
+              className={`inline-flex size-6 items-center justify-center rounded-lg transition-colors ${
+                pinned
+                  ? 'bg-primary/15 text-primary'
+                  : 'text-default-500 hover:bg-content2/70 hover:text-foreground'
+              }`}
+            >
+              <LuPin className="size-3.5" />
+            </button>
 
-          {showWindowControls && (
-            <>
-              <div className="mx-1 h-3.5 w-px bg-divider/40" />
-              <button
-                type="button"
-                title="Minimize"
-                aria-label="Minimize"
-                onClick={() => void windowMinimize()}
-                className="inline-flex size-6 items-center justify-center rounded-lg text-default-500 transition-colors hover:bg-content2/70 hover:text-foreground"
-              >
-                <LuMinus className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                title={maximized ? 'Restore' : 'Maximize'}
-                aria-label={maximized ? 'Restore' : 'Maximize'}
-                onClick={handleToggleMaximize}
-                className="inline-flex size-6 items-center justify-center rounded-lg text-default-500 transition-colors hover:bg-content2/70 hover:text-foreground"
-              >
-                {maximized ? <LuCopy className="size-3" /> : <LuSquare className="size-3" />}
-              </button>
-              <button
-                type="button"
-                title="Close"
-                aria-label="Close"
-                onClick={() => void windowClose()}
-                className="inline-flex size-6 items-center justify-center rounded-lg text-default-500 transition-colors hover:bg-danger hover:text-white"
-              >
-                <LuX className="size-3.5" />
-              </button>
-            </>
-          )}
-        </div>
-      </header>
+            {showWindowControls && (
+              <>
+                <div className="mx-1 h-3.5 w-px bg-divider/40" />
+                <button
+                  type="button"
+                  title="Minimize"
+                  aria-label="Minimize"
+                  onClick={() => void windowMinimize()}
+                  className="inline-flex size-6 items-center justify-center rounded-lg text-default-500 transition-colors hover:bg-content2/70 hover:text-foreground"
+                >
+                  <LuMinus className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title={maximized ? 'Restore' : 'Maximize'}
+                  aria-label={maximized ? 'Restore' : 'Maximize'}
+                  onClick={handleToggleMaximize}
+                  className="inline-flex size-6 items-center justify-center rounded-lg text-default-500 transition-colors hover:bg-content2/70 hover:text-foreground"
+                >
+                  {maximized ? <LuCopy className="size-3" /> : <LuSquare className="size-3" />}
+                </button>
+                <button
+                  type="button"
+                  title="Close"
+                  aria-label="Close"
+                  onClick={() => void windowClose()}
+                  className="inline-flex size-6 items-center justify-center rounded-lg text-default-500 transition-colors hover:bg-danger hover:text-white"
+                >
+                  <LuX className="size-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+      )}
 
       {/* Responsive Workspace: Bottom Tabs (< 440px) vs Left Dashboard Sidebar (>= 440px) */}
       <div
@@ -304,7 +311,7 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
       {/* Bottom 5-Tab Translucent Navigation Bar (Phone < 440px only) */}
       <nav
         aria-label="Primary navigation"
-        className="glass-chrome grid h-14 shrink-0 grid-cols-5 border-t border-divider/35 px-2 select-none @[440px]:hidden"
+        className="glass-chrome box-content grid h-14 shrink-0 grid-cols-5 border-t border-divider/35 px-2 pb-[env(safe-area-inset-bottom)] select-none @[440px]:hidden"
       >
         {MOBILE_TABS.map((tab) => {
           const Icon = tab.icon
