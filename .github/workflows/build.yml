@@ -835,8 +835,16 @@ jobs:
             cp "$AAB_IN" "dist-android/clash-neo-android-${VER}-arm64.aab"
             rm -f /tmp/release.jks
           else
-            cp "$APK_IN" "dist-android/clash-neo-android-${VER}-arm64-unsigned.apk"
+            keytool -genkeypair -v -keystore /tmp/debug.jks -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Clash Neo,O=ClashNeo,C=US"
+            "$APKSIGNER" sign \
+              --ks /tmp/debug.jks \
+              --ks-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --key-pass pass:android \
+              --out "dist-android/clash-neo-android-${VER}-arm64-debugsigned.apk" \
+              "$APK_IN"
             cp "$AAB_IN" "dist-android/clash-neo-android-${VER}-arm64-unsigned.aab"
+            rm -f /tmp/debug.jks
           fi
           (cd dist-android && sha256sum * > "clash-neo-android-${VER}.sha256")
       - name: Upload APK & AAB Artifacts
