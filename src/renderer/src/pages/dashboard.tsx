@@ -124,7 +124,7 @@ const DashboardPage: React.FC = () => {
     label: string
   } | null>(() => {
     try {
-      const raw = localStorage.getItem('clash-neo-origin-geo')
+      const raw = localStorage.getItem('clash-neo-origin-geo-v2')
       if (raw) return JSON.parse(raw) as { latitude: number; longitude: number; label: string }
     } catch {
       // ignore
@@ -348,10 +348,14 @@ const DashboardPage: React.FC = () => {
       setEgressLoading(true)
     }
     try {
-      const data = (await fetchIPInfo(IP_ENDPOINTS[ipProvider])) as Record<string, unknown>
+      const isDirectLookup = !tunEnabled || resolvedExit.isBuiltin
+      const data = (await fetchIPInfo(IP_ENDPOINTS[ipProvider], isDirectLookup)) as Record<
+        string,
+        unknown
+      >
       if (fetchId !== egressFetchIdRef.current) return
       const parsed = parseIpProvider(ipProvider, data)
-      if (!tunEnabled || resolvedExit.isBuiltin) {
+      if (isDirectLookup) {
         setEgressInfo(null)
         const directGeo = resolveGeoCoordinates({
           latitude: parsed.latitude,
@@ -368,7 +372,7 @@ const DashboardPage: React.FC = () => {
         }
         setOriginGeo(nextOrigin)
         try {
-          localStorage.setItem('clash-neo-origin-geo', JSON.stringify(nextOrigin))
+          localStorage.setItem('clash-neo-origin-geo-v2', JSON.stringify(nextOrigin))
         } catch {
           // ignore
         }
@@ -387,9 +391,11 @@ const DashboardPage: React.FC = () => {
   const lastFocusRefreshRef = useRef(0)
 
   useEffect(() => {
-    if (items.length === 0 || !tunEnabled || resolvedExit.isBuiltin) {
+    if (items.length === 0) return
+    if (!tunEnabled || resolvedExit.isBuiltin) {
       setEgressInfo(null)
       setEgressLoading(false)
+      void refreshExitGeo()
       return
     }
     void refreshExitGeo()

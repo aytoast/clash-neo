@@ -262,7 +262,11 @@ async function getSmartOverrideContent(): Promise<string | null> {
   }
 }
 
-async function fetchIPInfo(url: string): Promise<unknown> {
+async function fetchIPInfo(url: string, direct = false): Promise<unknown> {
+  if (direct) {
+    const res = await httpGet<unknown>(url, { timeout: 10000, responseType: 'json', proxy: false })
+    return res.data
+  }
   const { 'mixed-port': port = 0 } = await getControledMihomoConfig().catch(() => ({
     'mixed-port': 0
   }))

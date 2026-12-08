@@ -6,6 +6,7 @@ import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useGroups } from '@renderer/hooks/use-groups'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { useResizableSidebar } from '@renderer/hooks/use-resizable-sidebar'
+import { resolveExitTarget } from '@renderer/utils/egress'
 import { platform } from '@renderer/utils/init'
 import {
   isAlwaysOnTop,
@@ -165,43 +166,10 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
 
   const hasDegradedLane = useMemo(() => {
     if (!hasProfiles || groups.length === 0) return false
-    for (const grp of groups) {
-      if (grp.name === 'GLOBAL' || !grp.now) continue
-      let current = grp.now
-      const visited = new Set<string>()
-      while (current && !visited.has(current)) {
-        visited.add(current)
-        const nested = groupMap.get(current)
-        if (nested?.now) {
-          current = nested.now
-          continue
-        }
-        const leaf = grp.all?.find((item) => item.name === current && !groupMap.has(item.name))
-        if (leaf) {
-          const lastDelay = leaf.history?.length ? leaf.history[leaf.history.length - 1].delay : -1
-          if (lastDelay === 0 || ('alive' in leaf && leaf.alive === false)) {
-            return true
-          }
-        } else {
-          for (const candidateGroup of groups) {
-            const found = candidateGroup.all?.find(
-              (item) => item.name === current && !groupMap.has(item.name)
-            )
-            if (found) {
-              const lastDelay = found.history?.length
-                ? found.history[found.history.length - 1].delay
-                : -1
-              if (lastDelay === 0 || ('alive' in found && found.alive === false)) {
-                return true
-              }
-              break
-            }
-          }
-        }
-        break
-      }
-    }
-    return false
+    const primary = groups.find((g) => g.type === 'Selector' && g.name !== 'GLOBAL') ?? groups[0]
+    if (!primary?.now) return false
+    const resolved = resolveExitTarget(groups, groupMap, primary.now)
+    return !resolved.isBuiltin && !resolved.alive
   }, [hasProfiles, groups, groupMap])
 
   return (

@@ -430,7 +430,8 @@ async fn dispatch_invoke(
                 .first()
                 .and_then(|v| v.as_str())
                 .unwrap_or("https://api.ip.sb/geoip");
-            fetch_ip_info(paths, url).await
+            let direct = args.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
+            fetch_ip_info(paths, url, direct).await
         }
         "measureLatency" => {
             let url = args

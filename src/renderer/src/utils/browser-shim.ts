@@ -1293,9 +1293,10 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
       }
       return Array.from(grouped.values()).sort((a, b) => b.total - a.total)
     },
-    fetchIPInfo: async () => {
+    fetchIPInfo: async (_urlArg?: unknown, directArg?: unknown) => {
+      const direct = directArg === true
       let activeLeaf = 'DIRECT'
-      if (state.groupsList.length > 0) {
+      if (!direct && state.groupsList.length > 0) {
         const primary =
           state.groupsList.find((g) => g.type === 'Selector' && g.name !== 'GLOBAL') ??
           state.groupsList[0]

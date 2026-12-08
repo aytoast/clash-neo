@@ -227,11 +227,15 @@ pub async fn remove_profile_item(
     Ok(())
 }
 
-pub async fn fetch_ip_info(paths: &AppPaths, url: &str) -> Result<Value, String> {
-    let mixed_port = get_mihomo_config(paths)
-        .get("mixed-port")
-        .and_then(|v| v.as_u64())
-        .and_then(|p| u16::try_from(p).ok());
+pub async fn fetch_ip_info(paths: &AppPaths, url: &str, direct: bool) -> Result<Value, String> {
+    let mixed_port = if direct {
+        None
+    } else {
+        get_mihomo_config(paths)
+            .get("mixed-port")
+            .and_then(|v| v.as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+    };
 
     let client = build_http_client(mixed_port);
     let resp = match client.get(url).send().await {
