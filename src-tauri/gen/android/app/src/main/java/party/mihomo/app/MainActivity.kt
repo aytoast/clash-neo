@@ -11,6 +11,55 @@ import java.io.File
 import java.io.IOException
 
 class MainActivity : TauriActivity() {
+  @androidx.annotation.Keep
+  fun configureUpdates(check: Boolean, silent: Boolean, port: Int) {
+    NeoUpdates.configure(applicationContext, check, silent, port)
+  }
+
+  @androidx.annotation.Keep
+  fun requestAppUpdate(request: Int, version: String) {
+    NeoUpdates.manual(applicationContext, version, request)
+  }
+
+  @androidx.annotation.Keep
+  fun manageUpdatePermission() {
+    if (android.os.Build.VERSION.SDK_INT >= 26) runOnUiThread {
+      runCatching {
+        startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          android.net.Uri.parse("package:" + packageName)))
+      }.onFailure {
+        android.widget.Toast.makeText(this, R.string.update_permission, android.widget.Toast.LENGTH_LONG).show()
+      }
+    }
+  }
+
+  private fun reviewUpdate(intent: android.content.Intent?) {
+    if (intent?.action != packageName + ".UPDATE_OPEN") return
+    val version = intent.getStringExtra("update") ?: return
+    if (!version.matches(Regex("""\d{1,3}\.\d{1,3}\.\d{1,3}"""))) return
+    intent.removeExtra("update")
+    if (NeoUpdates.offered(this, version)) reviewUpdate(version)
+  }
+
+  fun reviewUpdate(version: String) {
+    android.app.AlertDialog.Builder(this)
+      .setTitle(R.string.update_channel)
+      .setMessage(getString(R.string.update_message, version))
+      .setPositiveButton(R.string.update_action) { _, _ -> NeoUpdates.manual(applicationContext, version, null) }
+      .setNegativeButton(android.R.string.cancel, null)
+      .show()
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    reviewUpdate(intent)
+  }
+
+  override fun onPause() {
+    NeoUpdates.paused(this)
+    super.onPause()
+  }
+
   private val vpnPermission = registerForActivityResult(
     androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
   ) { result ->
@@ -49,6 +98,8 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     VpnBridge.initialized = true
+    NeoUpdates.resumed(this)
+    reviewUpdate(intent)
     if (VpnBridge.fromTile) {
       VpnBridge.fromTile = false
       startFromTile(80)

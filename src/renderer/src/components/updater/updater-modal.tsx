@@ -11,6 +11,7 @@ import { toast } from '@renderer/components/base/toast'
 import ReactMarkdown from 'react-markdown'
 import React, { useState, useEffect } from 'react'
 import { downloadAndInstallUpdate } from '@renderer/utils/ipc'
+import { platform } from '@renderer/utils/init'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
@@ -52,7 +53,8 @@ const UpdaterModal: React.FC<Props> = (props) => {
             size="sm"
             className="flex app-nodrag"
             onPress={() => {
-              open(`https://github.com/clash-neo/clash-neo/releases/tag/v${version}`)
+              const tag = platform === 'android' ? 'android-v' : 'v'
+              open(`https://github.com/aytoast/clash-neo/releases/tag/${tag}${version}`)
             }}
           >
             {t('common.updater.goToDownload')}

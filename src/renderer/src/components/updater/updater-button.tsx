@@ -19,7 +19,8 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const [openModal, setOpenModal] = useState(false)
   const silentUpdateInProgress = useRef(false)
   const { data: latest } = useSWR(
-    autoCheckUpdate ? 'checkUpdate' : undefined,
+    // Android schedules native checks even when the WebView is closed.
+    autoCheckUpdate && platform !== 'android' ? 'checkUpdate' : undefined,
     autoCheckUpdate ? checkUpdate : (): undefined => {},
     {
       refreshInterval: 1000 * 60 * 10

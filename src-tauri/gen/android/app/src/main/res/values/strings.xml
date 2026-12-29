@@ -1,4 +1,12 @@
 <resources>
-    <string name="app_name">Clash Neo 2.1.6</string>
+    <string name="app_name">Clash Neo</string>
     <string name="main_activity_title">@string/app_name</string>
+    <string name="update_channel">App updates</string>
+    <string name="update_available">A new stable version is available. Tap to review the update.</string>
+    <string name="update_deferred">Update downloaded. Installation will wait until the VPN is off.</string>
+    <string name="update_permission">Allow installs from Clash Neo to update this app.</string>
+    <string name="update_confirm">Android needs your confirmation. Tap to continue.</string>
+    <string name="update_failed">Update unavailable or verification failed. Try again later.</string>
+    <string name="update_action">Install update</string>
+    <string name="update_message">Install Clash Neo %1$s? This restarts the app and may briefly interrupt your VPN. Android may ask you to allow installs from Clash Neo.</string>
 </resources>

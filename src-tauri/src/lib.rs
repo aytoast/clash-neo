@@ -1,5 +1,7 @@
 mod agent_control;
 #[cfg(target_os = "android")]
+mod android_updates;
+#[cfg(target_os = "android")]
 mod android_vpn;
 mod config;
 mod ipc;

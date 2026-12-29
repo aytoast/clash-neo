@@ -104,6 +104,8 @@ const Actions: React.FC = () => {
                     setChangelog(version.changelog)
                     setOpenUpdate(true)
                   }
+                } else if (platform === 'android') {
+                  toast.success(t('actions.update.upToDate.title'))
                 } else {
                   new window.Notification(t('actions.update.upToDate.title'), {
                     body: t('actions.update.upToDate.body')

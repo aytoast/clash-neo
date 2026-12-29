@@ -343,6 +343,21 @@ const GeneralConfig: React.FC = () => {
             />
           </SettingItem>
         )}
+        {platform === 'android' && autoCheckUpdate && silentUpdate && (
+          <SettingItem
+            title={i18n.language.startsWith('zh') ? '安装更新权限' : 'Update permission'}
+            divider
+          >
+            <Button
+              size="sm"
+              onPress={() => {
+                void window.electron.ipcRenderer.invoke('manageUpdatePermission')
+              }}
+            >
+              {i18n.language.startsWith('zh') ? '系统设置' : 'System settings'}
+            </Button>
+          </SettingItem>
+        )}
         <SettingItem title={t('settings.githubProxy')} divider>
           <Select
             classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}

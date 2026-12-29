@@ -1,0 +1,10 @@
+<resources>
+    <string name="update_channel">应用更新</string>
+    <string name="update_available">有新的稳定版，点按查看更新。</string>
+    <string name="update_deferred">更新已下载，将等到 VPN 关闭后再安装。</string>
+    <string name="update_permission">请允许 Clash Neo 安装应用以完成自身更新。</string>
+    <string name="update_confirm">Android 需要你确认安装，点按继续。</string>
+    <string name="update_failed">更新不可用或校验失败，请稍后重试。</string>
+    <string name="update_action">安装更新</string>
+    <string name="update_message">安装 Clash Neo %1$s？应用将重启，VPN 可能短暂中断。Android 可能要求你允许 Clash Neo 安装应用。</string>
+</resources>

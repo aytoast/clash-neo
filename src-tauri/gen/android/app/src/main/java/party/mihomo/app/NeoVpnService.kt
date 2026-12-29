@@ -24,6 +24,7 @@ object VpnBridge {
   @JvmStatic external fun ready(): Boolean
   @JvmStatic external fun setTunnel(fd: Int): Boolean
   @JvmStatic external fun completeRequest(success: Boolean)
+  @JvmStatic external fun completeUpdate(id: Int, response: String)
   @JvmStatic external fun healthy(): Boolean
   @JvmStatic external fun control(request: String): String
   @JvmStatic external fun notificationStats(refresh: Boolean): String?
@@ -205,6 +206,7 @@ class NeoVpnService : VpnService() {
       descriptor = null
       VpnBridge.changing = false
       if (VpnBridge.initialized) VpnBridge.completeRequest(wasConnected)
+      if (wasConnected) NeoUpdates.idle(applicationContext)
       NeoTileService.refresh(this)
       main.post { stopSelf() }
       Log.i("NeoVPN", "Tunnel closed")

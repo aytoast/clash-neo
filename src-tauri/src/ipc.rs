@@ -97,7 +97,20 @@ async fn dispatch_invoke(
 
     match channel {
         // Basic environment
-        "getVersion" => Ok(json!(env!("CARGO_PKG_VERSION"))),
+        "getVersion" => Ok(json!(app.package_info().version.to_string())),
+        #[cfg(target_os = "android")]
+        "checkUpdate" => crate::android_updates::request(app, "").await,
+        #[cfg(target_os = "android")]
+        "downloadAndInstallUpdate" => {
+            let version = args
+                .first()
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && s.len() <= 11)
+                .ok_or("Missing Android version")?;
+            crate::android_updates::request(app, version).await
+        }
+        #[cfg(target_os = "android")]
+        "manageUpdatePermission" => crate::android_updates::permission(app),
         "platform" => Ok(json!(if cfg!(target_os = "windows") {
             "win32"
         } else if cfg!(target_os = "macos") {
@@ -111,10 +124,17 @@ async fn dispatch_invoke(
         })),
 
         // App config
-        "getAppConfig" => Ok(get_app_config(paths)),
+        "getAppConfig" => {
+            let config = get_app_config(paths);
+            #[cfg(target_os = "android")]
+            crate::android_updates::configure(app, &config, &get_mihomo_config(paths));
+            Ok(config)
+        }
         "patchAppConfig" => {
             let patch = args.first().cloned().unwrap_or_else(|| json!({}));
             let next = patch_app_config(paths, patch)?;
+            #[cfg(target_os = "android")]
+            crate::android_updates::configure(app, &next, &get_mihomo_config(paths));
             mihomo.apply_traffic_config(&next)?;
             let _ = app.emit("appConfigUpdated", json!(null));
             Ok(next)
@@ -141,6 +161,8 @@ async fn dispatch_invoke(
                 }
             }
             let next = patch_mihomo_config(paths, patch)?;
+            #[cfg(target_os = "android")]
+            crate::android_updates::configure(app, &get_app_config(paths), &next);
             let _ = app.emit("controledMihomoConfigUpdated", json!(null));
             let _ = mihomo.hot_reload(app).await;
             Ok(next)

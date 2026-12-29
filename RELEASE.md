@@ -9,11 +9,15 @@ Use PowerShell 7, pnpm 11.8.0, JDK 21, the Android SDK with API 37, NDK 27.2.124
 ```powershell
 ./scripts/build-android-core.ps1 -WorkDirectory (Join-Path $env:TEMP 'neo-core-build')
 $env:ORG_GRADLE_PROJECT_neoDeviceTest = 'true'
-pnpm exec tauri android build --apk --target aarch64 --ci --config '{"version":"2.1.6"}'
+pnpm exec tauri android build --apk --target aarch64 --ci --config '{"version":"2.1.7"}'
 ```
 
 The core build script pins [Mihomo](https://github.com/MetaCubeX/mihomo/tree/8800161758a6203680a83c4ed96c96b17e48576a) and applies the Android TUN overlay. Sign the release APK with Android SDK apksigner outside the source tree. A separate signing key cannot update existing official installations.
 
 ## Updates
 
-Install this version manually. An in-place upgrade to the first updater-enabled release is required to receive automatic checks. Android releases use tag `android-vX.Y.Z` and asset `clash-neo-android-X.Y.Z-arm64-v8a.apk`. Publish as a stable release without replacing the repository's Windows Latest release.
+Install 2.1.7 over 2.1.6 and open it once. Keep the existing profile and VPN grant. In General settings, enable automatic checks and silent updates. Open Update permission to allow installs from Clash Neo. Android may still request confirmation.
+
+Android schedules checks every 12 hours, subject to system background limits. The updater checks the GitHub release, size, SHA-256, package, version and installed signing certificate. It waits for the VPN to disconnect before automatic installation. Tap the update notification to install earlier. When notifications are disabled, the app offers an in-app reminder.
+
+Android releases use tag `android-vX.Y.Z` and asset `clash-neo-android-X.Y.Z-arm64-v8a.apk`. Publish as a stable release without replacing the repository's Windows Latest release. Refresh the fallback metadata with `node scripts/refresh-stable-index.mjs` on the `stable-updates` branch after publication.
