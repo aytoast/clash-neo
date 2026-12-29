@@ -10,7 +10,7 @@ import { appLogger } from '../utils/logger'
 import { dataDir, exeDir, exePath, isPortable, resourcesFilesDir } from '../utils/dirs'
 import { getControledMihomoConfig } from '../config'
 import { DEFAULT_MIHOMO_PORTS } from '../../shared/appConfig'
-import { neoReleasePage } from '../../shared/neo-release'
+import { NEO_REPOSITORY, neoReleasePage, neoReleaseTag } from '../../shared/neo-release'
 import { checkAdminPrivileges } from '../core/manager'
 import * as chromeRequest from '../utils/chromeRequest'
 import { neoReleaseApi, resolveNeoUpdate, type GitHubRelease, type NeoUpdate } from './neoRelease'
@@ -26,18 +26,50 @@ async function updaterProxy(): Promise<UpdaterProxy> {
   return port ? { protocol: 'http', host: '127.0.0.1', port } : false
 }
 
+async function readRelease(
+  current: string,
+  proxy: UpdaterProxy
+): Promise<chromeRequest.Response<GitHubRelease>> {
+  const allowIndex =
+    process.platform === 'win32' &&
+    process.arch === 'x64' &&
+    isPortable() &&
+    neoReleaseTag(current) !== 'dev'
+  try {
+    const response = await chromeRequest.get<GitHubRelease>(neoReleaseApi(current), {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Cache-Control': 'no-cache'
+      },
+      proxy,
+      timeout: 15000,
+      responseType: 'json'
+    })
+    if (
+      !allowIndex ||
+      (response.status !== 403 && response.status !== 429 && response.status < 500)
+    )
+      return response
+  } catch (error) {
+    if (!allowIndex) throw error
+  }
+  // Shared proxy exits can exhaust GitHub's anonymous quota. Apply the same
+  // release, URL and digest validation to the repository's published index.
+  return chromeRequest.get<GitHubRelease>(
+    'https://raw.githubusercontent.com/' + NEO_REPOSITORY + '/stable-updates/updates/windows.json',
+    {
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+      proxy,
+      timeout: 15000,
+      responseType: 'json'
+    }
+  )
+}
+
 async function latestUpdate(proxy: UpdaterProxy): Promise<NeoUpdate | undefined> {
   const current = app.getVersion()
-  const response = await chromeRequest.get<GitHubRelease>(neoReleaseApi(current), {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'Cache-Control': 'no-cache'
-    },
-    proxy,
-    timeout: 15000,
-    responseType: 'json'
-  })
+  const response = await readRelease(current, proxy)
   // No stable release is a normal state for a repository with only dev builds.
   if (response.status === 404) return
   if (response.status !== 200)
@@ -92,7 +124,7 @@ async function ensureVerifiedPackage(update: NeoUpdate, proxy: UpdaterProxy): Pr
   let lastPercent = 0
   const res = await chromeRequest.get<ArrayBuffer>(update.url, {
     responseType: 'arraybuffer',
-    timeout: 0,
+    timeout: 15 * 60 * 1000,
     proxy,
     headers: { Accept: 'application/octet-stream' },
     onProgress: (loaded, total) => {

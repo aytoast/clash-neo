@@ -42,6 +42,8 @@ vi.mock('../utils/logger', () => ({ appLogger: { error: vi.fn(), info: vi.fn(), 
 
 const github = 'https://github.com/aytoast/clash-neo/releases'
 const api = 'https://api.github.com/repos/aytoast/clash-neo/releases/latest'
+const index =
+  'https://raw.githubusercontent.com/aytoast/clash-neo/stable-updates/updates/windows.json'
 const file = 'clash-neo-windows-2.0.6-x64-setup.exe'
 const bytes = Buffer.from('sample update bytes')
 const sha = createHash('sha256').update(bytes).digest('hex')
@@ -100,6 +102,7 @@ describe('isolated Neo update flow', () => {
     const prerelease = { ...entry, data: { ...entry.data, prerelease: true } }
     mocks.get
       .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce({ status: 404, data: {} })
       .mockResolvedValueOnce(prerelease)
       .mockResolvedValueOnce(release())
@@ -112,7 +115,7 @@ describe('isolated Neo update flow', () => {
     expect(await checkUpdate()).toBeUndefined()
     expect(await checkUpdate()).toEqual({ version: '2.0.6', changelog: 'Release notes' })
     await expect(downloadAndInstallUpdate('2.0.6')).rejects.toThrow('release changed')
-    expect(mocks.get.mock.calls.map((call) => call[0])).toEqual(Array(6).fill(api))
+    expect(mocks.get.mock.calls.map((call) => call[0])).toEqual([api, index, ...Array(5).fill(api)])
     expect(mocks.readFile).not.toHaveBeenCalled()
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(mocks.quit).not.toHaveBeenCalled()
@@ -140,6 +143,24 @@ describe('isolated Neo update flow', () => {
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(mocks.openPath).not.toHaveBeenCalled()
   })
+  it.each([403, 429, 503])(
+    'uses the stable mirror after HTTP %i and revalidates it before installing',
+    async (status) => {
+      const { checkUpdate, downloadAndInstallUpdate } = await import('./autoUpdater')
+      mocks.portable.mockReturnValue(true)
+      const entry = release()
+      const asset = entry.data.assets[0]
+      asset.name = 'clash-neo-windows-2.0.6-x64-portable.7z'
+      asset.browser_download_url = github + '/download/v2.0.6/' + asset.name
+      mocks.get.mockResolvedValueOnce({ status }).mockResolvedValueOnce(entry)
+      expect(await checkUpdate()).toEqual({ version: '2.0.6', changelog: 'Release notes' })
+      expect(mocks.get.mock.calls.map((c) => c[0])).toEqual([api, index])
+      asset.browser_download_url = 'https://example.org/changed.7z'
+      mocks.get.mockResolvedValueOnce({ status }).mockResolvedValueOnce(entry)
+      await expect(downloadAndInstallUpdate('2.0.6')).rejects.toThrow('release changed')
+      expect(mocks.spawn).not.toHaveBeenCalled()
+    }
+  )
   it('verifies a cached installer and uses the verified file without fetching it again', async () => {
     const { downloadAndInstallUpdate } = await import('./autoUpdater')
     mocks.get.mockResolvedValueOnce(release())

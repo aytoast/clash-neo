@@ -11,3 +11,5 @@ The default core is [Mihomo v1.19.34](https://github.com/MetaCubeX/mihomo/tree/0
 ## Updates
 
 Enable automatic checks and silent updates in Settings. Only a higher numeric version from the stable channel qualifies. Windows reads GitHub's latest release on aytoast/clash-neo. Use tag `vX.Y.Z`, attach `clash-neo-windows-X.Y.Z-x64-portable.7z`, and check the GitHub asset SHA-256 before making it Latest. Keep the archive root flat and exclude data. Platform-specific Android releases use their own tags and must leave Windows as Latest.
+
+The portable client uses the [stable update index](https://github.com/aytoast/clash-neo/tree/stable-updates/updates) as a fallback if the API is unreachable or rate limited. Refresh the index after publishing.
