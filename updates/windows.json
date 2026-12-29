@@ -1,17 +1,17 @@
 {
-  "tag_name": "v2.0.5",
-  "html_url": "https://github.com/aytoast/clash-neo/releases/tag/v2.0.5",
+  "tag_name": "v2.0.6",
+  "html_url": "https://github.com/aytoast/clash-neo/releases/tag/v2.0.6",
   "draft": false,
   "prerelease": false,
-  "body": "Clash Neo for Windows x64 · Portable\n\n- The Windows build keeps subscriptions and settings in the local data folder.\n- Windows checks stable releases from aytoast/clash-neo and verifies each downloaded archive against GitHub's SHA-256 digest.\n- Automatic checks retry when the initial connection is unavailable at sign-in.\n\n### Install or update\n\nExtract the portable archive to a dedicated writable folder and run Clash Neo.exe. For an existing portable installation, quit the app before extracting into the same folder. Keep the data folder. Approve Windows elevation to use TUN.\n\nEnable automatic update checks and silent updates in Settings for unattended upgrades. This archive is not Authenticode signed.\n\n### Verification\n\nThe packaged build was tested on Windows x64 with TUN, proxy requests, and the Windows sign-in task. See RELEASE.md in this tag for the build instructions.\n",
+  "body": "Windows x64 portable stable release for Clash Neo.\n\n- Checks this repository for stable Windows updates. If GitHub API access is temporarily unavailable or rate-limited, uses the same repository's verified release index.\n- Matches the exact Windows package and checks SHA-256 before installation.\n- Keeps existing profiles and routing settings in the portable data folder.\n\nFor an existing portable installation, let Neo install the update. For manual installation, exit Neo and extract the archive into the existing program folder. Keep the data folder. New installations can extract to a writable folder and run Clash Neo.exe.\n\nThis archive is not Authenticode-signed. The SHA-256 checksum is supplied alongside the archive.",
   "assets": [
     {
-      "name": "clash-neo-windows-2.0.5-x64-portable.7z",
-      "browser_download_url": "https://github.com/aytoast/clash-neo/releases/download/v2.0.5/clash-neo-windows-2.0.5-x64-portable.7z",
-      "digest": "sha256:e7d774f68e250e83ec06d0da5856fc7917fba4562a411ee81021c800ed4efa46",
-      "size": 180569135,
+      "name": "clash-neo-windows-2.0.6-x64-portable.7z",
+      "browser_download_url": "https://github.com/aytoast/clash-neo/releases/download/v2.0.6/clash-neo-windows-2.0.6-x64-portable.7z",
+      "digest": "sha256:9aace490e7fd61923c6cf4ade356bb12827a330d286ef69d69c671e23664989f",
+      "size": 189674450,
       "state": "uploaded",
-      "created_at": "2026-12-29T02:27:33Z"
+      "created_at": "2026-12-29T02:53:03Z"
     }
   ]
 }
