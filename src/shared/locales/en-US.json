@@ -695,7 +695,7 @@
   "guide.dns.title": "DNS OVRD",
   "guide.dns.description": "The software defaults to using the application's DNS settings to override the subscription configuration. If you need to use the DNS settings from the subscription configuration, please disable this feature. The same applies to domain sniffing.",
   "guide.end.title": "Tutorial Complete",
-  "guide.end.description": "Now that you understand the basic usage of the software, import your subscription and start using it. Enjoy!\nYou can also join our official <a href=\"https://github.com/clash-neo/clash-neo\" target=\"_blank\">GitHub repository</a> for the latest news.",
+  "guide.end.description": "Now that you understand the basic usage of the software, import your subscription and start using it. Enjoy!\nYou can also join our official <a href=\"https://github.com/aytoast/clash-neo\" target=\"_blank\">GitHub repository</a> for the latest news.",
   "settings.githubProxy": "GitHub Download Proxy",
   "settings.githubProxy.auto": "Auto (proxy first)",
   "settings.githubProxy.direct": "Direct",

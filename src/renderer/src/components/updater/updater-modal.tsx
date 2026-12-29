@@ -13,6 +13,7 @@ import React, { useState, useEffect } from 'react'
 import { downloadAndInstallUpdate } from '@renderer/utils/ipc'
 import { platform } from '@renderer/utils/init'
 import { useTranslation } from 'react-i18next'
+import { neoReleasePage } from '../../../../shared/neo-release'
 
 interface Props {
   version: string
@@ -52,10 +53,10 @@ const UpdaterModal: React.FC<Props> = (props) => {
             color="primary"
             size="sm"
             className="flex app-nodrag"
-            onPress={() => {
-              const tag = platform === 'android' ? 'android-v' : 'v'
-              open(`https://github.com/aytoast/clash-neo/releases/tag/${tag}${version}`)
-            }}
+            as="a"
+            href={neoReleasePage(version, platform === 'android')}
+            target="_blank"
+            rel="noopener noreferrer"
           >
             {t('common.updater.goToDownload')}
           </Button>

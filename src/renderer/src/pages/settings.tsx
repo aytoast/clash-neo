@@ -10,6 +10,7 @@ import Actions from '@renderer/components/settings/actions'
 import ShortcutConfig from '@renderer/components/settings/shortcut-config'
 import LocalBackupConfig from '@renderer/components/settings/local-backup-config'
 import { useTranslation } from 'react-i18next'
+import { NEO_GITHUB_URL } from '../../../shared/neo-release'
 
 interface SettingsProps {
   embedded?: boolean
@@ -31,11 +32,11 @@ const Settings: React.FC<SettingsProps> = ({
         className="app-nodrag h-8 w-8 p-0"
         title={t('settings.links.github')}
         aria-label={t('settings.links.github')}
-        onClick={() => {
-          window.open('https://github.com/clash-neo/clash-neo')
-        }}
+        asChild
       >
-        <IoLogoGithub className="text-base" />
+        <a href={NEO_GITHUB_URL} target="_blank" rel="noopener noreferrer">
+          <IoLogoGithub className="text-base" />
+        </a>
       </Button>
     </div>
   )
