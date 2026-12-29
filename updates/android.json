@@ -1,18 +1,18 @@
 [
   {
-    "tag_name": "android-v2.1.7",
-    "html_url": "https://github.com/aytoast/clash-neo/releases/tag/android-v2.1.7",
+    "tag_name": "android-v2.1.8",
+    "html_url": "https://github.com/aytoast/clash-neo/releases/tag/android-v2.1.8",
     "draft": false,
     "prerelease": false,
-    "body": "Android ARM64 stable release for Clash Neo. Uses the same application ID and signing certificate as 2.1.6.\n\n- Automatically checks this repository for stable Android releases. Verifies package ID, version, size, SHA-256 and signing certificate before installing.\n- Downloads in the background and defers automatic installation while the VPN is active. Tap the update notification to install sooner.\n- Uses the repository's fallback index if the GitHub API is unavailable. No profile or traffic logs are included in update checks.\n\nFor 2.1.6, install the APK over your existing app and open it once. In General settings, keep automatic checks and silent updates enabled. Tap Update permission to allow installs from Clash Neo. Android can still ask you to confirm installation. The update restarts Neo and may interrupt a running VPN.\n\n从 2.1.6 升级时，直接覆盖安装并打开一次。保留原有配置。请在常规设置中开启自动检查和静默更新，点“安装更新权限”允许 Clash Neo 安装应用。系统仍可能要求确认。后续自动安装会等到 VPN 断开。",
+    "body": "Stable release for Android ARM64 devices. Updates from 2.1.6 and 2.1.7 in place with the same package ID and signing certificate.\n\n- Settings, the guide and the release button now link to aytoast/clash-neo, the repository already used by background checks.\n- Automatic checks continue in the background. Neo verifies the package, signing certificate, version, size and SHA-256. Automatic installation waits until the VPN is idle.\n\nFrom 2.1.7, use the built-in updater. From 2.1.6, install this APK over the existing app and open it once. Under Settings → General & Window, keep Auto Check Update and Silent Update enabled. Use Update permission to allow installs from Clash Neo. Android may still request confirmation.\n\n2.1.7 可在应用内更新。2.1.6 请直接覆盖安装此 APK，保留原应用和配置，安装后打开一次。进入 Settings → General & Window，开启自动检查更新和静默更新，点“安装更新权限”进入系统设置。系统可能要求你确认安装。",
     "assets": [
       {
-        "name": "clash-neo-android-2.1.7-arm64-v8a.apk",
-        "browser_download_url": "https://github.com/aytoast/clash-neo/releases/download/android-v2.1.7/clash-neo-android-2.1.7-arm64-v8a.apk",
-        "digest": "sha256:10b722e99167244c334460c269f962aa91f77af9bc886f1f2adb2741e618364b",
-        "size": 34651671,
+        "name": "clash-neo-android-2.1.8-arm64-v8a.apk",
+        "browser_download_url": "https://github.com/aytoast/clash-neo/releases/download/android-v2.1.8/clash-neo-android-2.1.8-arm64-v8a.apk",
+        "digest": "sha256:6cebf4093e75bf699c0c6c7d22dc8cc5e3adbff3c7a3bea24e10ed8be20e3f21",
+        "size": 34647575,
         "state": "uploaded",
-        "created_at": "2026-12-29T02:54:29Z"
+        "created_at": "2026-12-29T04:12:34Z"
       }
     ]
   }
