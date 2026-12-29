@@ -1,68 +1,60 @@
-appId: party.mihomo.app
+appId: com.aytoast.clashneo
 productName: Clash Neo
 directories:
   buildResources: build
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!src-tauri'
-  - '!src-tauri/**'
-  - '!dist-tauri-web'
-  - '!dist-tauri-web/**'
-  - '!vpn-homepage-concepts'
-  - '!vpn-homepage-concepts/**'
-  - '!docs'
-  - '!docs/**'
-  - '!deploy'
-  - '!deploy/**'
-  - '!aur/*'
-  - '!dist-preview*'
-  - '!dist-preview*/**'
-  - '!review'
-  - '!review/**'
-  - '!images/*'
-  - '!scripts/*'
-  - '!extra/*'
-  - '!tailwind.config.js'
-  - '!postcss.config.js'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - out/**/*
+  - resources/**/*
+  - package.json
+  - LICENSE
 asarUnpack:
-  - 'node_modules/file-icon/file-icon'
+  - node_modules/file-icon/file-icon
 extraResources:
-  - from: './extra/'
-    to: ''
-protocols:
-  name: 'Clash Neo URI Scheme'
-  schemes:
-    - 'clash'
-    - 'mihomo'
-fileAssociations:
-  - ext: 'cpx'
-    name: 'Clash Neo Plugin'
-    description: 'Clash Neo airport plugin descriptor'
-    mimeType: 'application/x-clash-party-plugin'
-    role: 'Viewer'
+  - from: extra/files
+    to: files
+  - from: extra/sidecar
+    to: sidecar
 win:
+  appId: com.aytoast.clashneo
+  protocols:
+    name: Clash Neo URI Scheme
+    schemes:
+      - clash-neo
   target:
-    - nsis
-    - 7z
+    - dir
   artifactName: clash-neo-windows-${version}-${arch}-portable.${ext}
 nsis:
+  guid: beab14ec-4864-5be7-84d0-f9fbfbda262e
+  include: build/installer.nsh
   artifactName: clash-neo-windows-${version}-${arch}-setup.${ext}
-  uninstallDisplayName: ${productName}
+  shortcutName: Clash Neo Electron
+  uninstallDisplayName: Clash Neo Electron
+  uninstallUrlInfoAbout: https://github.com/aytoast/clash-neo
+  uninstallUrlHelp: https://github.com/aytoast/clash-neo/issues
+  uninstallUrlReadme: https://github.com/aytoast/clash-neo#readme
+  uninstallUrlUpdateInfo: https://github.com/aytoast/clash-neo/releases
   allowToChangeInstallationDirectory: true
   oneClick: false
   perMachine: true
   createDesktopShortcut: always
 mac:
+  appId: party.mihomo.app
+  protocols: &a1
+    name: Clash Neo URI Scheme
+    schemes:
+      - clash
+      - mihomo
+  fileAssociations: &a2
+    - ext: cpx
+      name: Clash Neo Plugin
+      description: Clash Neo airport plugin descriptor
+      mimeType: application/x-clash-party-plugin
+      role: Viewer
   target:
     - pkg
   extraResources:
-    - from: './build/pkg-scripts/party.mihomo.helper.plist'
-      to: 'files/party.mihomo.helper.plist'
+    - from: ./build/pkg-scripts/party.mihomo.helper.plist
+      to: files/party.mihomo.helper.plist
   entitlementsInherit: build/entitlements.mac.plist
   hardenedRuntime: true
   gatekeeperAssess: false
@@ -72,7 +64,7 @@ mac:
     - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
     - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
   notarize: false
-  artifactName: clash-party-macos-${version}-${arch}.${ext}
+  artifactName: clash-neo-macos-${version}-${arch}.${ext}
 pkg:
   allowAnywhere: false
   allowCurrentUserHome: false
@@ -81,19 +73,22 @@ pkg:
     alignment: bottomleft
     file: build/background.png
 linux:
+  appId: party.mihomo.app
+  protocols: *a1
+  fileAssociations: *a2
   executableName: mihomo-party
   icon: build/icon.png
   extraFiles:
-    - from: './build/icon.png'
-      to: 'icon.png'
-    - from: './build/linux/install.sh'
-      to: 'install.sh'
+    - from: ./build/icon.png
+      to: icon.png
+    - from: ./build/linux/install.sh
+      to: install.sh
   desktop:
     entry:
       Name: Clash Party
       GenericName: Proxy Client
       Comment: A GUI client based on Mihomo
-      MimeType: 'x-scheme-handler/clash;x-scheme-handler/mihomo'
+      MimeType: x-scheme-handler/clash;x-scheme-handler/mihomo
       Keywords: proxy;clash;mihomo;vpn;
       StartupWMClass: mihomo-party
       Icon: mihomo-party
@@ -106,22 +101,22 @@ linux:
   category: Utility
   artifactName: clash-party-linux-${version}-${arch}.${ext}
 deb:
-  afterInstall: 'build/linux/postinst'
-  afterRemove: 'build/linux/postuninst'
+  afterInstall: build/linux/postinst
+  afterRemove: build/linux/postuninst
   fpm:
     - --depends
     - wl-clipboard
 rpm:
-  afterInstall: 'build/linux/postinst'
-  afterRemove: 'build/linux/postuninst'
+  afterInstall: build/linux/postinst
+  afterRemove: build/linux/postuninst
   fpm:
     - --depends
     - wl-clipboard
-    - '--rpm-rpmbuild-define'
-    - '_build_id_links none'
+    - --rpm-rpmbuild-define
+    - _build_id_links none
 pacman:
-  afterInstall: 'build/linux/postinst'
-  afterRemove: 'build/linux/postuninst'
+  afterInstall: build/linux/postinst
+  afterRemove: build/linux/postuninst
   fpm:
     - --pacman-compression
     - zstd
@@ -138,5 +133,6 @@ pacman:
     - libsecret
     - wl-clipboard
   artifactName: clash-party-linux-${version}-${arch}.pkg.tar.zst
-npmRebuild: true
+npmRebuild: false
 publish: []
+electronVersion: 43.8.0

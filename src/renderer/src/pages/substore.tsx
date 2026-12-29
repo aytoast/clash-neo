@@ -1,4 +1,5 @@
-import { Button } from '@heroui/react'
+import InlineSpinner from '@renderer/components/base/inline-spinner'
+import { Button } from '@renderer/components/ui/button'
 import BasePage from '@renderer/components/base/base-page'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import {
@@ -52,12 +53,12 @@ const SubStore: React.FC<SubStoreProps> = ({ embedded = false }) => {
     <div className="flex items-center gap-1 app-nodrag">
       <Button
         title={t('substore.checkUpdate')}
-        isIconOnly
+        aria-label={t('substore.checkUpdate')}
         size="sm"
-        className="app-nodrag"
-        variant="light"
-        isLoading={isUpdating}
-        onPress={async () => {
+        className="app-nodrag h-8 w-8 p-0"
+        variant="ghost"
+        disabled={isUpdating}
+        onClick={async () => {
           try {
             new Notification(t('substore.updating'))
             setIsUpdating(true)
@@ -77,16 +78,20 @@ const SubStore: React.FC<SubStoreProps> = ({ embedded = false }) => {
           }
         }}
       >
-        <IoMdCloudDownload className="text-lg" />
+        {isUpdating ? (
+          <InlineSpinner className="size-4" />
+        ) : (
+          <IoMdCloudDownload className="text-lg" />
+        )}
       </Button>
 
       <Button
         title={t('substore.openInBrowser')}
-        isIconOnly
+        aria-label={t('substore.openInBrowser')}
         size="sm"
-        className="app-nodrag"
-        variant="light"
-        onPress={() => {
+        className="app-nodrag h-8 w-8 p-0"
+        variant="ghost"
+        onClick={() => {
           open(
             `http://127.0.0.1:${frontendPort}?api=${useCustomSubStore ? customSubStoreUrl : `http://127.0.0.1:${backendPort}`}`
           )

@@ -1,105 +1,17 @@
-import { useEffect } from 'react'
-import { onInitialContentReady } from '@renderer/utils/startup'
-import { createPreloadablePage } from './preloadable-page'
+import { lazy } from 'react'
 
-const DashboardPage = createPreloadablePage(() => import('@renderer/pages/dashboard'))
-const SettingsHubPage = createPreloadablePage(() => import('@renderer/pages/settings-hub'))
-const NetworkPage = createPreloadablePage(() => import('@renderer/pages/network'))
-const OverridePage = createPreloadablePage(() => import('@renderer/pages/override'))
-const ProxiesPage = createPreloadablePage(() => import('@renderer/pages/proxies'))
-const RulesPage = createPreloadablePage(() => import('@renderer/pages/rules'))
-const SettingsPage = createPreloadablePage(() => import('@renderer/pages/settings'))
-const LogsPage = createPreloadablePage(() => import('@renderer/pages/logs'))
-const ConnectionsPage = createPreloadablePage(() => import('@renderer/pages/connections'))
-const MihomoPage = createPreloadablePage(() => import('@renderer/pages/mihomo'))
-const TunPage = createPreloadablePage(() => import('@renderer/pages/tun'))
-const ResourcesPage = createPreloadablePage(() => import('@renderer/pages/resources'))
-const DNSPage = createPreloadablePage(() => import('@renderer/pages/dns'))
-const SnifferPage = createPreloadablePage(() => import('@renderer/pages/sniffer'))
-const SubStorePage = createPreloadablePage(() => import('@renderer/pages/substore'))
-
-export const Dashboard = DashboardPage.Page
-export const SettingsHub = SettingsHubPage.Page
-export const NetworkPageComponent = NetworkPage.Page
-export const Override = OverridePage.Page
-export const Proxies = ProxiesPage.Page
-export const Rules = RulesPage.Page
-export const Settings = SettingsPage.Page
-export const Logs = LogsPage.Page
-export const Connections = ConnectionsPage.Page
-export const Mihomo = MihomoPage.Page
-export const Tun = TunPage.Page
-export const Resources = ResourcesPage.Page
-export const DNS = DNSPage.Page
-export const Sniffer = SnifferPage.Page
-export const SubStore = SubStorePage.Page
-
-// Preload default landing pages immediately
-void DashboardPage.preload().catch(() => {})
-void ProxiesPage.preload().catch(() => {})
-
-const remainingPageLoaders: Array<() => Promise<unknown>> = [
-  SettingsHubPage.preload,
-  ConnectionsPage.preload,
-  RulesPage.preload,
-  MihomoPage.preload,
-  TunPage.preload,
-  DNSPage.preload,
-  SnifferPage.preload,
-  ResourcesPage.preload,
-  OverridePage.preload,
-  LogsPage.preload,
-  SubStorePage.preload,
-  NetworkPage.preload
-]
-const routePreloadStartDelay = 1000
-const routePreloadInterval = 250
-let remainingPagesPromise: Promise<void> | undefined
-
-function waitForIdle(): Promise<void> {
-  return new Promise((resolve) => {
-    window.requestIdleCallback(() => resolve())
-  })
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms)
-  })
-}
-
-function preloadRemainingPages(): Promise<void> {
-  if (remainingPagesPromise) return remainingPagesPromise
-
-  remainingPagesPromise = (async (): Promise<void> => {
-    for (const [index, loader] of remainingPageLoaders.entries()) {
-      await waitForIdle()
-      try {
-        await loader()
-      } catch {
-        // A failed page import is retried when the route is opened.
-      }
-
-      if (index < remainingPageLoaders.length - 1) {
-        await delay(routePreloadInterval)
-      }
-    }
-  })()
-  return remainingPagesPromise
-}
-
-export function useDeferredRoutePreload(): void {
-  useEffect(() => {
-    let startTimer: number | undefined
-    const unsubscribe = onInitialContentReady(() => {
-      startTimer = window.setTimeout(() => {
-        void preloadRemainingPages()
-      }, routePreloadStartDelay)
-    })
-
-    return (): void => {
-      unsubscribe()
-      if (startTimer !== undefined) window.clearTimeout(startTimer)
-    }
-  }, [])
-}
+export const Dashboard = lazy(() => import('@renderer/pages/dashboard'))
+export const SettingsHub = lazy(() => import('@renderer/pages/settings-hub'))
+export const NetworkPageComponent = lazy(() => import('@renderer/pages/network'))
+export const Override = lazy(() => import('@renderer/pages/override'))
+export const Proxies = lazy(() => import('@renderer/pages/proxies'))
+export const Rules = lazy(() => import('@renderer/pages/rules'))
+export const Settings = lazy(() => import('@renderer/pages/settings'))
+export const Logs = lazy(() => import('@renderer/pages/logs'))
+export const Connections = lazy(() => import('@renderer/pages/connections'))
+export const Mihomo = lazy(() => import('@renderer/pages/mihomo'))
+export const Tun = lazy(() => import('@renderer/pages/tun'))
+export const Resources = lazy(() => import('@renderer/pages/resources'))
+export const DNS = lazy(() => import('@renderer/pages/dns'))
+export const Sniffer = lazy(() => import('@renderer/pages/sniffer'))
+export const SubStore = lazy(() => import('@renderer/pages/substore'))

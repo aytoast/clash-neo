@@ -7,10 +7,12 @@ const APP_DATA = path.join(path.sep, 'tmp', 'app-data')
 const HOME = path.join(path.sep, 'tmp', 'home')
 const EXE_DIR = path.join(path.sep, 'tmp', 'runtime', 'Electron.app', 'Contents', 'MacOS')
 const EXE = path.join(EXE_DIR, 'Electron')
+const productionName = 'clash-neo'
+const developmentName = process.platform === 'win32' ? 'clash-neo-dev' : 'mihomo-party-dev'
 
 let packaged = false
 let portable = false
-let appName = 'mihomo-party'
+let appName = productionName
 const paths: Record<string, string> = {}
 const setPath = vi.fn((name: string, value: string) => {
   paths[name] = value
@@ -35,6 +37,7 @@ vi.mock('fs', async (importOriginal) => {
   const original = await importOriginal<typeof import('fs')>()
   return {
     ...original,
+    mkdirSync: vi.fn(),
     existsSync: (value: string) => portable && path.basename(value) === 'PORTABLE'
   }
 })
@@ -44,10 +47,10 @@ vi.mock('@electron-toolkit/utils', () => ({ is: { dev: true } }))
 beforeEach(() => {
   packaged = false
   portable = false
-  appName = 'mihomo-party'
+  appName = productionName
   Object.assign(paths, {
     appData: APP_DATA,
-    userData: path.join(APP_DATA, 'mihomo-party'),
+    userData: path.join(APP_DATA, productionName),
     home: HOME,
     exe: EXE
   })
@@ -56,16 +59,24 @@ beforeEach(() => {
   vi.resetModules()
 })
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('configureAppPaths', () => {
-  it('isolates an unpackaged local development app', async () => {
+  it.each([
+    ['win32', 'clash-neo-dev'],
+    ['darwin', 'mihomo-party-dev'],
+    ['linux', 'mihomo-party-dev']
+  ])('isolates an unpackaged local development app on %s', async (platform, name) => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }))
     const { configureAppPaths } = await import('./dirs')
     configureAppPaths()
 
-    expect(setName).toHaveBeenCalledWith('mihomo-party-dev')
-    expect(paths.userData).toBe(path.join(APP_DATA, 'mihomo-party-dev'))
-    expect(paths.sessionData).toBe(path.join(APP_DATA, 'mihomo-party-dev', 'cache'))
+    expect(setName).toHaveBeenCalledWith(name)
+    expect(paths.userData).toBe(path.join(APP_DATA, name))
+    expect(paths.sessionData).toBe(path.join(APP_DATA, name, 'cache'))
   })
 
   it('leaves packaged stable and dev-release builds on production paths', async () => {
@@ -74,8 +85,8 @@ describe('configureAppPaths', () => {
     configureAppPaths()
 
     expect(setName).not.toHaveBeenCalled()
-    expect(paths.userData).toBe(path.join(APP_DATA, 'mihomo-party'))
-    expect(paths.sessionData).toBe(path.join(APP_DATA, 'mihomo-party', 'cache'))
+    expect(paths.userData).toBe(path.join(APP_DATA, productionName))
+    expect(paths.sessionData).toBe(path.join(APP_DATA, productionName, 'cache'))
   })
 
   it('keeps portable userData precedence over local development isolation', async () => {
@@ -83,7 +94,7 @@ describe('configureAppPaths', () => {
     const { configureAppPaths } = await import('./dirs')
     configureAppPaths()
 
-    expect(setName).toHaveBeenCalledWith('mihomo-party-dev')
+    expect(setName).toHaveBeenCalledWith(developmentName)
     expect(paths.userData).toBe(path.join(EXE_DIR, 'data'))
     expect(paths.sessionData).toBe(path.join(EXE_DIR, 'data', 'cache'))
     expect(setPath).toHaveBeenLastCalledWith('sessionData', path.join(EXE_DIR, 'data', 'cache'))

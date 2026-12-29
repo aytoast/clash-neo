@@ -1,17 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Switch } from '@heroui/react'
+import { Switch } from '@renderer/components/ui/switch'
 import BasePage from '@renderer/components/base/base-page'
 import InlineSpinner from '@renderer/components/base/inline-spinner'
-import { niceScaleCeiling, ThroughputBarStrip } from '@renderer/components/base/throughput-bars'
-import BottomSheet from '@renderer/components/mobile/bottom-sheet'
+import { niceScaleCeiling } from '@renderer/components/base/throughput-bars'
+import { HomeActivityCard } from '@renderer/components/dashboard/home-activity-card'
+import { HomeRegionSheet } from '@renderer/components/dashboard/home-region-sheet'
+import { HomeThroughputCard } from '@renderer/components/dashboard/home-throughput-card'
 import WorldMapHero, {
   resolveGeoCoordinates,
   type MapHubPoint
 } from '@renderer/components/mobile/world-map-hero'
 import { toast } from '@renderer/components/base/toast'
+import { redactError } from '@renderer/utils/redact-error'
 import { Button } from '@renderer/components/ui/button'
+import { Input } from '@renderer/components/ui/input'
 import { type EgressWhoisDetail } from '@renderer/components/proxies/proxy-detail-dialog'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
@@ -22,21 +26,14 @@ import { cleanNodeName, isInfoNodeName, stripLeadingFlagEmoji } from '@renderer/
 import { hasRenderableGroupMembers } from '@renderer/components/proxies/proxy-list-helpers'
 import {
   IP_ENDPOINTS,
-  formatGroupSelectionLabel,
   formatRouteLabel,
   parseIpProvider,
   resolveExitTarget,
   shouldUseDashboardEgress,
   type IPProvider
 } from '@renderer/utils/egress'
-import {
-  formatLatency,
-  formatThroughput,
-  formatTraffic,
-  latencyBadgeClass,
-  latencyTextClass
-} from '@renderer/utils/format'
-import { classifyRouteKind, ROUTE_COLORS, type RouteKind } from '@renderer/utils/route-colors'
+import { formatLatency, latencyBadgeClass } from '@renderer/utils/format'
+import { classifyRouteKind, type RouteKind } from '@renderer/utils/route-colors'
 import { getTrafficOverview } from '@renderer/utils/dataUsage'
 import {
   fetchIPInfo,
@@ -48,7 +45,7 @@ import {
   restartCore,
   updateTrayIconImmediate
 } from '@renderer/utils/ipc'
-import { LuCheck, LuChevronDown, LuChevronRight, LuFileUp, LuGlobe } from 'react-icons/lu'
+import { LuArrowRight, LuChevronDown, LuEllipsis, LuFileUp, LuGlobe } from 'react-icons/lu'
 import { switchProxyGroup } from '@renderer/utils/switch-proxy-group'
 import { countryCodeToFlag, inferCountryFromName } from '../../../shared/proxy-tags'
 
@@ -105,6 +102,7 @@ const DashboardPage: React.FC = () => {
   const { profileConfig, addProfileItem } = useProfileConfig()
   const { groups = [], mutate: mutateGroups } = useGroups()
   const autoCloseConnection = appConfig?.autoCloseConnection ?? true
+  const autoCloseConnectionOnlyGroup = appConfig?.autoCloseConnectionOnlyGroup ?? false
   const ipProvider = ((appConfig?.networkIPProvider as IPProvider) || 'ip.sb') as IPProvider
   const items = profileConfig?.items ?? []
   const [togglingProxy, setTogglingProxy] = useState(false)
@@ -115,6 +113,8 @@ const DashboardPage: React.FC = () => {
     null
   )
   const [importing, setImporting] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
+  const isEmpty = items.length === 0
 
   const [egressInfo, setEgressInfo] = useState<EgressWhoisDetail | null>(null)
   const [egressLoading, setEgressLoading] = useState(false)
@@ -136,7 +136,6 @@ const DashboardPage: React.FC = () => {
   const [swapGroupName, setSwapGroupName] = useState<string | null>(null)
   const [swappingNode, setSwappingNode] = useState<string | null>(null)
 
-  const [sessionTraffic, setSessionTraffic] = useState({ download: 0, upload: 0 })
   const [liveActivity, setLiveActivity] = useState<{
     entries: LiveActivityEntry[]
     totalCount: number
@@ -243,10 +242,6 @@ const DashboardPage: React.FC = () => {
     const onConns = (_e: unknown, ...args: unknown[]): void => {
       const info = args[0] as IMihomoConnectionsInfo
       if (!info) return
-      setSessionTraffic({
-        download: info.downloadTotal ?? 0,
-        upload: info.uploadTotal ?? 0
-      })
       const now = Date.now()
       const prevMap = prevConnBytesRef.current
       const nextMap = new Map<string, { total: number; ts: number }>()
@@ -539,7 +534,7 @@ const DashboardPage: React.FC = () => {
       setImportUrl('')
       toast.success('Profile imported')
     } catch (e) {
-      setImportError(String(e))
+      setImportError(redactError(String(e)))
     } finally {
       setImporting(false)
     }
@@ -561,7 +556,21 @@ const DashboardPage: React.FC = () => {
         toast.success(`Imported ${fileName}`)
       }
     } catch (e) {
-      setImportError(String(e))
+      setImportError(redactError(String(e)))
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleImportFileContent = async (fileName: string, content: string): Promise<void> => {
+    if (importing) return
+    setImportError(null)
+    setImporting(true)
+    try {
+      await addProfileItem({ name: fileName, type: 'local', file: content }, { throwOnError: true })
+      toast.success(`Imported ${fileName}`)
+    } catch (e) {
+      setImportError(redactError(String(e)))
     } finally {
       setImporting(false)
     }
@@ -758,15 +767,24 @@ const DashboardPage: React.FC = () => {
 
     let cancelled = false
     let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let flushTimer: ReturnType<typeof setTimeout> | null = null
+    const scheduleFlush = (): void => {
+      if (flushTimer || cancelled) return
+      flushTimer = setTimeout(() => {
+        flushTimer = null
+        if (!cancelled) mutateGroups()
+      }, 120)
+    }
     const queue = Array.from(targets)
     const run = async (): Promise<void> => {
-      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+      const workers = Array.from({ length: Math.min(16, queue.length) }, async () => {
         while (!cancelled && queue.length > 0) {
           const name = queue.shift()
           if (!name) break
           probingCandidatesRef.current.add(name)
           try {
             await mihomoProxyDelay(name)
+            scheduleFlush()
           } catch {
             // keep retrying while untested
           } finally {
@@ -776,6 +794,10 @@ const DashboardPage: React.FC = () => {
       })
       await Promise.all(workers)
       if (!cancelled) {
+        if (flushTimer) {
+          clearTimeout(flushTimer)
+          flushTimer = null
+        }
         mutateGroups()
         retryTimer = setTimeout(() => {
           setSheetProbeTick((n) => n + 1)
@@ -785,6 +807,7 @@ const DashboardPage: React.FC = () => {
     void run()
     return () => {
       cancelled = true
+      if (flushTimer) clearTimeout(flushTimer)
       if (retryTimer) clearTimeout(retryTimer)
     }
   }, [swapGroup, swapCandidates, groupMap, resolveTarget, mutateGroups, sheetProbeTick])
@@ -801,8 +824,16 @@ const DashboardPage: React.FC = () => {
       const selector = groups.find((group) => group.name === groupName)
       if (selector?.type === 'Selector') await switchProxyGroup(groups, selector, nodeName)
       else await mihomoChangeProxy(groupName, nodeName)
+      if (
+        primaryGroup?.type === 'Selector' &&
+        groupName !== primaryGroup.name &&
+        primaryGroup.now !== groupName &&
+        primaryGroup.all.some((p) => p.name === groupName)
+      ) {
+        await switchProxyGroup(groups, primaryGroup, groupName)
+      }
       if (autoCloseConnection) {
-        await mihomoCloseAllConnections(groupName)
+        await mihomoCloseAllConnections(autoCloseConnectionOnlyGroup ? groupName : undefined)
       }
       mutateGroups()
       window.electron.ipcRenderer.send('updateTrayMenu')
@@ -817,6 +848,17 @@ const DashboardPage: React.FC = () => {
 
   const peakMinuteBytes = Math.max(0, ...trafficMinutes.map((pt) => pt.downBytes + pt.upBytes))
   const maxMinuteBytes = niceScaleCeiling(peakMinuteBytes, 1024)
+  const windowTraffic = useMemo(
+    () =>
+      trafficMinutes.reduce(
+        (acc, pt) => ({
+          download: acc.download + pt.downBytes,
+          upload: acc.upload + pt.upBytes
+        }),
+        { download: 0, upload: 0 }
+      ),
+    [trafficMinutes]
+  )
   const throughputBuckets = useMemo(
     () =>
       trafficMinutes.map((pt) => ({
@@ -834,7 +876,12 @@ const DashboardPage: React.FC = () => {
   const hoveredBucket =
     hoveredBucketIndex !== null ? (trafficMinutes[hoveredBucketIndex] ?? null) : null
   const routeLabel = primaryGroup?.now ? formatRouteLabel(primaryGroup.now) : 'Select'
+  const routeHasCountry = Boolean(
+    primaryGroup?.now &&
+    (countryCodeToFlag(primaryGroup.now) || inferCountryFromName(primaryGroup.now))
+  )
   const proxyDisplayLabel =
+    !routeHasCountry &&
     activeGeo.label &&
     activeGeo.label !== 'Proxy' &&
     activeGeo.label !== 'Direct' &&
@@ -871,10 +918,10 @@ const DashboardPage: React.FC = () => {
             {activeDiagnostic.code}
           </span>
           <span
-            title={activeDiagnostic.detail}
+            title={redactError(activeDiagnostic.detail)}
             className="min-w-0 truncate text-2xs text-rose-700 dark:text-rose-300"
           >
-            {activeDiagnostic.detail}
+            {redactError(activeDiagnostic.detail)}
           </span>
         </div>
         {canElevate && (
@@ -913,506 +960,317 @@ const DashboardPage: React.FC = () => {
 
   return (
     <BasePage title="Home" scrollable={items.length === 0}>
-      <BottomSheet
-        open={Boolean(swapGroup)}
+      <HomeRegionSheet
+        swapGroup={swapGroup}
+        swapCandidates={swapCandidates}
+        groups={groups}
+        groupMap={groupMap}
+        swappingNode={swappingNode}
+        resolveTarget={resolveTarget}
         onClose={() => setSwapGroupName(null)}
-        title="Select region"
+        onSelectNode={(groupName, nodeName) => void handleSelectNodeInSheet(groupName, nodeName)}
+      />
+      {/* Unified Home Dashboard: empty state expands the map footer into the first-profile import prompt and shrinks cleanly into the region selector on import */}
+      <div
+        onDragOver={(e) => {
+          if (!isEmpty) return
+          e.preventDefault()
+          if (!dragActive) setDragActive(true)
+        }}
+        onDragLeave={(e) => {
+          if (!isEmpty || e.currentTarget.contains(e.relatedTarget as Node)) return
+          setDragActive(false)
+        }}
+        onDrop={async (e) => {
+          if (!isEmpty) return
+          e.preventDefault()
+          setDragActive(false)
+          if (importing) return
+          const file = e.dataTransfer?.files?.[0]
+          if (!file) return
+          if (!/\.(ya?ml)$/i.test(file.name)) {
+            setImportError('Drop a .yaml or .yml profile file.')
+            return
+          }
+          try {
+            const content = await file.text()
+            await handleImportFileContent(file.name, content)
+          } catch (err) {
+            setImportError(redactError(String(err)))
+          }
+        }}
+        className="mobile-page flex h-full min-h-0 flex-col gap-2 pb-2.5 @[540px]:grid @[540px]:grid-cols-12 @[540px]:grid-rows-[minmax(0,1fr)] @[540px]:gap-2.5 @[700px]:pb-3 @[1120px]:max-w-[1080px] @[1120px]:mx-auto"
       >
-        {swapGroup && (
-          <div className="divide-y divide-divider/60">
-            {swapCandidates.map((node) => {
-              const isCurrent = swapGroup.now === node.name
-              const upperName = node.name.trim().toUpperCase()
-              const flagCode = countryCodeToFlag(node.name)
-                ? node.name.trim().toLowerCase()
-                : upperName !== 'AUTO' && upperName !== 'DIRECT' && upperName !== 'REJECT'
-                  ? inferCountryFromName(node.name)?.toLowerCase()
-                  : undefined
-              const subGroup = groupMap.get(node.name)
-              const sub = subGroup ? resolveTarget(node.name) : undefined
-              const autoSelectionLabel =
-                upperName === 'AUTO' && subGroup
-                  ? formatGroupSelectionLabel(groups, groupMap, subGroup)
-                  : null
-              const delay = sub
-                ? sub.delay
-                : node.history?.length
-                  ? node.history[node.history.length - 1].delay
-                  : -1
-              const delayLabel = formatLatency(delay, {
-                timeout: 'Timed out',
-                untested: 'Untested'
-              })
-              const delayClass = latencyTextClass(delay)
-
-              return (
-                <button
-                  key={node.name}
-                  type="button"
-                  disabled={swappingNode !== null}
-                  onClick={() => void handleSelectNodeInSheet(swapGroup.name, node.name)}
-                  className={`flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors ${
-                    isCurrent ? 'text-primary' : 'text-foreground hover:bg-content2/40'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      {flagCode && (
-                        <span
-                          className={`fi fi-${flagCode} shrink-0 rounded-xs text-sm`}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="flag-emoji truncate text-sm font-medium">
-                        {flagCode
-                          ? stripLeadingFlagEmoji(formatRouteLabel(node.name))
-                          : formatRouteLabel(node.name)}
-                      </span>
-                      {swappingNode === node.name ? (
-                        <InlineSpinner className="size-3.5 text-primary" />
-                      ) : (
-                        isCurrent && <LuCheck className="size-3.5 shrink-0 text-primary" />
-                      )}
-                    </div>
-                    {autoSelectionLabel && (
-                      <div className="flag-emoji row-secondary truncate mt-0.5">
-                        {autoSelectionLabel}
-                      </div>
-                    )}
-                  </div>
-                  {!['DIRECT', 'REJECT'].includes(upperName) &&
-                    (delay < 0 ? (
-                      <span
-                        title="Testing latency"
-                        aria-label="Testing latency"
-                        className="inline-flex shrink-0 items-center justify-center text-default-400"
-                      >
-                        <InlineSpinner className="size-2.5" />
-                      </span>
-                    ) : (
-                      <span className={`shrink-0 font-mono text-2xs tabular-nums ${delayClass}`}>
-                        {delayLabel}
-                      </span>
-                    ))}
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </BottomSheet>
-      {items.length === 0 ? (
-        /* First-Run Setup View (disappears completely once profile is imported) */
-        <div className="mobile-page space-y-3">
-          <section className="mobile-inset-card mx-auto max-w-md space-y-3 p-4 @[700px]:mt-8">
-            <h2 className="text-base font-semibold tracking-tight text-foreground">
-              Import your first profile
-            </h2>
-            <div className="space-y-2">
-              <input
-                type="url"
-                value={importUrl}
-                aria-label="Subscription link"
-                aria-invalid={Boolean(importError)}
-                aria-describedby={importError ? 'home-import-error' : undefined}
-                onChange={(e) => {
-                  setImportUrl(e.target.value)
-                  setImportError(null)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleImportUrl()
-                }}
-                placeholder="Subscription link"
-                className="h-9 w-full rounded-xl bg-content2/70 px-3.5 text-xs text-foreground placeholder:text-muted-foreground"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  size="sm"
-                  disabled={importing || !importUrl.trim()}
-                  onClick={() => void handleImportUrl()}
-                >
-                  {importing ? 'Importing...' : 'Import link'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={importing}
-                  className="gap-1.5"
-                  onClick={() => void handleImportLocalFile()}
-                >
-                  <LuFileUp className="size-3.5" />
-                  <span>Open file</span>
-                </Button>
-              </div>
-            </div>
-            {importError && (
-              <p id="home-import-error" role="alert" className="break-words text-xs text-danger">
-                {importError}
-              </p>
-            )}
-          </section>
-        </div>
-      ) : (
-        /* Configured Steady-State Home: Responsive Dashboard Grid (>= 700px) & Stacked Card (< 700px) */
-        <div className="mobile-page flex h-full min-h-0 flex-col gap-2 pb-2.5 @[540px]:grid @[540px]:grid-cols-12 @[540px]:grid-rows-[minmax(0,1fr)] @[540px]:gap-2.5 @[700px]:pb-3 @[1120px]:max-w-[1080px] @[1120px]:mx-auto">
-          {/* 1. Map + Docked Region Selector Footer in Unified Card */}
-          <section className="flex min-h-[168px] flex-1 flex-col overflow-hidden rounded-xl border border-divider/55 bg-content1 @[540px]:col-span-6 @[700px]:col-span-7 @[540px]:min-h-[240px] @[700px]:min-h-[260px]">
+        {/* 1. Map + Docked Footer (Import Prompt when empty -> shrinks into Region Selector) */}
+        <section
+          className={`relative flex min-h-[168px] flex-1 flex-col overflow-hidden rounded-xl border bg-content1 transition-colors @[540px]:col-span-6 @[700px]:col-span-7 @[540px]:min-h-[240px] @[700px]:min-h-[260px] ${
+            isEmpty && dragActive ? 'border-primary ring-2 ring-primary/25' : 'border-divider/55'
+          }`}
+        >
+          <div className="relative flex min-h-0 flex-1">
             <WorldMapHero
-              connected={tunEnabled}
-              degraded={isActiveDegraded}
-              latitude={activeGeo.latitude}
-              longitude={activeGeo.longitude}
-              locationLabel={activeGeo.label}
+              connected={isEmpty ? false : tunEnabled}
+              degraded={isEmpty ? false : isActiveDegraded}
+              latitude={isEmpty ? (originLocation?.latitude ?? 31.23) : activeGeo.latitude}
+              longitude={isEmpty ? (originLocation?.longitude ?? 121.47) : activeGeo.longitude}
+              locationLabel={isEmpty ? (originLocation?.label ?? '') : activeGeo.label}
               originLocation={originLocation}
-              hubPoints={mapHubPoints}
+              hubPoints={isEmpty ? [] : mapHubPoints}
               showCallout={false}
               heightClassName="flex-1 min-h-0"
-              onPinClick={() => navigate('/proxies')}
-              onHubClick={(hub) => {
-                if (pickerGroup && pickerGroup.all.some((n) => n.name === hub.id)) {
-                  void handleSelectNodeInSheet(pickerGroup.name, hub.id)
-                } else {
-                  navigate('/proxies')
-                }
-              }}
+              onPinClick={isEmpty ? undefined : () => navigate('/proxies')}
+              onHubClick={
+                isEmpty
+                  ? undefined
+                  : (hub) => {
+                      if (pickerGroup && pickerGroup.all.some((n) => n.name === hub.id)) {
+                        void handleSelectNodeInSheet(pickerGroup.name, hub.id)
+                      } else {
+                        navigate('/proxies')
+                      }
+                    }
+              }
               topRightControls={
-                <Switch
-                  size="sm"
-                  color="success"
-                  aria-label="VPN connection"
-                  aria-busy={togglingProxy}
-                  data-tour="tun"
-                  isSelected={tunEnabled}
-                  isDisabled={togglingProxy}
-                  thumbIcon={
-                    togglingProxy ? <InlineSpinner className="size-2.5 text-zinc-700" /> : undefined
-                  }
-                  classNames={{
-                    base: 'm-0',
-                    wrapper: 'm-0 shadow-sm'
-                  }}
-                  onValueChange={(enable) => void handleToggleTun(enable)}
-                />
+                isEmpty ? undefined : (
+                  <Switch
+                    size="sm"
+                    color="success"
+                    aria-label="VPN connection"
+                    aria-busy={togglingProxy}
+                    data-tour="tun"
+                    isSelected={tunEnabled}
+                    isDisabled={togglingProxy}
+                    thumbIcon={
+                      togglingProxy ? (
+                        <InlineSpinner className="size-2.5 text-zinc-700" />
+                      ) : undefined
+                    }
+                    className="shadow-sm"
+                    onValueChange={(enable) => void handleToggleTun(enable)}
+                  />
+                )
               }
             />
-            <button
-              type="button"
-              onClick={openCountryPicker}
-              aria-label="Select region"
-              aria-haspopup={pickerGroup ? 'dialog' : undefined}
-              className="flex min-h-[38px] w-full shrink-0 items-center gap-2 border-t border-divider/50 bg-content1 px-3 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-content2/55"
+            {isEmpty && dragActive && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-primary/10 backdrop-blur-[2px]">
+                <div className="rounded-xl border border-dashed border-primary bg-content1/95 px-4 py-2 text-xs font-medium text-primary shadow-sm">
+                  Drop .yaml to import
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="shrink-0 border-t border-divider/50 bg-content1">
+            <div
+              aria-hidden={!isEmpty}
+              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[var(--ease-out)] ${
+                isEmpty
+                  ? 'grid-rows-[1fr] opacity-100'
+                  : 'pointer-events-none grid-rows-[0fr] opacity-0'
+              }`}
             >
-              {activeGeo.countryCode && countryCodeToFlag(activeGeo.countryCode) ? (
-                <span
-                  className={`fi fi-${activeGeo.countryCode.toLowerCase()} shrink-0 rounded-xs text-xs`}
-                  aria-hidden="true"
-                />
-              ) : (
-                <LuGlobe className="size-3.5 shrink-0 text-default-500" aria-hidden="true" />
-              )}
-              <span className="flag-emoji min-w-0 flex-1 truncate">
-                {activeGeo.countryCode && countryCodeToFlag(activeGeo.countryCode)
-                  ? stripLeadingFlagEmoji(proxyDisplayLabel)
-                  : proxyDisplayLabel}
-              </span>
-              {swappingNode ? (
-                <span
-                  aria-hidden="true"
-                  className="skeleton-shimmer hidden @[700px]:inline-block h-4 w-20 shrink-0 rounded"
-                />
-              ) : egressInfo?.ip ? (
-                <span className="disclosure-enter hidden @[700px]:inline-flex shrink-0 items-center gap-1 rounded bg-content2/70 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-default-500">
-                  <span>{egressInfo.ip}</span>
-                  {egressInfo.org && (
-                    <span className="hidden @[960px]:inline truncate max-w-[110px] text-default-400">
-                      · {egressInfo.org}
-                    </span>
+              <div className="overflow-hidden">
+                <div className="space-y-2.5 px-3.5 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-medium text-foreground">
+                      Import your first profile
+                    </h2>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        tabIndex={isEmpty ? 0 : -1}
+                        disabled={importing}
+                        aria-label="More options"
+                        title="More options"
+                        className="h-7 w-7 shrink-0 rounded-lg p-0 text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          navigate('/proxies', {
+                            state: { openImport: true, url: importUrl.trim() }
+                          })
+                        }
+                      >
+                        <LuEllipsis className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        tabIndex={isEmpty ? 0 : -1}
+                        disabled={importing}
+                        aria-label="Open file"
+                        title="Open file"
+                        className="h-7 w-7 shrink-0 rounded-lg p-0 text-muted-foreground hover:text-foreground"
+                        onClick={() => void handleImportLocalFile()}
+                      >
+                        <LuFileUp className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="home-import-url"
+                      className="block text-xs text-muted-foreground"
+                    >
+                      Subscription URL
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        id="home-import-url"
+                        type="url"
+                        value={importUrl}
+                        tabIndex={isEmpty ? 0 : -1}
+                        aria-invalid={Boolean(importError)}
+                        aria-describedby={importError ? 'home-import-error' : undefined}
+                        onChange={(e) => {
+                          setImportUrl(e.target.value)
+                          setImportError(null)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleImportUrl()
+                        }}
+                        placeholder="https://..."
+                        className="h-8 flex-1 rounded-lg border border-divider/70 bg-background px-2.5 text-xs font-mono"
+                      />
+                      <Button
+                        size="sm"
+                        tabIndex={isEmpty ? 0 : -1}
+                        disabled={importing || !importUrl.trim()}
+                        aria-label="Import link"
+                        onClick={() => void handleImportUrl()}
+                        className="h-8 w-8 shrink-0 rounded-lg p-0"
+                      >
+                        {importing ? (
+                          <InlineSpinner className="size-3.5" />
+                        ) : (
+                          <LuArrowRight className="size-3.5" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {importError && (
+                    <p
+                      id="home-import-error"
+                      role="alert"
+                      className="break-words text-xs text-danger"
+                    >
+                      {importError}
+                    </p>
                   )}
-                </span>
-              ) : tunEnabled && egressLoading && !resolvedExit.isBuiltin ? (
-                <span
-                  aria-hidden="true"
-                  className="skeleton-shimmer hidden @[700px]:inline-block h-4 w-20 shrink-0 rounded"
-                />
-              ) : null}
-              {!resolvedExit.isBuiltin && resolvedExit.delay < 0 ? (
-                <span
-                  title="Testing latency"
-                  aria-label="Testing latency"
-                  className="metric-badge shrink-0 inline-flex items-center justify-center bg-content2 text-default-500"
-                >
-                  <InlineSpinner className="size-2.5" />
-                </span>
-              ) : (
-                <span
-                  className={`metric-badge shrink-0 font-mono tabular-nums ${
-                    resolvedExit.isBuiltin
-                      ? 'bg-content2 text-default-600'
-                      : latencyBadgeClass(resolvedExit.delay)
-                  }`}
-                >
-                  {activeLatencyLabel}
-                </span>
-              )}
-              {swappingNode ? (
-                <InlineSpinner className="size-3.5 text-primary" />
-              ) : (
-                <LuChevronDown className="size-3.5 shrink-0 text-default-500" aria-hidden="true" />
-              )}
-            </button>
-          </section>
+                </div>
+              </div>
+            </div>
 
-          {renderDiagnosticBanner('shrink-0 @[540px]:hidden')}
-
-          {/* 2. Right Rail (>= 540px wraps Live Activity + Throughput cleanly; < 540px transparent via contents) */}
-          <div className="contents @[540px]:col-span-6 @[700px]:col-span-5 @[540px]:flex @[540px]:min-h-0 @[540px]:flex-col @[540px]:gap-2.5">
-            {/* Ongoing Connections / Live Activity Card */}
-            <section className="disclosure-enter hidden @[540px]:flex flex-1 min-h-0 flex-col overflow-hidden rounded-xl border border-divider/55 bg-content1">
-              <div className="relative flex h-8 shrink-0 items-center justify-between gap-2 border-b border-divider/45 bg-content1/55 px-2.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="text-xs font-medium text-foreground">
-                    {liveActivity.totalCount > 0 ? `${liveActivity.totalCount} active` : 'Activity'}
+            <div
+              aria-hidden={isEmpty}
+              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[var(--ease-out)] ${
+                isEmpty
+                  ? 'pointer-events-none grid-rows-[0fr] opacity-0'
+                  : 'grid-rows-[1fr] opacity-100'
+              }`}
+            >
+              <div className="overflow-hidden">
+                <button
+                  type="button"
+                  tabIndex={isEmpty ? -1 : 0}
+                  onClick={openCountryPicker}
+                  aria-label="Select region"
+                  aria-haspopup={pickerGroup ? 'dialog' : undefined}
+                  className="flex min-h-[38px] w-full shrink-0 items-center gap-2 bg-content1 px-3 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-content2/55"
+                >
+                  {activeGeo.countryCode && countryCodeToFlag(activeGeo.countryCode) ? (
+                    <span
+                      className={`fi fi-${activeGeo.countryCode.toLowerCase()} shrink-0 rounded-xs text-xs`}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <LuGlobe className="size-3.5 shrink-0 text-default-500" aria-hidden="true" />
+                  )}
+                  <span className="flag-emoji min-w-0 flex-1 truncate">
+                    {activeGeo.countryCode && countryCodeToFlag(activeGeo.countryCode)
+                      ? stripLeadingFlagEmoji(proxyDisplayLabel)
+                      : proxyDisplayLabel}
                   </span>
-                  {liveActivity.totalCount > 0 && (
-                    <span className="inline-flex items-center gap-1 truncate font-mono text-2xs tabular-nums text-default-400">
-                      <span className={ROUTE_COLORS.proxied.textClass}>
-                        {liveActivity.proxyCount}P
-                      </span>
-                      <span>·</span>
-                      <span className={ROUTE_COLORS.direct.textClass}>
-                        {liveActivity.directCount}D
-                      </span>
-                      {liveActivity.blockedCount > 0 && (
-                        <>
-                          <span>·</span>
-                          <span className={ROUTE_COLORS.blocked.textClass}>
-                            {liveActivity.blockedCount}B
-                          </span>
-                        </>
+                  {swappingNode ? (
+                    <span
+                      aria-hidden="true"
+                      className="skeleton-shimmer hidden @[700px]:inline-block h-4 w-20 shrink-0 rounded"
+                    />
+                  ) : egressInfo?.ip ? (
+                    <span className="disclosure-enter hidden @[700px]:inline-flex shrink-0 items-center gap-1 rounded bg-content2/70 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-default-500">
+                      <span>{egressInfo.ip}</span>
+                      {egressInfo.org && (
+                        <span className="hidden @[960px]:inline truncate max-w-[110px] text-default-400">
+                          · {egressInfo.org}
+                        </span>
                       )}
                     </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/connections')}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-2xs text-default-500 transition-colors hover:bg-content2/60 hover:text-foreground"
-                  aria-label="Open Activity"
-                >
-                  <span>All</span>
-                  <LuChevronRight className="size-3" />
-                </button>
-                {liveActivity.totalCount > 0 && (
-                  <div
-                    className="pointer-events-none absolute inset-x-0 bottom-0 flex h-[2px] w-full overflow-hidden bg-divider/25"
-                    aria-hidden="true"
-                  >
-                    {liveActivity.proxyCount > 0 && (
-                      <div
-                        className={`h-full transition-[flex-grow] duration-300 ease-[var(--ease-out)] ${ROUTE_COLORS.proxied.splitBarClass}`}
-                        style={{ flexGrow: liveActivity.proxyCount }}
-                      />
-                    )}
-                    {liveActivity.directCount > 0 && (
-                      <div
-                        className={`h-full transition-[flex-grow] duration-300 ease-[var(--ease-out)] ${ROUTE_COLORS.direct.splitBarClass}`}
-                        style={{ flexGrow: liveActivity.directCount }}
-                      />
-                    )}
-                    {liveActivity.blockedCount > 0 && (
-                      <div
-                        className={`h-full transition-[flex-grow] duration-300 ease-[var(--ease-out)] ${ROUTE_COLORS.blocked.splitBarClass}`}
-                        style={{ flexGrow: liveActivity.blockedCount }}
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {renderDiagnosticBanner('mx-2.5 mt-2')}
-
-              {!liveActivity.received && tunEnabled ? (
-                <div
-                  className="flex-1 min-h-0 overflow-hidden"
-                  role="status"
-                  aria-label="Loading active connections"
-                >
-                  {Array.from({ length: 6 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className="flex h-[30px] items-center justify-between gap-2 border-b border-divider/35 px-2.5"
+                  ) : tunEnabled && egressLoading && !resolvedExit.isBuiltin ? (
+                    <span
+                      aria-hidden="true"
+                      className="skeleton-shimmer hidden @[700px]:inline-block h-4 w-20 shrink-0 rounded"
+                    />
+                  ) : null}
+                  {!resolvedExit.isBuiltin && resolvedExit.delay < 0 ? (
+                    <span
+                      title="Testing latency"
+                      aria-label="Testing latency"
+                      className="metric-badge shrink-0 inline-flex items-center justify-center bg-content2 text-default-500"
                     >
-                      <span
-                        className="skeleton-shimmer h-3 rounded"
-                        style={{ width: `${38 + ((idx * 15) % 30)}%` }}
-                      />
-                      <div className="flex shrink-0 items-center gap-2">
-                        <span className="skeleton-shimmer h-4 w-12 rounded" />
-                        <span className="skeleton-shimmer h-3 w-10 rounded" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : liveActivity.entries.length > 0 ? (
-                <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
-                  {(() => {
-                    const maxSpeed = Math.max(0, ...liveActivity.entries.map((e) => e.speed))
-                    const maxTotal = Math.max(1, ...liveActivity.entries.map((e) => e.total))
-                    return liveActivity.entries.map((entry) => {
-                      const ratio =
-                        maxSpeed > 0
-                          ? entry.speed > 0
-                            ? Math.max(0.06, Math.min(1, entry.speed / maxSpeed))
-                            : 0
-                          : Math.max(0.04, Math.min(1, entry.total / maxTotal))
-                      const routeColors = ROUTE_COLORS[entry.routeKind]
-                      const dotClass = routeColors.dotClass
-                      const barClass = routeColors.softBarClass
-                      const badgeClass = routeColors.badgeClass
-                      return (
-                        <button
-                          key={entry.key}
-                          type="button"
-                          onClick={() => navigate('/connections')}
-                          title={`${entry.host}${entry.app ? ` · ${entry.app}` : ''} → ${entry.routeLabel}`}
-                          className="relative flex h-[30px] w-full items-center gap-2 overflow-hidden border-b border-divider/35 px-2.5 text-left transition-colors odd:bg-background even:bg-content1/35 hover:bg-content2/60"
-                        >
-                          {ratio > 0 && (
-                            <span
-                              aria-hidden="true"
-                              className={`pointer-events-none absolute inset-y-0 left-0 w-full origin-left transition-transform duration-300 ease-[var(--ease-out)] ${barClass}`}
-                              style={{ transform: `scaleX(${ratio})` }}
-                            />
-                          )}
-                          <div className="relative flex min-w-0 flex-1 items-center gap-1.5">
-                            <span
-                              aria-hidden="true"
-                              className={`size-1.5 shrink-0 rounded-full ${dotClass} ${
-                                entry.speed > 0 ? 'opacity-100' : 'opacity-55'
-                              }`}
-                            />
-                            <span className="truncate text-xs font-medium text-foreground">
-                              {entry.host}
-                            </span>
-                            {entry.count > 1 && (
-                              <span className="shrink-0 font-mono text-2xs tabular-nums text-default-400">
-                                ×{entry.count}
-                              </span>
-                            )}
-                            {entry.app && (
-                              <span className="hidden @[840px]:inline truncate max-w-[76px] text-2xs text-default-400">
-                                {entry.app}
-                              </span>
-                            )}
-                          </div>
-                          <span
-                            className={`metric-badge relative shrink-0 max-w-[84px] truncate ${badgeClass}`}
-                          >
-                            {entry.routeLabel}
-                          </span>
-                          <span
-                            className={`relative w-[56px] shrink-0 text-right font-mono text-2xs tabular-nums whitespace-nowrap ${
-                              entry.speed > 0 ? 'font-medium text-foreground' : 'text-default-500'
-                            }`}
-                          >
-                            {entry.speed > 0
-                              ? formatThroughput(entry.speed)
-                              : formatTraffic(entry.total)}
-                          </span>
-                        </button>
-                      )
-                    })
-                  })()}
-                </div>
-              ) : (
-                <div className="flex flex-1 min-h-[112px] flex-col items-center justify-center gap-1 px-4 text-center">
-                  <span className="text-xs font-medium text-default-500">
-                    No active connections
-                  </span>
-                  <span className="text-2xs text-default-400">
-                    Ongoing app traffic appears here live.
-                  </span>
-                </div>
-              )}
-            </section>
-
-            {/* 3. Subordinate Throughput Card */}
-            <section className="shrink-0 rounded-xl border border-divider/55 bg-content1/65 overflow-hidden">
-              <div className="flex w-full flex-col gap-1.5 px-2.5 py-2 @[700px]:p-2.5 text-left">
-                <div className="flex h-5 shrink-0 items-center justify-between gap-2 font-mono text-2xs tabular-nums">
-                  {hoveredBucket ? (
-                    <>
-                      <div className="flex min-w-0 items-center gap-2 truncate">
-                        <span className="rounded bg-content2 px-1.5 py-0.5 font-semibold text-foreground">
-                          {formatMinuteLabel(hoveredBucket.minuteTs)}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                          ↓ {formatTraffic(hoveredBucket.downBytes)}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
-                          ↑ {formatTraffic(hoveredBucket.upBytes)}
-                        </span>
-                      </div>
-                      <span className="shrink-0 text-default-500">
-                        Σ {formatTraffic(hoveredBucket.downBytes + hoveredBucket.upBytes)}
-                      </span>
-                    </>
+                      <InlineSpinner className="size-2.5" />
+                    </span>
                   ) : (
-                    <>
-                      <div className="flex items-center gap-2.5">
-                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                          ↓ {formatThroughput(latestRate.down)}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
-                          ↑ {formatThroughput(latestRate.up)}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => navigate('/connections')}
-                        className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-default-500 transition-colors hover:bg-content2/60 hover:text-foreground"
-                        aria-label="Open Activity"
-                      >
-                        <span>60m</span>
-                        <LuChevronRight className="size-3" />
-                      </button>
-                    </>
+                    <span
+                      className={`metric-badge shrink-0 font-mono tabular-nums ${
+                        resolvedExit.isBuiltin
+                          ? 'bg-content2 text-default-600'
+                          : latencyBadgeClass(resolvedExit.delay)
+                      }`}
+                    >
+                      {activeLatencyLabel}
+                    </span>
                   )}
-                </div>
-                <ThroughputBarStrip
-                  variant="card"
-                  className="flex h-20 w-full items-stretch gap-0.5"
-                  ariaLabel="Live throughput per minute"
-                  buckets={throughputBuckets}
-                  maxBytes={maxMinuteBytes}
-                  hoveredIndex={hoveredBucketIndex}
-                  onHoverIndex={(idx) =>
-                    setHoveredMinuteTs(
-                      idx !== null ? (trafficMinutes[idx]?.minuteTs ?? null) : null
-                    )
-                  }
-                  onActivateBucket={() => navigate('/connections')}
-                  getBucketAriaLabel={(b) =>
-                    `${formatMinuteLabel(b.ts)}: download ${formatTraffic(b.downBytes)}, upload ${formatTraffic(b.upBytes)}`
-                  }
-                />
-                <button
-                  type="button"
-                  onClick={() => navigate('/connections')}
-                  className="flex w-full shrink-0 items-center justify-between gap-2 font-mono text-2xs tabular-nums text-default-500 transition-colors hover:text-foreground"
-                >
-                  <span className="truncate whitespace-nowrap">
-                    ↓ {formatTraffic(sessionTraffic.download)} · ↑{' '}
-                    {formatTraffic(sessionTraffic.upload)}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap">
-                    Peak {formatTraffic(peakMinuteBytes)}/m
-                  </span>
+                  {swappingNode ? (
+                    <InlineSpinner className="size-3.5 text-primary" />
+                  ) : (
+                    <LuChevronDown
+                      className="size-3.5 shrink-0 text-default-500"
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
               </div>
-            </section>
+            </div>
           </div>
+        </section>
+
+        {renderDiagnosticBanner('shrink-0 @[540px]:hidden')}
+
+        {/* 2. Right Rail (>= 540px wraps Live Activity + Throughput cleanly; < 540px transparent via contents) */}
+        <div className="contents @[540px]:col-span-6 @[700px]:col-span-5 @[540px]:flex @[540px]:min-h-0 @[540px]:flex-col @[540px]:gap-2.5">
+          <HomeActivityCard
+            liveActivity={liveActivity}
+            tunEnabled={tunEnabled}
+            diagnosticBanner={renderDiagnosticBanner('mx-2.5 mt-2')}
+            onOpenConnections={() => navigate('/connections')}
+          />
+          <HomeThroughputCard
+            buckets={throughputBuckets}
+            maxMinuteBytes={maxMinuteBytes}
+            peakMinuteBytes={peakMinuteBytes}
+            hoveredBucketIndex={hoveredBucketIndex}
+            hoveredBucket={hoveredBucket}
+            latestRate={latestRate}
+            sessionTraffic={windowTraffic}
+            formatMinuteLabel={formatMinuteLabel}
+            onHoverIndex={(idx) =>
+              setHoveredMinuteTs(idx !== null ? (trafficMinutes[idx]?.minuteTs ?? null) : null)
+            }
+            onOpenConnections={() => navigate('/connections')}
+          />
         </div>
-      )}
+      </div>
     </BasePage>
   )
 }

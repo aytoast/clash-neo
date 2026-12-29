@@ -1,140 +1,66 @@
-import { copyFile, rm, writeFile } from 'fs/promises'
+import { copyFile, readFile, rm, writeFile } from 'fs/promises'
 import path from 'path'
-import { existsSync } from 'fs'
 import os from 'os'
-import { exec, execSync, spawn } from 'child_process'
+import { exec, spawn } from 'child_process'
 import { promisify } from 'util'
 import { createHash } from 'crypto'
 import { app, shell } from 'electron'
-import i18next from 'i18next'
 import { mainWindow } from '../window'
 import { appLogger } from '../utils/logger'
 import { dataDir, exeDir, exePath, isPortable, resourcesFilesDir } from '../utils/dirs'
-import { getAppConfig, getControledMihomoConfig } from '../config'
+import { getControledMihomoConfig } from '../config'
 import { DEFAULT_MIHOMO_PORTS } from '../../shared/appConfig'
+import { neoReleasePage } from '../../shared/neo-release'
 import { checkAdminPrivileges } from '../core/manager'
-import { parse } from '../utils/yaml'
 import * as chromeRequest from '../utils/chromeRequest'
+import { neoReleaseApi, resolveNeoUpdate, type GitHubRelease, type NeoUpdate } from './neoRelease'
 
-const GITHUB_PROXIES = [
-  'https://gh-proxy.org',
-  'https://ghfast.top',
-  'https://down.clashparty.org',
-  'https://download.mihomo.party'
-]
+declare const __NEO_BUILD_TIMESTAMP__: number
 
 let updateInstallPromise: Promise<void> | undefined
 
-interface GitHubReleaseAsset {
-  name: string
-  digest?: string
+type UpdaterProxy = chromeRequest.RequestOptions['proxy']
+
+async function updaterProxy(): Promise<UpdaterProxy> {
+  const { 'mixed-port': port = DEFAULT_MIHOMO_PORTS.mixed } = await getControledMihomoConfig()
+  return port ? { protocol: 'http', host: '127.0.0.1', port } : false
 }
 
-interface GitHubRelease {
-  assets?: GitHubReleaseAsset[]
-}
-
-function buildDownloadUrls(githubUrl: string, proxyPref = ''): string[] {
-  if (proxyPref === 'direct') return [githubUrl]
-  if (proxyPref && proxyPref !== 'auto') return [`${proxyPref}/${githubUrl}`]
-  // auto: try each proxy then fall back to direct
-  return [...GITHUB_PROXIES.map((p) => `${p}/${githubUrl}`), githubUrl]
-}
-
-async function tryDownload(
-  urls: string[],
-  options: Parameters<typeof chromeRequest.get>[1]
-): Promise<Awaited<ReturnType<typeof chromeRequest.get>>> {
-  let lastError: unknown
-  for (const url of urls) {
-    try {
-      const res = await chromeRequest.get(url, options)
-      // 代理源限流/失效时会以 200 以外的状态返回错误页，必须当作失败才能继续尝试下一个源
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(`Request failed with status ${res.status}: ${url}`)
-      }
-      return res
-    } catch (e) {
-      lastError = e
-    }
-  }
-  throw lastError
-}
-
-type UpdaterProxy = { protocol: 'http'; host: string; port: number } | false
-
-// 用户关闭混合端口时配置里写的是 0（不是 undefined），解构默认值挡不住。
-// 直接拿 0 去拼代理会打到 127.0.0.1:0，检查更新和下载更新都必然失败，
-// 所以端口未启用时要显式走直连。
-function updaterProxy(mixedPort: number): UpdaterProxy {
-  return mixedPort ? { protocol: 'http', host: '127.0.0.1', port: mixedPort } : false
-}
-
-async function getGitHubAssetSha256(
-  version: string,
-  file: string,
-  proxy: UpdaterProxy
-): Promise<string> {
-  const releaseTag = encodeURIComponent(`v${version}`)
-  const res = await chromeRequest.get<GitHubRelease>(
-    `https://api.github.com/repos/mihomo-party-org/mihomo-party/releases/tags/${releaseTag}`,
+async function latestUpdate(proxy: UpdaterProxy): Promise<NeoUpdate | undefined> {
+  const current = app.getVersion()
+  const response = await chromeRequest.get<GitHubRelease>(neoReleaseApi(current), {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Cache-Control': 'no-cache'
+    },
+    proxy,
+    timeout: 15000,
+    responseType: 'json'
+  })
+  // No stable release is a normal state for a repository with only dev builds.
+  if (response.status === 404) return
+  if (response.status !== 200)
+    throw new Error('GitHub release lookup failed (HTTP ' + response.status + ')')
+  return resolveNeoUpdate(
+    response.data,
+    current,
     {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28'
-      },
-      proxy,
-      timeout: 5000,
-      responseType: 'json'
-    }
+      platform: process.platform,
+      arch: process.arch,
+      portable: isPortable(),
+      legacy:
+        process.platform === 'win32'
+          ? parseInt(os.release(), 10) < 10
+          : process.platform === 'darwin' && parseInt(os.release(), 10) < 20
+    },
+    __NEO_BUILD_TIMESTAMP__
   )
-  const digest = res.data.assets?.find((asset) => asset.name === file)?.digest
-  const match = digest?.match(/^sha256:([a-f\d]{64})$/i)
-  if (!match) {
-    throw new Error(`GitHub Release does not provide a SHA-256 digest for "${file}"`)
-  }
-  return match[1].toLowerCase()
 }
 
 export async function checkUpdate(): Promise<IAppVersion | undefined> {
-  const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
-    await Promise.all([getControledMihomoConfig(), getAppConfig()])
-  const githubUrl =
-    'https://github.com/mihomo-party-org/mihomo-party/releases/latest/download/latest.yml'
-  const res = await tryDownload(buildDownloadUrls(githubUrl, githubProxy), {
-    headers: { 'Content-Type': 'application/octet-stream' },
-    proxy: updaterProxy(mixedPort),
-    responseType: 'text'
-  })
-  const latest = parse(res.data as string) as IAppVersion
-  // 错误页也能被 YAML 解析成对象（如 `404: Not Found`），不校验会让 compareVersions 崩在 undefined.replace
-  if (!latest || typeof latest.version !== 'string') {
-    throw new Error('Invalid latest.yml from update source')
-  }
-  const currentVersion = app.getVersion()
-  if (compareVersions(latest.version, currentVersion) > 0) {
-    return latest
-  } else {
-    return undefined
-  }
-}
-
-// 1:新 -1:旧 0:相同
-function compareVersions(a: string, b: string): number {
-  const parsePart = (part: string) => {
-    const numPart = part.split('-')[0]
-    const num = parseInt(numPart, 10)
-    return isNaN(num) ? 0 : num
-  }
-  const v1 = a.replace(/^v/, '').split('.').map(parsePart)
-  const v2 = b.replace(/^v/, '').split('.').map(parsePart)
-  for (let i = 0; i < Math.max(v1.length, v2.length); i++) {
-    const num1 = v1[i] || 0
-    const num2 = v2[i] || 0
-    if (num1 > num2) return 1
-    if (num1 < num2) return -1
-  }
-  return 0
+  const latest = await latestUpdate(await updaterProxy())
+  return latest ? { version: latest.version, changelog: latest.changelog } : undefined
 }
 
 export function downloadAndInstallUpdate(version: string): Promise<void> {
@@ -147,77 +73,56 @@ export function downloadAndInstallUpdate(version: string): Promise<void> {
   return updateInstallPromise
 }
 
+function verified(bytes: Buffer, update: NeoUpdate): boolean {
+  return createHash('sha256').update(bytes).digest('hex') === update.sha256
+}
+
+async function ensureVerifiedPackage(update: NeoUpdate, proxy: UpdaterProxy): Promise<void> {
+  const dest = path.join(dataDir(), update.file)
+  const cached = await readFile(dest).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return undefined
+  })
+  if (cached) {
+    if (verified(cached, update)) return
+    await rm(dest, { force: true })
+  }
+
+  // Application updates use the pinned GitHub URL through the local proxy.
+  let lastPercent = 0
+  const res = await chromeRequest.get<ArrayBuffer>(update.url, {
+    responseType: 'arraybuffer',
+    timeout: 0,
+    proxy,
+    headers: { Accept: 'application/octet-stream' },
+    onProgress: (loaded, total) => {
+      const percent = Math.round((loaded / total) * 100)
+      if (percent <= lastPercent) return
+      lastPercent = percent
+      mainWindow?.webContents.send('updateDownloadProgress', { status: 'downloading', percent })
+    }
+  })
+  if (res.status !== 200) throw new Error('Clash Neo download failed (HTTP ' + res.status + ')')
+  mainWindow?.webContents.send('updateDownloadProgress', { status: 'verifying' })
+  const bytes = Buffer.from(res.data)
+  if (!verified(bytes, update)) throw new Error('Clash Neo package SHA-256 mismatch')
+  await writeFile(dest, bytes, { flag: 'wx' })
+}
+
 async function installUpdate(version: string): Promise<void> {
-  const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
-    await Promise.all([getControledMihomoConfig(), getAppConfig()])
-  const githubBase = `https://github.com/mihomo-party-org/mihomo-party/releases/download/v${version}/`
-  const fileMap = {
-    'win32-x64': `clash-party-windows-${version}-x64-setup.exe`,
-    'win32-ia32': `clash-party-windows-${version}-ia32-setup.exe`,
-    'win32-arm64': `clash-party-windows-${version}-arm64-setup.exe`,
-    'darwin-x64': `clash-party-macos-${version}-x64.pkg`,
-    'darwin-arm64': `clash-party-macos-${version}-arm64.pkg`
+  const proxy = await updaterProxy()
+  // Never construct an installer path from untrusted IPC input or a stale dev tag.
+  const update = await latestUpdate(proxy)
+  if (!update || update.version !== version)
+    throw new Error('Clash Neo release changed or is unavailable. Check for updates again.')
+  if (process.platform === 'linux') {
+    await shell.openExternal(neoReleasePage(update.version))
+    updateInstallPromise = undefined
+    return
   }
-  let file = fileMap[`${process.platform}-${process.arch}`]
-  if (isPortable()) {
-    file = file.replace('-setup.exe', '-portable.7z')
-  }
-  if (!file) {
-    throw new Error(i18next.t('common.error.autoUpdateNotSupported'))
-  }
-  if (process.platform === 'win32' && parseInt(os.release()) < 10) {
-    file = file.replace('windows', 'win7')
-  }
-  if (process.platform === 'darwin') {
-    const productVersion = execSync('sw_vers -productVersion', { encoding: 'utf8' })
-      .toString()
-      .trim()
-    if (parseInt(productVersion) < 11) {
-      file = file.replace('macos', 'catalina')
-    }
-  }
-  const proxy = updaterProxy(mixedPort)
+  const { file } = update
   try {
-    if (!existsSync(path.join(dataDir(), file))) {
-      let expectedHash: string
-      try {
-        expectedHash = await getGitHubAssetSha256(version, file, proxy)
-      } catch (e) {
-        await appLogger.warn(
-          'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
-          e
-        )
-        const sha256Res = await tryDownload(
-          buildDownloadUrls(`${githubBase}${file}.sha256`, githubProxy),
-          { proxy, responseType: 'text' }
-        )
-        expectedHash = (sha256Res.data as string).trim().split(/\s+/)[0]
-      }
-      // 进度只允许单调递增，避免多代理重试导致进度回退抽搐
-      let lastPercent = -1
-      const res = await tryDownload(buildDownloadUrls(`${githubBase}${file}`, githubProxy), {
-        responseType: 'arraybuffer',
-        timeout: 0,
-        proxy,
-        headers: { 'Content-Type': 'application/octet-stream' },
-        onProgress: (loaded: number, total: number) => {
-          const percent = Math.round((loaded / total) * 100)
-          if (percent <= lastPercent) return
-          lastPercent = percent
-          mainWindow?.webContents.send('updateDownloadProgress', {
-            status: 'downloading',
-            percent
-          })
-        }
-      })
-      mainWindow?.webContents.send('updateDownloadProgress', { status: 'verifying' })
-      const fileBuffer = Buffer.from(res.data as ArrayBuffer)
-      const actualHash = createHash('sha256').update(fileBuffer).digest('hex')
-      if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
-        throw new Error(`File integrity check failed: expected ${expectedHash}, got ${actualHash}`)
-      }
-      await writeFile(path.join(dataDir(), file), fileBuffer)
-    }
+    await ensureVerifiedPackage(update, proxy)
     if (file.endsWith('.exe')) {
       try {
         const installerPath = path.join(dataDir(), file)

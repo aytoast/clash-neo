@@ -34,7 +34,6 @@ import {
   IoMdEye,
   IoMdEyeOff
 } from 'react-icons/io'
-import PubSub from 'pubsub-js'
 import {
   mihomoUpgrade,
   mihomoHotReloadConfig,
@@ -267,7 +266,6 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
       await showError(errorMessage, t('mihomo.error.profileCheckFailed'))
     } finally {
       setRestartingConfig(false)
-      PubSub.publish('mihomo-core-changed')
     }
   }
 
@@ -421,9 +419,6 @@ const Mihomo: React.FC<MihomoProps> = ({ embedded = false }) => {
                     try {
                       setUpgrading(true)
                       await mihomoUpgrade()
-                      setTimeout(() => {
-                        PubSub.publish('mihomo-core-changed')
-                      }, 2000)
                       if (platform !== 'win32') {
                         new Notification(t('mihomo.coreAuthLost'), {
                           body: t('mihomo.coreUpgradeSuccess')

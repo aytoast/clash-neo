@@ -48,7 +48,7 @@ import { useLiveProxyUsage } from '@renderer/hooks/use-live-proxy-usage'
 import { useSources } from '@renderer/hooks/use-sources'
 import { useProxyRuntimeStatus } from '@renderer/hooks/use-proxy-runtime-status'
 import { ROUTE_COLORS } from '@renderer/utils/route-colors'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   getFilePath,
   getImageDataURL,
@@ -91,7 +91,7 @@ import PluginItem from '@renderer/components/plugins/plugin-item'
 import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
 import EditFileModal from '@renderer/components/profiles/edit-file-modal'
 import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
-import { driver } from 'driver.js'
+import { useProxiesTour } from '@renderer/components/proxies/use-proxies-tour'
 import { subscribePluginFile, takePendingPluginFile } from '@renderer/utils/plugin-file-open'
 import { MdCheck, MdAdd, MdEdit, MdVisibilityOff } from 'react-icons/md'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
@@ -275,6 +275,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   const { t } = useTranslation()
   const { groups: groupData, mutate } = useGroups()
   const navigate = useNavigate()
+  const location = useLocation()
   const { isProxyActive } = useProxyRuntimeStatus()
   const liveProxyUsage = useLiveProxyUsage()
   const { proxies: allProfileProxies, nameProviders: proxyProvidersMap } = useProfileProxies()
@@ -321,7 +322,6 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   const [deleteConfirmItem, setDeleteConfirmItem] = useState<IProfileItem | null>(null)
   const [sourceMenuId, setSourceMenuId] = useState<string | null>(null)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
-  const [guideDismissed, setGuideDismissed] = useState(false)
   const [showPluginImport, setShowPluginImport] = useState(false)
   const [showPluginsManager, setShowPluginsManager] = useState(false)
   const [pluginDropFile, setPluginDropFile] = useState<File | null>(null)
@@ -343,68 +343,27 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   }, [openPendingPluginFile])
 
   useEffect(() => {
-    if (embedded || profileItems.length > 0 || importItem || guideDismissed) {
-      return
-    }
-    let disposed = false
-    const guide = driver({
-      showProgress: false,
-      showButtons: ['close'],
-      allowClose: true,
-      animate: false,
-      overlayOpacity: 0.45,
-      stagePadding: 6,
-      stageRadius: 8,
-      onDestroyStarted: () => {
-        if (!disposed) {
-          setGuideDismissed(true)
-          guide.destroy()
-        }
-      }
+    const state = location.state as { openImport?: boolean; url?: string } | null
+    if (!state?.openImport) return
+    setImportItem({
+      id: '',
+      name: '',
+      type: 'remote',
+      url: state.url ?? '',
+      override: [],
+      useProxy: true
     })
+    navigate(location.pathname, { replace: true, state: null })
+  }, [location.pathname, location.state, navigate])
 
-    const timer = window.setTimeout(
-      () => {
-        if (disposed) return
-        if (addMenuOpen) {
-          const menuEl = document.querySelector('[data-tour="sources-import-menu"]')
-          if (menuEl) {
-            guide.highlight({
-              element: '[data-tour="sources-import-menu"]',
-              popover: {
-                title: 'Choose import method',
-                description:
-                  'Select URL import for a subscription link, Open File for a local config, or Airport Plugin.',
-                side: 'left',
-                align: 'start'
-              }
-            })
-          }
-        } else {
-          const btnEl = document.querySelector('button.new-profile')
-          if (btnEl) {
-            guide.highlight({
-              element: 'button.new-profile',
-              popover: {
-                title: 'Import your first source',
-                description:
-                  'Click + to add a subscription URL, local config file, or Airport plugin.',
-                side: 'bottom',
-                align: 'end'
-              }
-            })
-          }
-        }
-      },
-      addMenuOpen ? 40 : 60
-    )
-
-    return (): void => {
-      disposed = true
-      window.clearTimeout(timer)
-      guide.destroy()
-    }
-  }, [embedded, profileItems.length, importItem, addMenuOpen, guideDismissed])
+  useProxiesTour({
+    embedded,
+    profileCount: profileItems.length,
+    hasImportItem: Boolean(importItem),
+    addMenuOpen,
+    setAddMenuOpen,
+    t
+  })
 
   const handleExportAllProxies = useCallback(async (): Promise<void> => {
     try {
@@ -1194,7 +1153,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
           try {
             res = await mihomoProxyDelay(proxy.name, groups[index].testUrl, getProviderName(proxy))
             if (res?.delay && res.delay > 0 && isLeafProxyItem(proxy)) {
-              await handleProbeHealth(proxy.name)
+              void handleProbeHealth(proxy.name).catch(() => {})
             }
           } catch {
             // ignore
@@ -1274,12 +1233,11 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
     let retryTimer: ReturnType<typeof setTimeout> | null = null
     let needsRetry = false
     const run = async (): Promise<void> => {
-      const queue = [...candidates]
-      const workers = Array.from({ length: Math.min(6, queue.length) }, async () => {
-        while (!cancelled && queue.length > 0) {
-          const item = queue.shift()
-          if (!item) break
-          const { proxy, groupName } = item
+      let nextIndex = 0
+      const concurrency = Math.min(16, Math.max(6, delayTestConcurrency || 50), candidates.length)
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (!cancelled && nextIndex < candidates.length) {
+          const { proxy, groupName } = candidates[nextIndex++]
           inFlightAutoProbeRef.current.add(proxy.name)
           try {
             const proxyHistory = proxy.history ?? []
@@ -1302,7 +1260,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
             }
             if (!cancelled && delay > 0 && !proxyHealthMapRef.current[proxy.name]) {
               healthProbedRef.current.add(proxy.name)
-              await handleProbeHealth(proxy.name).catch(() => {})
+              void handleProbeHealth(proxy.name).catch(() => {})
             }
           } finally {
             inFlightAutoProbeRef.current.delete(proxy.name)
@@ -1327,6 +1285,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
   }, [
     allProfilesGroup,
     groups,
+    delayTestConcurrency,
     handleProbeHealth,
     scheduleFlushDelayResults,
     flushDelayResults,
@@ -1447,10 +1406,19 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
       const activeItem = grp.all.find((p) => p.name === grp.now)
       const rawGroups = groupData ?? []
       const rawMap = new Map(rawGroups.map((g) => [g.name, g]))
-      const activeDelay =
+      const resolvedGroupExit = grp.now ? resolveExitTarget(rawGroups, rawMap, grp.now) : undefined
+      let activeDelay =
         activeItem?.history && activeItem.history.length > 0
           ? activeItem.history[activeItem.history.length - 1].delay
-          : -1
+          : (resolvedGroupExit?.delay ?? -1)
+      if (activeDelay < 0) {
+        for (const member of grp.all) {
+          const d = member?.history?.length ? member.history[member.history.length - 1].delay : -1
+          if (d > 0 && (activeDelay < 0 || d < activeDelay)) {
+            activeDelay = d
+          }
+        }
+      }
 
       const isAutoSpeedGroup = grp.type === 'URLTest' || grp.type === 'Fallback'
       const isManualPinned = isAutoSpeedGroup && Boolean(grp.fixed)
@@ -2246,7 +2214,7 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                         onSelect={() => {
                           if (updatingSourceId !== null) return
                           setUpdatingSourceId(source.id)
-                          void addProfileItem(item)
+                          void addProfileItem(item, { throwOnError: true })
                             .then(() => {
                               mutateProfileConfig()
                               mutateCapabilities()
@@ -2254,7 +2222,10 @@ const Proxies: React.FC<ProxiesProps> = ({ embedded = false }) => {
                               toast.success(`${label} updated`)
                             })
                             .catch((err) => {
-                              toast.error(String(err))
+                              toast.detailedError(
+                                String(err),
+                                t('common.error.updateProfileFailed')
+                              )
                             })
                             .finally(() => setUpdatingSourceId(null))
                         }}

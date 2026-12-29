@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { convertProxySource, comparableProxy } from './proxy-format-converter'
+import { convertProxySource, comparableProxy, sameProxyList } from './proxy-format-converter'
 
 describe('proxy comparison', () => {
+  it('accepts reordered keys and nodes but checks the count of each duplicate', () => {
+    const first = { name: 'a', type: 'ss', udp: false }
+    const second = { name: 'b', type: 'ss' }
+    expect(sameProxyList([first, second], [second, { type: 'ss', name: 'a' }])).toBe(true)
+    expect(sameProxyList([first, first, second], [first, second, second])).toBe(false)
+  })
   it('ignores converter metadata only at the proxy root', () => {
     expect(
       comparableProxy({ id: 1, _subName: 'x', 'ws-opts': { headers: { id: 'required' } } })

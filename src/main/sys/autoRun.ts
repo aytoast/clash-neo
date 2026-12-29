@@ -9,7 +9,10 @@ import { exePath, homeDir } from '../utils/dirs'
 import { managerLogger } from '../utils/logger'
 import { checkAdminPrivileges } from '../core/admin'
 
-const appName = 'mihomo-party'
+// Both the Windows task and the HKCU Run fallback belong to Neo. The old
+// mihomo-party name can still be in use by a separate Clash Party install.
+const windowsStartupName = 'clash-neo'
+const linuxDesktopId = 'mihomo-party'
 // 1.x 通过 AppleScript 往 System Events 写登录项，这些旧条目不受 Service Management 管理，
 // 升级后必须单独清理，否则会与新登录项同时生效导致开机启动两次。
 const darwinLegacyLoginItemNames = ['Clash Party', 'Mihomo Party']
@@ -79,9 +82,9 @@ export async function checkAutoRun(): Promise<boolean> {
     // 先检查任务计划程序
     try {
       const { stdout } = await execPromise(
-        `chcp 437 && %SystemRoot%\\System32\\schtasks.exe /query /tn "${appName}"`
+        `chcp 437 && %SystemRoot%\\System32\\schtasks.exe /query /tn "${windowsStartupName}"`
       )
-      if (stdout.includes(appName)) {
+      if (stdout.includes(windowsStartupName)) {
         return true
       }
     } catch {
@@ -91,8 +94,8 @@ export async function checkAutoRun(): Promise<boolean> {
     // 检查注册表备用方案
     try {
       const regPath = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-      const { stdout } = await execFilePromise('reg', ['query', regPath, '/v', appName])
-      return stdout.includes(appName)
+      const { stdout } = await execFilePromise('reg', ['query', regPath, '/v', windowsStartupName])
+      return stdout.includes(windowsStartupName)
     } catch {
       return false
     }
@@ -103,7 +106,7 @@ export async function checkAutoRun(): Promise<boolean> {
   }
 
   if (process.platform === 'linux') {
-    return existsSync(path.join(homeDir, '.config', 'autostart', `${appName}.desktop`))
+    return existsSync(path.join(homeDir, '.config', 'autostart', `${linuxDesktopId}.desktop`))
   }
   return false
 }
@@ -113,14 +116,14 @@ export async function enableAutoRun(): Promise<void> {
     const execPromise = promisify(exec)
     const execFilePromise = promisify(execFile)
     const regPath = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-    const taskFilePath = path.join(tmpdir(), `${appName}.xml`)
+    const taskFilePath = path.join(tmpdir(), `${windowsStartupName}.xml`)
     const isAdmin = await checkAdminPrivileges()
     await writeFile(taskFilePath, Buffer.from(`\ufeff${getTaskXml(isAdmin)}`, 'utf-16le'))
 
     let taskCreated = false
 
     try {
-      await execFilePromise('reg', ['delete', regPath, '/v', appName, '/f'])
+      await execFilePromise('reg', ['delete', regPath, '/v', windowsStartupName, '/f'])
     } catch {
       // ignore
     }
@@ -128,7 +131,7 @@ export async function enableAutoRun(): Promise<void> {
     if (isAdmin) {
       try {
         await execPromise(
-          `%SystemRoot%\\System32\\schtasks.exe /create /tn "${appName}" /xml "${taskFilePath}" /f`
+          `%SystemRoot%\\System32\\schtasks.exe /create /tn "${windowsStartupName}" /xml "${taskFilePath}" /f`
         )
         taskCreated = true
       } catch (error) {
@@ -137,7 +140,7 @@ export async function enableAutoRun(): Promise<void> {
     } else {
       try {
         await execPromise(
-          `powershell -NoProfile -Command "Start-Process schtasks -Verb RunAs -ArgumentList '/create', '/tn', '${appName}', '/xml', '${taskFilePath}', '/f' -WindowStyle Hidden -Wait"`
+          `powershell -NoProfile -Command "Start-Process schtasks -Verb RunAs -ArgumentList '/create', '/tn', '${windowsStartupName}', '/xml', '${taskFilePath}', '/f' -WindowStyle Hidden -Wait"`
         )
         // 验证任务是否创建成功
         await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -149,9 +152,9 @@ export async function enableAutoRun(): Promise<void> {
     if (!taskCreated) {
       try {
         const { stdout } = await execPromise(
-          `chcp 437 && %SystemRoot%\\System32\\schtasks.exe /query /tn "${appName}"`
+          `chcp 437 && %SystemRoot%\\System32\\schtasks.exe /query /tn "${windowsStartupName}"`
         )
-        const created = stdout.includes(appName)
+        const created = stdout.includes(windowsStartupName)
         taskCreated = created
         if (!created) {
           await managerLogger.warn('Scheduled task creation may have failed or been rejected')
@@ -170,7 +173,7 @@ export async function enableAutoRun(): Promise<void> {
           'add',
           regPath,
           '/v',
-          appName,
+          windowsStartupName,
           '/t',
           'REG_SZ',
           '/d',
@@ -204,14 +207,14 @@ Comment=Clash Party
 Categories=Utility;
 `
 
-    if (existsSync(`/usr/share/applications/${appName}.desktop`)) {
-      desktop = await readFile(`/usr/share/applications/${appName}.desktop`, 'utf8')
+    if (existsSync(`/usr/share/applications/${linuxDesktopId}.desktop`)) {
+      desktop = await readFile(`/usr/share/applications/${linuxDesktopId}.desktop`, 'utf8')
     }
     const autostartDir = path.join(homeDir, '.config', 'autostart')
     if (!existsSync(autostartDir)) {
       await mkdir(autostartDir, { recursive: true })
     }
-    const desktopFilePath = path.join(autostartDir, `${appName}.desktop`)
+    const desktopFilePath = path.join(autostartDir, `${linuxDesktopId}.desktop`)
     await writeFile(desktopFilePath, desktop)
   }
 }
@@ -225,10 +228,12 @@ export async function disableAutoRun(): Promise<void> {
     // 删除任务计划程序中的任务
     try {
       if (isAdmin) {
-        await execPromise(`%SystemRoot%\\System32\\schtasks.exe /delete /tn "${appName}" /f`)
+        await execPromise(
+          `%SystemRoot%\\System32\\schtasks.exe /delete /tn "${windowsStartupName}" /f`
+        )
       } else {
         await execPromise(
-          `powershell -NoProfile -Command "Start-Process schtasks -Verb RunAs -ArgumentList '/delete', '/tn', '${appName}', '/f' -WindowStyle Hidden -Wait"`
+          `powershell -NoProfile -Command "Start-Process schtasks -Verb RunAs -ArgumentList '/delete', '/tn', '${windowsStartupName}', '/f' -WindowStyle Hidden -Wait"`
         )
       }
     } catch {
@@ -238,7 +243,7 @@ export async function disableAutoRun(): Promise<void> {
     // 同时删除注册表备用方案
     try {
       const regPath = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-      await execFilePromise('reg', ['delete', regPath, '/v', appName, '/f'])
+      await execFilePromise('reg', ['delete', regPath, '/v', windowsStartupName, '/f'])
     } catch {
       // 注册表项可能不存在，忽略错误
     }
@@ -248,7 +253,7 @@ export async function disableAutoRun(): Promise<void> {
     await removeDarwinLegacyLoginItems()
   }
   if (process.platform === 'linux') {
-    const desktopFilePath = path.join(homeDir, '.config', 'autostart', `${appName}.desktop`)
+    const desktopFilePath = path.join(homeDir, '.config', 'autostart', `${linuxDesktopId}.desktop`)
     await rm(desktopFilePath)
   }
 }

@@ -67,7 +67,7 @@ suite('source merge with an isolated Mihomo core', () => {
         signal: AbortSignal.timeout(2000)
       })
     try {
-      await vi.waitFor(async () => expect((await request('/version')).ok).toBe(true), {
+      await vi.waitFor(async () => expect((await request('/proxies/PICK')).ok).toBe(true), {
         timeout: 10000
       })
       const provider = (await (await request('/providers/proxies/Cloud')).json()) as {
@@ -197,7 +197,7 @@ suite('source merge with an isolated Mihomo core', () => {
       let ready = false
       for (let attempts = 0; attempts < 100 && child.exitCode === null; attempts++) {
         try {
-          if ((await request('/version')).ok) {
+          if ((await request('/proxies/PICK')).ok) {
             ready = true
             break
           }
@@ -284,7 +284,7 @@ suite('source merge with an isolated Mihomo core', () => {
       let ready = false
       for (let attempts = 0; attempts < 100 && child.exitCode === null; attempts++) {
         try {
-          if ((await request('/version')).ok) {
+          if ((await request('/proxies/PICK')).ok) {
             ready = true
             break
           }

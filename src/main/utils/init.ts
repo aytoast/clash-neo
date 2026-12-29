@@ -470,14 +470,12 @@ async function migration(): Promise<void> {
 }
 
 function initDeeplink(): void {
-  if (process.defaultApp) {
-    if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient('clash', process.execPath, [path.resolve(process.argv[1])])
-      app.setAsDefaultProtocolClient('mihomo', process.execPath, [path.resolve(process.argv[1])])
-    }
-  } else {
-    app.setAsDefaultProtocolClient('clash')
-    app.setAsDefaultProtocolClient('mihomo')
+  // Keep the user's existing Clash / Mihomo URL handlers on Windows.
+  const schemes = process.platform === 'win32' ? ['clash-neo'] : ['clash', 'mihomo']
+  for (const scheme of schemes) {
+    if (!process.defaultApp) app.setAsDefaultProtocolClient(scheme)
+    else if (process.argv.length >= 2)
+      app.setAsDefaultProtocolClient(scheme, process.execPath, [path.resolve(process.argv[1])])
   }
 }
 

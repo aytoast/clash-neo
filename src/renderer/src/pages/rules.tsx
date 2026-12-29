@@ -77,6 +77,9 @@ import {
   DialogTitle
 } from '@renderer/components/ui/dialog'
 import EditGeoSourceModal from '@renderer/components/rules/edit-geo-source-modal'
+import GeoRouteDialog from '@renderer/components/rules/geo-route-dialog'
+import { useGeoRows } from '@renderer/hooks/use-geo-rows'
+import { geoPageSize, type GeoRow } from '@renderer/components/rules/geo-rows'
 import { useSources } from '@renderer/hooks/use-sources'
 import {
   getGeoSourceForRuleType,
@@ -108,10 +111,11 @@ import { toast } from '@renderer/components/base/toast'
 import {
   classifyRuleOrigin,
   isCustomRulesFile,
+  ruleMatchKey,
   sameRule,
   withoutCustomOccurrences
 } from '@renderer/components/rules/rule-provenance'
-import { parseLocalRule } from '../../../shared/local-rules'
+import { normalizeRuleType, parseLocalRule } from '../../../shared/local-rules'
 import { type LocalRuleEditor } from '../../../shared/local-config'
 
 const RULES_FILTER_KEY = 'rules-filter'
@@ -144,6 +148,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     [groups, profileProxies]
   )
   const overrideItems = useMemo(() => overrideConfig?.items ?? [], [overrideConfig?.items])
+  const [overrideRevision, setOverrideRevision] = useState(0)
   const [customRuleEntries, setCustomRuleEntries] = useState<IMihomoRulesDetail[]>([])
   const [overrideRuleKeys, setOverrideRuleKeys] = useState<Set<string>>(() => new Set())
   const [overrideRuleSourceMap, setOverrideRuleSourceMap] = useState<Map<string, string>>(
@@ -175,14 +180,19 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             for (const entry of list) {
               if (typeof entry !== 'string') continue
               const parsedRule = parseLocalRule(entry)
-              const k =
-                `${parsedRule.type}|${parsedRule.payload}|${parsedRule.target}`.toLowerCase()
+              const k = ruleMatchKey(parsedRule.type, parsedRule.payload, parsedRule.target)
               if (isCustomRulesFile(item)) {
                 keys.add(k)
                 if (field === '+rules')
                   customEntries.push({
                     index: -1,
-                    type: parsedRule.type,
+                    type:
+                      parsedRule.options.includes('src') &&
+                      ['GEOIP', 'IP-ASN', 'IP-CIDR', 'IP-CIDR6'].includes(
+                        parsedRule.type.toUpperCase()
+                      )
+                        ? 'SRC-' + parsedRule.type
+                        : parsedRule.type,
                     payload: parsedRule.payload || parsedRule.type,
                     proxy: parsedRule.target,
                     size: 0
@@ -204,7 +214,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     return () => {
       cancelled = true
     }
-  }, [overrideItems, t])
+  }, [overrideItems, overrideRevision, t])
 
   const { appConfig } = useAppConfig()
   const routingRulesEnabled = appConfig?.disableRoutingRules !== true
@@ -227,6 +237,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [isDisplayMenuOpen, setIsDisplayMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [originFilter, setOriginFilter] = useState<RuleOriginFilter>('all')
+  const [geoSelection, setGeoSelection] = useState<GeoRow>()
   const isEditorFiltered =
     Boolean(filter.trim()) || originFilter !== 'all' || notionRuleFilters.some(isNotionRuleActive)
   const { addProfileItem, updateProfileItem, removeProfileItem, mutateProfileConfig } =
@@ -311,9 +322,13 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const { isLocalActive: localMode } = useActiveProfile()
   const [editMode, setEditMode] = useState(false)
   const editing = localMode && editMode
+  const geoSource =
+    !editing && originFilter.startsWith('geo:')
+      ? (originFilter.slice(4) as GeoSourceKey)
+      : undefined
   const isRuleFromOverride = useCallback(
     (rule: IMihomoRulesDetail): boolean => {
-      const key = `${rule.type}|${rule.payload}|${rule.proxy}`.toLowerCase()
+      const key = ruleMatchKey(rule.type, rule.payload, rule.proxy)
       const hasSource =
         overrideRuleSourceMap.has(key) ||
         Object.values(profileRulesMap).some((keys) =>
@@ -326,7 +341,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const getRuleOriginLabel = useCallback(
     (rule: IMihomoRulesDetail): string | undefined => {
       if (editing) return t('rules.origin.local', 'Local')
-      const overrideKey = `${rule.type}|${rule.payload}|${rule.proxy}`.toLowerCase()
+      const overrideKey = ruleMatchKey(rule.type, rule.payload, rule.proxy)
       const sourceName = overrideRuleSourceMap.get(overrideKey)
       if (sourceName) return sourceName
       if (isRuleFromOverride(rule)) return undefined
@@ -459,6 +474,16 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   }, [rules, editing, data])
 
   const deferredFilter = useDeferredValue(filter)
+  const geoQuery = useMemo(
+    () => ({
+      search: deferredFilter,
+      filters: notionRuleFilters,
+      sortBy: ruleSortBy,
+      direction: ruleSortDirection
+    }),
+    [deferredFilter, notionRuleFilters, ruleSortBy, ruleSortDirection]
+  )
+  const geo = useGeoRows(geoSource, allRules, geoQuery)
 
   const findPrimaryCustomRulesFile = useCallback(
     () =>
@@ -471,53 +496,85 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     [overrideItems]
   )
 
+  const prependCustomRuleWithRollback = async (
+    ruleStr: string,
+    replaceExisting = false
+  ): Promise<() => Promise<void>> => {
+    const existing = findPrimaryCustomRulesFile()
+    if (existing) {
+      let previousRaw: string | null = null
+      let doc: Record<string, unknown> = {}
+      try {
+        previousRaw = await getOverride(existing.id, 'yaml')
+        const parsed = parse(previousRaw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          doc = parsed as Record<string, unknown>
+        }
+      } catch {
+        // start fresh if unparseable
+      }
+      const previousGlobal = existing.global
+      const currentList = Array.isArray(doc['+rules'])
+        ? (doc['+rules'] as unknown[]).filter((x): x is string => typeof x === 'string')
+        : []
+      const shouldWrite = replaceExisting || !currentList.includes(ruleStr)
+      if (shouldWrite) {
+        doc['+rules'] = replaceExisting
+          ? [ruleStr, ...currentList.filter((r) => r !== ruleStr)]
+          : [ruleStr, ...currentList]
+        await setOverride(existing.id, 'yaml', stringify(doc))
+      }
+      if (!previousGlobal) {
+        await updateOverrideItem({ ...existing, global: true })
+      }
+      return async () => {
+        if (shouldWrite && previousRaw !== null) {
+          await setOverride(existing.id, 'yaml', previousRaw)
+        }
+        if (!previousGlobal) {
+          await updateOverrideItem({ ...existing, global: previousGlobal })
+        }
+      }
+    }
+
+    const newId = Date.now().toString(16)
+    await addOverrideItem({
+      id: newId,
+      name: 'Custom Rules',
+      type: 'local',
+      ext: 'yaml',
+      global: true,
+      file: stringify({ '+rules': [ruleStr] })
+    })
+    return async () => {
+      await removeOverrideItem(newId)
+    }
+  }
+
   const handleAddQuickRule = async (): Promise<void> => {
     const payload = quickRulePayload.trim()
-    if (quickRuleType !== 'MATCH' && !payload) return
+    const normalizedType = normalizeRuleType(quickRuleType) || 'DOMAIN-SUFFIX'
+    if (normalizedType !== 'MATCH' && !payload) return
     const ruleStr =
-      quickRuleType === 'MATCH'
+      normalizedType === 'MATCH'
         ? `MATCH,${quickRuleTarget}`
-        : `${quickRuleType},${payload},${quickRuleTarget}`
+        : `${normalizedType},${payload},${quickRuleTarget}`
     setSavingQuickRule(true)
+    let rollback: (() => Promise<void>) | null = null
     try {
-      const existing = findPrimaryCustomRulesFile()
-      if (existing) {
-        let doc: Record<string, unknown> = {}
-        try {
-          const raw = await getOverride(existing.id, 'yaml')
-          const parsed = parse(raw)
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            doc = parsed as Record<string, unknown>
-          }
-        } catch {
-          // start fresh if unparseable
-        }
-        const currentList = Array.isArray(doc['+rules'])
-          ? (doc['+rules'] as unknown[]).filter((x): x is string => typeof x === 'string')
-          : []
-        if (!currentList.includes(ruleStr)) {
-          doc['+rules'] = [ruleStr, ...currentList]
-          await setOverride(existing.id, 'yaml', stringify(doc))
-        }
-        if (!existing.global) {
-          await updateOverrideItem({ ...existing, global: true })
-        }
-      } else {
-        await addOverrideItem({
-          name: 'Custom Rules',
-          type: 'local',
-          ext: 'yaml',
-          global: true,
-          file: stringify({ '+rules': [ruleStr] })
-        })
-      }
+      rollback = await prependCustomRuleWithRollback(ruleStr)
       await mihomoHotReloadConfig()
+      setOverrideRevision((r) => r + 1)
       await mutateOverrideConfig()
       mutate()
       setQuickRulePayload('')
       setShowQuickRule(false)
       toast.success(t('rules.toast.overrideAdded', 'Override rule added'))
     } catch (e) {
+      if (rollback) {
+        await rollback().catch(() => {})
+        mutateOverrideConfig()
+      }
       toast.error(String(e))
     } finally {
       setSavingQuickRule(false)
@@ -534,9 +591,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [savingEditRule, setSavingEditRule] = useState(false)
 
   const openEditModal = useCallback((rule: IMihomoRulesDetail, isOverride: boolean) => {
+    const normalizedType = normalizeRuleType(rule.type) || 'DOMAIN-SUFFIX'
     setRuleToEdit({ rule, isOverride })
-    setEditRuleType(rule.type)
-    setEditRulePayload(rule.type === 'MATCH' ? '' : rule.payload || '')
+    setEditRuleType(normalizedType)
+    setEditRulePayload(normalizedType === 'MATCH' ? '' : rule.payload || '')
     setEditRuleTarget(rule.proxy || 'DIRECT')
   }, [])
 
@@ -553,8 +611,9 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       'PROCESS-NAME',
       'MATCH'
     ]
-    if (ruleToEdit && !list.includes(ruleToEdit.rule.type)) {
-      list.unshift(ruleToEdit.rule.type)
+    const normalizedType = ruleToEdit ? normalizeRuleType(ruleToEdit.rule.type) : ''
+    if (normalizedType && !list.includes(normalizedType)) {
+      list.unshift(normalizedType)
     }
     return list
   }, [ruleToEdit])
@@ -562,19 +621,25 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const handleSaveEditedRule = async (): Promise<void> => {
     if (!ruleToEdit) return
     const payload = editRulePayload.trim()
-    if (editRuleType !== 'MATCH' && !payload) {
+    const normalizedType = normalizeRuleType(editRuleType) || 'DOMAIN-SUFFIX'
+    if (normalizedType !== 'MATCH' && !payload) {
       toast.error(t('rules.toast.payloadRequired', 'Payload cannot be empty'))
       return
     }
     const newRuleStr =
-      editRuleType === 'MATCH'
+      normalizedType === 'MATCH'
         ? `MATCH,${editRuleTarget}`
-        : `${editRuleType},${payload},${editRuleTarget}`
+        : `${normalizedType},${payload},${editRuleTarget}`
 
     setSavingEditRule(true)
+    let rollback: (() => Promise<void>) | null = null
     try {
-      const existing = findPrimaryCustomRulesFile()
+      let successMessage = t(
+        'rules.toast.overrideCreated',
+        'Created override rule to shadow source rule'
+      )
       if (ruleToEdit.isOverride) {
+        successMessage = t('rules.toast.overrideUpdated', 'Updated override rule')
         let updated = false
         const activeYamlOverrides = overrideItems.filter(
           (item) => item.global && isCustomRulesFile(item)
@@ -595,6 +660,9 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                 rulesList[matchIdx] = newRuleStr
                 doc['+rules'] = rulesList
                 await setOverride(item.id, 'yaml', stringify(doc))
+                rollback = async () => {
+                  await setOverride(item.id, 'yaml', raw)
+                }
                 updated = true
                 break
               }
@@ -604,62 +672,23 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           }
         }
         if (!updated) {
-          if (existing) {
-            const raw = await getOverride(existing.id, 'yaml')
-            const doc = (parse(raw) as Record<string, unknown>) || {}
-            const currentList = Array.isArray(doc['+rules']) ? (doc['+rules'] as string[]) : []
-            doc['+rules'] = [newRuleStr, ...currentList.filter((r) => r !== newRuleStr)]
-            await setOverride(existing.id, 'yaml', stringify(doc))
-          } else {
-            await addOverrideItem({
-              name: 'Custom Rules',
-              type: 'local',
-              ext: 'yaml',
-              global: true,
-              file: stringify({ '+rules': [newRuleStr] })
-            })
-          }
+          rollback = await prependCustomRuleWithRollback(newRuleStr, true)
         }
-        toast.success(t('rules.toast.overrideUpdated', 'Updated override rule'))
       } else {
-        if (existing) {
-          let doc: Record<string, unknown> = {}
-          try {
-            const raw = await getOverride(existing.id, 'yaml')
-            const parsed = parse(raw)
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-              doc = parsed as Record<string, unknown>
-            }
-          } catch {
-            // ignore
-          }
-          const currentList = Array.isArray(doc['+rules'])
-            ? (doc['+rules'] as unknown[]).filter((x): x is string => typeof x === 'string')
-            : []
-          doc['+rules'] = [newRuleStr, ...currentList.filter((r) => r !== newRuleStr)]
-          await setOverride(existing.id, 'yaml', stringify(doc))
-          if (!existing.global) {
-            await updateOverrideItem({ ...existing, global: true })
-          }
-        } else {
-          await addOverrideItem({
-            name: 'Custom Rules',
-            type: 'local',
-            ext: 'yaml',
-            global: true,
-            file: stringify({ '+rules': [newRuleStr] })
-          })
-        }
-        toast.success(
-          t('rules.toast.overrideCreated', 'Created override rule to shadow source rule')
-        )
+        rollback = await prependCustomRuleWithRollback(newRuleStr, true)
       }
 
       await mihomoHotReloadConfig()
+      setOverrideRevision((r) => r + 1)
       await mutateOverrideConfig()
       mutate()
+      toast.success(successMessage)
       setRuleToEdit(null)
     } catch (e) {
+      if (rollback) {
+        await rollback().catch(() => {})
+        mutateOverrideConfig()
+      }
       toast.error(String(e))
     } finally {
       setSavingEditRule(false)
@@ -674,27 +703,35 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       try {
         const raw = await getOverride(item.id, 'yaml')
         const doc = parse(raw) as Record<string, unknown> | null
-        if (doc && typeof doc === 'object' && Array.isArray(doc['+rules'])) {
-          const rulesList = (doc['+rules'] as unknown[]).filter(
-            (x): x is string => typeof x === 'string'
-          )
+        if (!doc || typeof doc !== 'object') continue
+        let changed = false
+        let remainingTotal = 0
+        for (const field of ['+rules', 'rules', 'prepend-rules', 'append-rules']) {
+          const rawList = doc[field]
+          if (!Array.isArray(rawList)) continue
+          const rulesList = rawList.filter((x): x is string => typeof x === 'string')
           const filtered = rulesList.filter((entry) => !sameRule(parseLocalRule(entry), rule))
           if (filtered.length !== rulesList.length) {
-            if (filtered.length === 0 && item.name.startsWith('Route: ')) {
-              await removeOverrideItem(item.id)
-            } else {
-              doc['+rules'] = filtered
-              await setOverride(item.id, 'yaml', stringify(doc))
-            }
-            await mihomoHotReloadConfig()
-            await mutateOverrideConfig()
-            mutate()
-            toast.success(t('rules.toast.overrideDeleted', 'Deleted override rule'))
-            if (ruleToEdit?.rule.payload === rule.payload) {
-              setRuleToEdit(null)
-            }
-            return
+            doc[field] = filtered
+            changed = true
           }
+          remainingTotal += filtered.length
+        }
+        if (changed) {
+          if (remainingTotal === 0 && item.name.startsWith('Route: ')) {
+            await removeOverrideItem(item.id)
+          } else {
+            await setOverride(item.id, 'yaml', stringify(doc))
+          }
+          await mihomoHotReloadConfig()
+          setOverrideRevision((r) => r + 1)
+          await mutateOverrideConfig()
+          mutate()
+          toast.success(t('rules.toast.overrideDeleted', 'Deleted override rule'))
+          if (ruleToEdit?.rule.payload === rule.payload) {
+            setRuleToEdit(null)
+          }
+          return
         }
       } catch {
         // ignore
@@ -703,6 +740,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   }
 
   const baseFilteredRules = useMemo<IMihomoRulesDetail[]>(() => {
+    if (geoSource) return geo.page?.rows ?? []
     let result = editing ? allRules : withoutCustomOccurrences(allRules, customRuleEntries)
 
     if (originFilter.startsWith('geo:')) {
@@ -722,9 +760,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       result = label
         ? result.filter(
             (rule) =>
-              overrideRuleSourceMap.get(
-                `${rule.type}|${rule.payload}|${rule.proxy}`.toLowerCase()
-              ) === label
+              overrideRuleSourceMap.get(ruleMatchKey(rule.type, rule.payload, rule.proxy)) === label
           )
         : []
     }
@@ -740,6 +776,8 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     }
     return result
   }, [
+    geoSource,
+    geo.page,
     allRules,
     customRuleEntries,
     editing,
@@ -795,8 +833,8 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   )
 
   const filteredRules = useMemo(
-    () => filterByNotionRules(baseFilteredRules),
-    [filterByNotionRules, baseFilteredRules]
+    () => (geoSource ? baseFilteredRules : filterByNotionRules(baseFilteredRules)),
+    [filterByNotionRules, baseFilteredRules, geoSource]
   )
 
   const baseOverrideRules = useMemo<IMihomoRulesDetail[]>(() => {
@@ -819,10 +857,15 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       originFilter === 'all' ? [...baseOverrideRules, ...baseFilteredRules] : baseFilteredRules,
     [originFilter, baseOverrideRules, baseFilteredRules]
   )
-  const filterChoices = useMemo(() => getRuleFilterChoices(filterDataset), [filterDataset])
+  const filterChoices = useMemo(
+    () => geo.page?.choices ?? getRuleFilterChoices(filterDataset),
+    [geo.page, filterDataset]
+  )
   const filterCounts = useMemo(
-    () => getRuleFilterCounts(filterDataset, activeTypeForCounts, activeTargetForCounts),
-    [filterDataset, activeTypeForCounts, activeTargetForCounts]
+    () =>
+      geo.page?.counts ??
+      getRuleFilterCounts(filterDataset, activeTypeForCounts, activeTargetForCounts),
+    [geo.page, filterDataset, activeTypeForCounts, activeTargetForCounts]
   )
 
   type UnifiedListEntry = {
@@ -846,8 +889,8 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       ...customEntries,
       ...filteredRules.map((rule, listIndex) => ({ kind: 'rule' as const, rule, listIndex }))
     ]
-    return sortRuleEntriesForDisplay(entries, ruleSortBy, ruleSortDirection)
-  }, [filteredRules, overrideRules, originFilter, ruleSortBy, ruleSortDirection])
+    return geoSource ? entries : sortRuleEntriesForDisplay(entries, ruleSortBy, ruleSortDirection)
+  }, [filteredRules, overrideRules, originFilter, ruleSortBy, ruleSortDirection, geoSource])
 
   const groupedRuleSections = useMemo(() => {
     if (ruleGroupBy === 'none') return null
@@ -858,9 +901,13 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     for (const entry of unifiedListItems) {
       let label: string
       if (ruleGroupBy === 'route') {
-        label = cleanNodeName(entry.rule.proxy) || entry.rule.proxy || 'DIRECT'
+        label = entry.rule.proxy
+          ? cleanNodeName(entry.rule.proxy) || entry.rule.proxy
+          : 'Unassigned'
       } else if (ruleGroupBy === 'type') {
         label = entry.rule.type || 'Other'
+      } else if (geo.label) {
+        label = geo.label
       } else {
         const origin = getRuleOrigin(entry.rule.type, Boolean(entry.forceOverride))
         if (origin === 'override') label = t('rules.origin.override', 'Override')
@@ -885,7 +932,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       acc += count
     }
     return { groupsList, groupCounts, groupOffsets }
-  }, [ruleGroupBy, unifiedListItems, collapsedRuleGroups, getRuleOriginLabel, t])
+  }, [ruleGroupBy, unifiedListItems, collapsedRuleGroups, getRuleOriginLabel, t, geo.label])
 
   const toggleRuleGroup = useCallback((key: string) => {
     setCollapsedRuleGroups((prev) => {
@@ -1453,6 +1500,21 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     grouped = false
   ): React.JSX.Element => {
     const overrideRow = Boolean(entry.forceOverride)
+    if (geoSource) {
+      const row = entry.rule as GeoRow
+      const open = () => setGeoSelection(row)
+      return (
+        <RuleItem
+          {...row}
+          striped={striped}
+          grouped={grouped}
+          originLabel={geo.label}
+          database={{ label: row.networkLabel, via: row.via, hits: row.hits }}
+          onInspect={open}
+          onEdit={open}
+        />
+      )
+    }
     return (
       <RuleItem
         index={entry.rule.index ?? entry.listIndex}
@@ -1478,8 +1540,28 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     )
   }
 
+  const pageStart = geo.page?.start ?? 0
+  const pageTotal = geo.page?.total ?? 0
   const bodyContent = (
     <div className="flex flex-1 min-h-0 flex-col w-full">
+      {geoSelection && geo.label && (
+        <GeoRouteDialog
+          row={geoSelection}
+          source={geo.label}
+          active={geo.active}
+          mode={geo.mode}
+          enabled={routingRulesEnabled && rules !== undefined && overrideConfig !== undefined}
+          rules={allRules}
+          overrides={customRuleEntries}
+          targets={renderTargetSelectOptions}
+          onClose={() => setGeoSelection(undefined)}
+          onChange={() => {
+            setOverrideRevision((r) => r + 1)
+            mutateOverrideConfig()
+            mutate()
+          }}
+        />
+      )}
       {importItem && (
         <EditInfoModal
           item={importItem as IProfileItem}
@@ -1500,7 +1582,11 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         <OverrideEditFileModal
           id={editingOverrideFile.id}
           language={editingOverrideFile.ext === 'yaml' ? 'yaml' : 'javascript'}
-          onClose={() => setEditingOverrideFile(null)}
+          onClose={() => {
+            setEditingOverrideFile(null)
+            setOverrideRevision((r) => r + 1)
+            mutate()
+          }}
         />
       )}
       {deleteConfirmSource && (
@@ -1992,11 +2078,20 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       ) : (
         <div
           data-review-target="routing-list"
+          data-geo-source={geoSource}
+          aria-busy={geoSource && geo.loading}
           className={`@container flex flex-1 min-h-0 flex-col border-t border-divider transition-opacity ${
             routingRulesEnabled ? '' : 'opacity-50'
           }`}
         >
-          {rules === undefined ? (
+          {geoSource && geo.error ? (
+            <div className="page-gutter py-10 text-center space-y-1.5">
+              <p className="empty-state-title">Cannot read the local {geo.label} database.</p>
+              <Button size="sm" variant="flat" onPress={geo.retry}>
+                Retry
+              </Button>
+            </div>
+          ) : rules === undefined || (geoSource && geo.loading && !geo.page) ? (
             <div
               className="flex-1 min-h-0 overflow-hidden"
               role="status"
@@ -2108,7 +2203,9 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                   />
                 ) : (
                   <Virtuoso
-                    key="flat"
+                    key={
+                      geoSource ? geoSource + '-' + geo.page?.start + '-' + deferredFilter : 'flat'
+                    }
                     className="h-full"
                     data={unifiedListItems}
                     defaultItemHeight={30}
@@ -2119,28 +2216,82 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
               <footer className="shrink-0 h-6 px-2.5 border-t border-divider bg-content1/50 flex items-center justify-between gap-2 text-2xs font-mono tabular-nums text-default-500">
                 <span className="truncate">
                   {groupedRuleSections ? `${groupedRuleSections.groupsList.length} groups · ` : ''}
-                  {unifiedListItems.length.toLocaleString()} rules
-                  {overrideRules.length > 0 ? ` · ${overrideRules.length} overrides` : ''}
+                  {geo.page
+                    ? geo.page.total.toLocaleString() +
+                      (geo.page.total === 1 ? ' entry' : ' entries')
+                    : unifiedListItems.length.toLocaleString() + ' rules'}
+                  {!geoSource && overrideRules.length > 0
+                    ? ` · ${overrideRules.length} overrides`
+                    : ''}
+                  {geoSource && geo.loading && (
+                    <InlineSpinner className="inline-block ml-2 size-3" />
+                  )}
                 </span>
-                <span className="shrink-0">
-                  {ruleGroupBy !== 'none'
-                    ? `Grouped: ${
-                        { none: 'None', route: 'Route', type: 'Type', origin: 'Origin' }[
-                          ruleGroupBy
-                        ]
-                      }`
-                    : ruleSortBy === 'current'
-                      ? 'Match order'
-                      : `Sorted: ${
-                          {
-                            current: 'Match order',
-                            payload: 'Rule',
-                            type: 'Type',
-                            proxy: 'Route',
-                            origin: 'Origin'
-                          }[ruleSortBy]
-                        } (${ruleSortDirection === 'asc' ? 'A→Z' : 'Z→A'})`}
-                </span>
+                {geo.page ? (
+                  <div className="flex shrink-0 gap-2 items-center">
+                    {geo.page.total > geoPageSize && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Previous rules"
+                          className="px-1 hover:text-primary disabled:opacity-40"
+                          disabled={geo.loading || geo.page.start === 0}
+                          onClick={() => geo.changePage(pageStart - geoPageSize)}
+                        >
+                          ←
+                        </button>
+                        <select
+                          aria-label="Rule range"
+                          className="bg-background text-2xs"
+                          value={geo.page.start}
+                          onChange={(e) => geo.changePage(Number(e.target.value))}
+                        >
+                          {Array.from(
+                            { length: Math.ceil(geo.page.total / geoPageSize) },
+                            (_, p) => (
+                              <option key={p} value={p * geoPageSize}>
+                                {(p * geoPageSize + 1).toLocaleString()}–
+                                {Math.min((p + 1) * geoPageSize, pageTotal).toLocaleString()}
+                              </option>
+                            )
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          aria-label="Next rules"
+                          className="px-1 hover:text-primary disabled:opacity-40"
+                          disabled={geo.loading || geo.page.start + geoPageSize >= geo.page.total}
+                          onClick={() => geo.changePage(pageStart + geoPageSize)}
+                        >
+                          →
+                        </button>
+                      </>
+                    )}
+                    <span className="hidden @[540px]:inline">
+                      {geo.active || !geo.mode ? 'Local database' : 'Inactive for GEOIP'}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="shrink-0">
+                    {ruleGroupBy !== 'none'
+                      ? `Grouped: ${
+                          { none: 'None', route: 'Route', type: 'Type', origin: 'Origin' }[
+                            ruleGroupBy
+                          ]
+                        }`
+                      : ruleSortBy === 'current'
+                        ? 'Match order'
+                        : `Sorted: ${
+                            {
+                              current: 'Match order',
+                              payload: 'Rule',
+                              type: 'Type',
+                              proxy: 'Route',
+                              origin: 'Origin'
+                            }[ruleSortBy]
+                          } (${ruleSortDirection === 'asc' ? 'A→Z' : 'Z→A'})`}
+                  </span>
+                )}
               </footer>
             </>
           )}

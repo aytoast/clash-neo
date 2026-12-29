@@ -1,6 +1,6 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button } from '@heroui/react'
+import { Button } from '@renderer/components/ui/button'
 import BasePage from '@renderer/components/base/base-page'
 import { IoLogoGithub } from 'react-icons/io5'
 import WebdavConfig from '@renderer/components/settings/webdav-config'
@@ -10,6 +10,7 @@ import Actions from '@renderer/components/settings/actions'
 import ShortcutConfig from '@renderer/components/settings/shortcut-config'
 import LocalBackupConfig from '@renderer/components/settings/local-backup-config'
 import { useTranslation } from 'react-i18next'
+import { NEO_GITHUB_URL } from '../../../shared/neo-release'
 
 interface SettingsProps {
   embedded?: boolean
@@ -26,13 +27,13 @@ const Settings: React.FC<SettingsProps> = ({
   const toolbarHeader = (
     <div className="flex items-center gap-1 app-nodrag">
       <Button
-        isIconOnly
         size="sm"
-        variant="light"
-        className="app-nodrag"
+        variant="ghost"
+        className="app-nodrag h-8 w-8 p-0"
         title={t('settings.links.github')}
-        onPress={() => {
-          window.open('https://github.com/clash-neo/clash-neo')
+        aria-label={t('settings.links.github')}
+        onClick={() => {
+          window.open(NEO_GITHUB_URL)
         }}
       >
         <IoLogoGithub className="text-base" />

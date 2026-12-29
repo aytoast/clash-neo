@@ -41,7 +41,6 @@ const MOBILE_TABS: ReadonlyArray<{
   id: MobileTabId
   label: string
   route: string
-  tourTarget?: string
   icon: React.ComponentType<{ className?: string }>
   matches: (pathname: string) => boolean
 }> = [
@@ -289,6 +288,7 @@ const MobileShell: React.FC<MobileShellProps> = ({ children }) => {
           return (
             <button
               key={tab.id}
+              data-tour-route={tab.route}
               type="button"
               disabled={disabled}
               aria-disabled={disabled ? true : undefined}

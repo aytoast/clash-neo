@@ -9,7 +9,10 @@ const legacyExternal = ['sysproxy-rs', 'electron', 'utf-8-validate', 'bufferutil
 
 export default defineConfig({
   main: {
-    define: { __LEGACY_BUILD__: JSON.stringify(isLegacyBuild) },
+    define: {
+      __LEGACY_BUILD__: JSON.stringify(isLegacyBuild),
+      __NEO_BUILD_TIMESTAMP__: JSON.stringify(Date.now())
+    },
     plugins: isLegacyBuild ? [] : [externalizeDepsPlugin()],
     build: isLegacyBuild
       ? { rollupOptions: { external: legacyExternal, output: { format: 'cjs' } } }

@@ -22,6 +22,7 @@ import {
   LuLayers,
   LuTerminal
 } from 'react-icons/lu'
+import { NEO_GITHUB_URL, NEO_REPOSITORY } from '../../../shared/neo-release'
 import DnsPage from './dns'
 import MihomoPage from './mihomo'
 import SnifferPage from './sniffer'
@@ -406,11 +407,11 @@ const SettingsHub: React.FC = () => {
               <SettingItem title="GitHub Repository">
                 <button
                   type="button"
-                  onClick={() => window.open('https://github.com/clash-neo/clash-neo')}
+                  onClick={() => window.open(NEO_GITHUB_URL)}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
                 >
                   <IoLogoGithub className="size-3.5" />
-                  <span>clash-neo/clash-neo</span>
+                  <span>{NEO_REPOSITORY}</span>
                 </button>
               </SettingItem>
             </SettingCard>

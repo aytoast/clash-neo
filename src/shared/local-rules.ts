@@ -38,6 +38,19 @@ export const LOCAL_RULE_TYPES = [
   'MATCH'
 ]
 
+const CANONICAL_RULE_TYPES = new Map<string, string>(
+  LOCAL_RULE_TYPES.map((type) => [type.replace(/[-_]/g, '').toUpperCase(), type])
+)
+
+/** Normalize runtime Mihomo rule types (e.g. `DomainSuffix`) to canonical YAML rule types (`DOMAIN-SUFFIX`). */
+export function normalizeRuleType(type: string): string {
+  const trimmed = type.trim()
+  if (!trimmed) return ''
+  return (
+    CANONICAL_RULE_TYPES.get(trimmed.replace(/[-_]/g, '').toUpperCase()) ?? trimmed.toUpperCase()
+  )
+}
+
 // Split only top-level commas: logical rules contain nested expressions.
 export function ruleParts(rule: string): string[] {
   let depth = 0

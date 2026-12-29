@@ -1,3 +1,7 @@
+﻿# The Tauri client owns the default "Clash Neo" directory.
+# Preserve PRODUCT_FILENAME so Electron updates still find "Clash Neo.exe".
+!define /redef APP_FILENAME "Clash Neo Electron"
+
 !ifdef BUILD_UNINSTALLER
   !include "LogicLib.nsh"
   !include "nsDialogs.nsh"

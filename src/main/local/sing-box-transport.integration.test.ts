@@ -133,7 +133,7 @@ suite('converted transports with an isolated Mihomo core', () => {
       await writeFile(
         file,
         stringify({
-          'mixed-port': proxyPort,
+          port: proxyPort,
           'allow-lan': false,
           'bind-address': '127.0.0.1',
           'external-controller': `127.0.0.1:${controllerPort}`,
@@ -155,7 +155,7 @@ suite('converted transports with an isolated Mihomo core', () => {
         let ready = false
         for (let i = 0; i < 100 && child.exitCode === null; i++) {
           try {
-            const response = await fetch(`http://127.0.0.1:${controllerPort}/version`, {
+            const response = await fetch(`http://127.0.0.1:${controllerPort}/proxies/example`, {
               headers: { Authorization: `Bearer ${secret}` },
               signal: AbortSignal.timeout(500)
             })
@@ -177,7 +177,9 @@ suite('converted transports with an isolated Mihomo core', () => {
                 {
                   host: '127.0.0.1',
                   port: proxyPort,
-                  path: 'http://',
+                  path: 'http://target.invalid/',
+                  // The 407 readiness probe must not supply a socket to the real request.
+                  agent: false,
                   signal: AbortSignal.timeout(500)
                 },
                 (response) => {
@@ -201,19 +203,21 @@ suite('converted transports with an isolated Mihomo core', () => {
         const request = http.request({
           host: '127.0.0.1',
           port: proxyPort,
+          agent: false,
           method: 'GET',
           path: 'http://target.invalid/',
-          headers: { 'Proxy-Authorization': authorization }
+          headers: { Host: 'target.invalid', 'Proxy-Authorization': authorization }
         })
-        request.on('error', () => {})
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const failure = new Promise<never>((_, reject) => {
+          request.once('error', reject)
+          timer = setTimeout(() => reject(new Error('Transport request not received')), 10000)
+        })
         request.end()
-        const observation = await Promise.race([
-          requestSeen,
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Transport request not received')), 10000)
-          )
-        ])
-        request.destroy()
+        const observation = await Promise.race([requestSeen, failure]).finally(() => {
+          clearTimeout(timer)
+          request.destroy()
+        })
         if (kind === 'ws-default')
           expect(observation).toMatchObject({ path: '/proxy', host: `127.0.0.1:${upstreamPort}` })
         else if (kind !== 'grpc')

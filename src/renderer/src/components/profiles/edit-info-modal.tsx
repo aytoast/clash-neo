@@ -380,7 +380,10 @@ const EditInfoModal: React.FC<Props> = (props) => {
       }
       onClose()
     } catch (e) {
-      toast.error(String(e))
+      toast.detailedError(
+        String(e),
+        t(isImportMode ? 'common.error.addProfileFailed' : 'common.error.updateProfileFailed')
+      )
     } finally {
       if (asSource) mutateProfileConfig()
       setSaving(false)

@@ -25,7 +25,13 @@ interface IpcApi {
   mihomoVersion: () => Promise<IMihomoVersion>
   mihomoCloseConnection: (id: string) => Promise<void>
   mihomoCloseAllConnections: (group?: string) => Promise<void>
+  serviceRepairStatus: () => Promise<
+    import('../../../shared/service-health').RepairStatus | undefined
+  >
+  undoServiceRepair: () => Promise<void>
   mihomoRules: () => Promise<IMihomoRulesInfo>
+  getGeoSiteData: () => Promise<ArrayBuffer | Uint8Array>
+  getGeoNetworkData: (kind: 'geoip' | 'mmdb' | 'asn') => Promise<ArrayBuffer | Uint8Array>
   mihomoRulesDisable: (rules: Record<string, boolean>) => Promise<void>
   mihomoProxies: () => Promise<IMihomoProxies>
   mihomoGroups: (includeHidden?: boolean) => Promise<IMihomoMixedGroup[]>
@@ -270,7 +276,11 @@ export const {
   mihomoVersion,
   mihomoCloseConnection,
   mihomoCloseAllConnections,
+  serviceRepairStatus,
+  undoServiceRepair,
   mihomoRules,
+  getGeoSiteData,
+  getGeoNetworkData,
   mihomoRulesDisable,
   mihomoProxies,
   mihomoGroups,
@@ -278,7 +288,6 @@ export const {
   mihomoRuleProviders,
   mihomoChangeProxy,
   mihomoUnfixedProxy,
-  mihomoUpgradeGeo,
   mihomoUpgrade,
   mihomoUpgradeUI,
   mihomoProxyDelay,
@@ -444,6 +453,11 @@ export const {
 
 // platform 需要重命名导出
 export const getPlatform = ipc.platform
+
+export async function mihomoUpgradeGeo(): Promise<void> {
+  await ipc.mihomoUpgradeGeo()
+  window.dispatchEvent(new Event('geosite-updated'))
+}
 
 // 需要特殊处理的函数
 

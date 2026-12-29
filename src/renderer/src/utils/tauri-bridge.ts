@@ -35,8 +35,11 @@ if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       platform: detectedPlatform
     },
     ipcRenderer: {
-      invoke: (channel: string, ...args: unknown[]): Promise<unknown> =>
-        tauriInvoke('ipc_invoke', { channel, args }),
+      invoke: (channel: string, ...args: unknown[]): Promise<unknown> => {
+        if (channel === 'getGeoSiteData') return tauriInvoke('geo_data', { kind: 'geosite' })
+        if (channel === 'getGeoNetworkData') return tauriInvoke('geo_data', { kind: args[0] })
+        return tauriInvoke('ipc_invoke', { channel, args })
+      },
       send: (channel: string, ...args: unknown[]): void => {
         void tauriInvoke('ipc_send', { channel, args }).catch(() => {})
       },

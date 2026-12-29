@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { calcTraffic } from '@renderer/utils/calc'
 import dayjs from '@renderer/utils/dayjs'
-import { LuChevronDown, LuRotateCcw } from 'react-icons/lu'
+import { LuChevronDown, LuLayers, LuRotateCcw } from 'react-icons/lu'
 import { resolveFlagCode, stripLeadingFlagEmoji } from '../../utils/clean-nodes'
 import { ROUTE_COLORS } from '../../utils/route-colors'
 import {
@@ -10,42 +10,24 @@ import {
   ThroughputBarStrip
 } from '../base/throughput-bars'
 import RoutePill from '../base/route-pill'
-import { formatDurationShort, matchConnectionForFeedItem } from './activity-helpers'
+import type { ServiceMatch } from '../../utils/service-attribution'
+import {
+  formatDurationShort,
+  matchConnectionForFeedItem,
+  type ActivityTimelineItem as TimelineItem,
+  type ActivityTimelineSpan as TimelineSpan
+} from './activity-helpers'
+import { ServiceName } from './service-badge'
 import AppIconBadge from './app-icon-badge'
 
 export type TimelineTimeWindow = '1h' | '24h' | '7d' | '30d'
 
-export interface TimelineSpan {
-  id: string
-  startMs: number
-  endMs: number
-  isActive?: boolean
-  total?: number
-  badge?: string
-  isDirect?: boolean
-}
-
-export interface TimelineItem {
-  id: string
-  title: string
-  subtitle?: string
-  processPath?: string
-  appIcon?: string
-  appLabel?: string
-  appKind?: 'app' | 'system' | 'network'
-  total: number
-  startMs: number
-  endMs: number
-  isActive?: boolean
-  isHistorical?: boolean
-  badge?: string
-  isDirect?: boolean
-  spans?: TimelineSpan[]
-}
+export type { TimelineItem, TimelineSpan }
 
 export interface TimelineGroup {
   key: string
   label: string
+  geoSite?: string
   icon?: string
   iconKind?: 'app' | 'system' | 'network'
   items: TimelineItem[]
@@ -54,6 +36,9 @@ export interface TimelineGroup {
 interface ConnectionTimelineProps {
   connections?: IMihomoConnectionDetail[]
   items?: TimelineItem[]
+  onServiceClick?: (service: ServiceMatch) => void
+  serviceBar?: (visible: TimelineItem[]) => React.ReactNode
+  nextRoutes?: ReadonlyMap<string, string>
   groups?: TimelineGroup[]
   trendData: { timestamp: number; upload: number; download: number }[]
   isLoading?: boolean
@@ -62,7 +47,6 @@ interface ConnectionTimelineProps {
   onChangeTimeWindow?: (window: TimelineTimeWindow) => void
   anchorEnd?: number
   followNow?: boolean
-  onChangeAnchor?: (nextAnchor: number, nextFollowNow: boolean) => void
   getConnectionEndMs?: (conn: IMihomoConnectionDetail) => number | undefined
   onSelectConnection?: (conn: IMihomoConnectionDetail, view?: 'details' | 'logs') => void
   onSelectItem?: (
@@ -488,12 +472,14 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
   connections,
   items,
   groups,
+  onServiceClick,
+  serviceBar,
+  nextRoutes,
   trendData = [],
   isLoading = false,
   windowMs,
   anchorEnd: controlledAnchorEnd,
   followNow: controlledFollowNow,
-  onChangeAnchor,
   getConnectionEndMs,
   onSelectConnection,
   onSelectItem
@@ -503,9 +489,8 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
   const [brushRange, setBrushRange] = useState<[number, number]>([0, 1])
   const [hoverPct, setHoverPct] = useState<number | null>(null)
   const [internalAnchorEnd, setInternalAnchorEnd] = useState(() => Date.now())
-  const [internalFollowNow, setInternalFollowNow] = useState(true)
   const anchorEnd = controlledAnchorEnd ?? internalAnchorEnd
-  const followNow = controlledFollowNow ?? internalFollowNow
+  const followNow = controlledFollowNow ?? true
 
   const overviewRef = useRef<HTMLDivElement>(null)
   const [overviewWidth, setOverviewWidth] = useState(0)
@@ -529,19 +514,16 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
 
   useEffect(() => {
     setInternalAnchorEnd(Date.now())
-    setInternalFollowNow(true)
     setBrushRange([0, 1])
   }, [windowMs])
 
   useEffect(() => {
-    if (!followNow) return
+    if (!followNow || controlledAnchorEnd !== undefined) return
     const timer = setInterval(() => {
-      const now = Date.now()
-      setInternalAnchorEnd(now)
-      onChangeAnchor?.(now, true)
+      setInternalAnchorEnd(Date.now())
     }, 5000)
     return () => clearInterval(timer)
-  }, [followNow, onChangeAnchor])
+  }, [followNow, controlledAnchorEnd])
 
   const nowMs = Date.now()
   const resolvedItems = useMemo((): TimelineItem[] => {
@@ -568,6 +550,10 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
     })
   }, [items, connections, nowMs, getConnectionEndMs])
 
+  const showServices = !!onServiceClick && !serviceBar
+  const showNext =
+    !!serviceBar &&
+    (items?.some((item) => nextRoutes?.has(item.title.toLowerCase().replace(/\.$/, ''))) ?? false)
   const connById = useMemo(() => {
     const map = new Map<string, IMihomoConnectionDetail>()
     connections?.forEach((c) => map.set(c.id, c))
@@ -676,6 +662,7 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
         type: 'group'
         key: string
         label: string
+        geoSite?: string
         icon?: string
         iconKind?: 'app' | 'system' | 'network'
         count: number
@@ -713,6 +700,7 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
           type: 'group',
           key: group.key,
           label: group.label,
+          geoSite: group.geoSite,
           icon: group.icon,
           iconKind: group.iconKind,
           count: filteredMembers.length,
@@ -1060,12 +1048,18 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                     ? ` (+${hoveredConcurrency.startedCount})`
                     : ''}
                 </span>
-                <span className="text-emerald-700 dark:text-emerald-400">
-                  ↓ {calcTraffic(hoveredBucket.downBytes)}
-                </span>
-                <span className="text-sky-700 dark:text-sky-400">
-                  ↑ {calcTraffic(hoveredBucket.upBytes)}
-                </span>
+                {serviceBar ? (
+                  <span>≈ {calcTraffic(hoveredBucket.downBytes + hoveredBucket.upBytes)}</span>
+                ) : (
+                  <>
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      ↓ {calcTraffic(hoveredBucket.downBytes)}
+                    </span>
+                    <span className="text-sky-700 dark:text-sky-400">
+                      ↑ {calcTraffic(hoveredBucket.upBytes)}
+                    </span>
+                  </>
+                )}
               </div>
               <span className="inline-flex shrink-0 items-center gap-1 text-default-400">
                 <span className={ROUTE_COLORS.proxied.textClass}>
@@ -1088,12 +1082,18 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
           ) : (
             <>
               <div className="flex items-center gap-2.5">
-                <span className="text-emerald-700 dark:text-emerald-400">
-                  ↓ {calcTraffic(throughputSummary.totalDown)}
-                </span>
-                <span className="text-sky-700 dark:text-sky-400">
-                  ↑ {calcTraffic(throughputSummary.totalUp)}
-                </span>
+                {serviceBar ? (
+                  <span>Transferred {calcTraffic(totalTransferBytes)}</span>
+                ) : (
+                  <>
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      ↓ {calcTraffic(throughputSummary.totalDown)}
+                    </span>
+                    <span className="text-sky-700 dark:text-sky-400">
+                      ↑ {calcTraffic(throughputSummary.totalUp)}
+                    </span>
+                  </>
+                )}
               </div>
               <span className="shrink-0 text-default-500">
                 {concurrencySummary.peakActive > 0
@@ -1105,14 +1105,31 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
         </div>
       </div>
 
-      {/* 3. Unified Network Table (matching Proxies group & node rhythm) */}
-      <div className="@container flex flex-1 min-h-0 flex-col overflow-hidden">
+      {/* 3. Unified Network Table */}
+      <div
+        data-activity-list=""
+        className="@container flex flex-1 min-h-0 flex-col overflow-hidden"
+      >
+        {serviceBar?.(visibleRows.flatMap((row) => (row.type === 'item' ? [row.item] : [])))}
         {/* Table Header */}
         <div className="relative h-7 shrink-0 flex items-center gap-2 px-2.5 border-b border-divider/60 bg-content1/50 text-2xs font-medium text-default-500">
-          <div className="flex-1 min-w-0 truncate">Name</div>
-          <div className="w-[96px] @[520px]:w-[120px] shrink-0 truncate">Route</div>
-          <div className="hidden @[680px]:block w-[116px] shrink-0 truncate">App</div>
-          <div className="w-[72px] @[520px]:w-[80px] shrink-0 text-right whitespace-nowrap">
+          {showServices && (
+            <div className="hidden @[580px]:block w-[132px] @[830px]:w-[154px] shrink-0">
+              Service
+            </div>
+          )}
+          <div className="flex-1 min-w-0 truncate">
+            {showServices && <span className="@[580px]:hidden">Service · </span>}
+            {onServiceClick ? 'Domain' : 'Name'}
+          </div>
+          <div className="w-[86px] @[520px]:w-[120px] shrink-0 truncate">
+            {showNext ? 'Observed' : 'Route'}
+          </div>
+          {showNext && (
+            <div className="w-[74px] @[520px]:w-[104px] shrink-0 truncate">Next route</div>
+          )}
+          <div className="hidden @[760px]:block w-[116px] shrink-0 truncate">App</div>
+          <div className="w-[64px] @[520px]:w-[80px] shrink-0 text-right whitespace-nowrap">
             Size
           </div>
           <div className="hidden @[520px]:block w-[48px] shrink-0 text-right whitespace-nowrap">
@@ -1167,6 +1184,7 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                     <button
                       key={`grp-${row.key}`}
                       type="button"
+                      data-activity-geosite={row.geoSite}
                       aria-expanded={!row.collapsed}
                       onClick={() => toggleGroup(row.key)}
                       style={{ height: ROW_HEIGHT }}
@@ -1190,9 +1208,15 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                           </>
                         ) : (
                           (() => {
-                            const rowFlagCode = resolveFlagCode(row.label)
+                            const rowFlagCode = row.geoSite ? null : resolveFlagCode(row.label)
                             return (
                               <>
+                                {row.geoSite && (
+                                  <LuLayers
+                                    aria-hidden="true"
+                                    className="size-3.5 shrink-0 text-default-500"
+                                  />
+                                )}
                                 {rowFlagCode && (
                                   <span
                                     className={`fi fi-${rowFlagCode} rounded-xs text-2xs shrink-0`}
@@ -1237,21 +1261,18 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                   Math.max(0, (item.isActive ? nowMs : item.endMs) - item.startMs)
                 )
                 const isSelected = selectedRowId === item.id
+                const service = item.service
+                const nextRoute = nextRoutes?.get(item.title.toLowerCase().replace(/\.$/, ''))
+                const hostTitle = item.title + ' · ' + (item.appLabel || item.subtitle || 'System')
 
                 return (
                   <div
                     key={`row-${row.groupKey ?? 'root'}-${item.id}`}
-                    role="button"
-                    tabIndex={0}
-                    style={{ height: ROW_HEIGHT }}
+                    role="group"
+                    data-activity-host={item.title}
+                    data-activity-process={item.subtitle}
                     onClick={() => handleRowClick(item, undefined, 'details')}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        handleRowClick(item, undefined, 'details')
-                      }
-                    }}
-                    className={`w-full px-2.5 flex items-center gap-2 text-left cursor-pointer border-b border-divider/35 transition-[color,background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                    className={`w-full min-h-9 py-1 px-2.5 flex items-center gap-2 text-left cursor-pointer border-b border-divider/35 transition-[color,background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
                       isSelected
                         ? 'bg-primary/[0.10]'
                         : stripeOdd
@@ -1259,44 +1280,95 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                           : 'bg-background hover:bg-content2/60'
                     }`}
                   >
-                    {/* Name Column */}
-                    <div
-                      title={`${item.title}${item.appLabel || item.subtitle ? ` · ${item.appLabel || item.subtitle}` : ''}`}
-                      className={`flex-1 min-w-0 flex items-center gap-1.5 overflow-hidden ${
-                        row.grouped ? 'pl-3' : ''
-                      }`}
-                    >
-                      <span className="inline-flex shrink-0 @[680px]:hidden">
-                        <AppIconBadge
-                          icon={item.appIcon}
-                          label={item.appLabel || item.subtitle || 'System'}
-                          kind={item.appKind || (!item.subtitle ? 'system' : 'app')}
-                          size="xs"
-                        />
-                      </span>
-                      <span
-                        className={`truncate text-xs tracking-tight ${
-                          item.isActive === false
-                            ? 'text-default-500'
-                            : 'font-medium text-foreground'
-                        }`}
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 @[580px]:flex-row @[580px]:items-center @[580px]:gap-2">
+                      {showServices && (
+                        <div className="flex min-w-0 items-center @[580px]:w-[132px] @[830px]:w-[154px] @[580px]:shrink-0">
+                          {service ? (
+                            <button
+                              type="button"
+                              data-activity-service={service.id}
+                              aria-label={'View all ' + service.name + ' activity'}
+                              title={
+                                service.name +
+                                ' · ' +
+                                service.evidence +
+                                (service.routable ? '' : ' · Excluded from routing')
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onServiceClick?.(service)
+                              }}
+                              className="group/label inline-flex max-w-full items-center gap-1.5 rounded-md min-h-6 pl-0.5 pr-1.5 text-xs font-medium hover:bg-primary/[0.07] hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+                            >
+                              <ServiceName service={service} />
+                              <LuChevronDown
+                                aria-hidden
+                                className="size-3 shrink-0 -rotate-90 text-default-400 group-hover/label:text-primary"
+                              />
+                            </button>
+                          ) : (
+                            <span className="text-default-400 pl-1" title="Service unknown">
+                              —
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        title={hostTitle}
+                        data-activity-details={item.title}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleRowClick(item, undefined, 'details')
+                        }}
+                        className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${row.grouped ? 'pl-3' : ''}`}
                       >
-                        {item.title}
-                      </span>
+                        <span className="inline-flex shrink-0 @[760px]:hidden">
+                          <AppIconBadge
+                            icon={item.appIcon}
+                            label={item.appLabel || item.subtitle || 'System'}
+                            kind={item.appKind || (!item.subtitle ? 'system' : 'app')}
+                            size="xs"
+                          />
+                        </span>
+                        <span
+                          className={`truncate text-xs tracking-tight ${item.isActive === false ? 'text-default-500' : 'text-foreground'}`}
+                        >
+                          {item.title}
+                        </span>
+                        {serviceBar && service && !service.routable && (
+                          <span
+                            title={service.evidence}
+                            className="hidden @[540px]:inline shrink-0 text-[10px] text-default-500"
+                          >
+                            View only
+                          </span>
+                        )}
+                      </button>
                     </div>
-
-                    {/* Route Column */}
                     <div
                       title={item.badge || 'DIRECT'}
-                      className="w-[96px] @[520px]:w-[120px] shrink-0 flex items-center overflow-hidden"
+                      className="w-[86px] @[520px]:w-[120px] shrink-0 flex items-center overflow-hidden"
                     >
                       <RoutePill route={item.badge} isDirect={item.isDirect} />
                     </div>
+                    {showNext && (
+                      <div
+                        title={nextRoute || 'No change'}
+                        className="w-[74px] @[520px]:w-[104px] shrink-0 flex items-center overflow-hidden"
+                      >
+                        {nextRoute ? (
+                          <RoutePill route={nextRoute} />
+                        ) : (
+                          <span className="text-2xs text-default-500">Unchanged</span>
+                        )}
+                      </div>
+                    )}
 
                     {/* App Column (@[680px]+) */}
                     <div
                       title={item.processPath || item.subtitle || 'System'}
-                      className="hidden @[680px]:flex w-[116px] shrink-0 items-center gap-1.5 overflow-hidden text-2xs text-default-500"
+                      className="hidden @[760px]:flex w-[116px] shrink-0 items-center gap-1.5 overflow-hidden text-2xs text-default-500"
                     >
                       <AppIconBadge
                         icon={item.appIcon}
@@ -1308,7 +1380,7 @@ const ConnectionTimeline: React.FC<ConnectionTimelineProps> = ({
                     </div>
 
                     {/* Size Column */}
-                    <div className="w-[72px] @[520px]:w-[80px] shrink-0 text-right font-mono text-2xs whitespace-nowrap tabular-nums text-foreground/85">
+                    <div className="w-[64px] @[520px]:w-[80px] shrink-0 text-right font-mono text-2xs whitespace-nowrap tabular-nums text-foreground/85">
                       {calcTraffic(item.total)}
                     </div>
 

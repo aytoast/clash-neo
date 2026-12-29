@@ -180,7 +180,6 @@ const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     route: string
     icon: React.ReactNode
     label: string
-    tourTarget?: string
     disabled?: boolean
     hasAlertDot?: boolean
   }): React.JSX.Element => {
@@ -192,7 +191,7 @@ const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         aria-current={active ? 'page' : undefined}
         tabIndex={opts.disabled ? -1 : 0}
         aria-disabled={opts.disabled ? true : undefined}
-        data-tour={opts.tourTarget}
+        data-tour-route={opts.route}
         key={opts.route}
         onClick={() => {
           if (!opts.disabled) navigate(opts.route)
@@ -262,14 +261,12 @@ const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           route: '/proxies',
           icon: <LuLayers />,
           label: 'Proxies',
-          tourTarget: 'profiles',
           hasAlertDot: hasDegradedProxies
         })}
         {renderNavRow({
           route: '/routing',
           icon: <LuCompass />,
           label: 'Routing',
-          tourTarget: 'overrides',
           disabled: needsProfileOnboarding
         })}
         {renderNavRow({
@@ -281,8 +278,7 @@ const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         {renderNavRow({
           route: '/settings',
           icon: <LuSettings />,
-          label: 'Settings',
-          tourTarget: 'dns'
+          label: 'Settings'
         })}
       </div>
 

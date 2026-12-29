@@ -8,7 +8,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { PROXY_EXPORT_FORMATS, type ProxyExportFormat } from '../../shared/proxy-export'
 import { parse, stringify } from '../utils/yaml'
 import { prepareJsonProxyInput, validateNativeJsonNodes } from './proxy-json-input'
-import { canonicalProxyDefinition } from './proxy-catalog'
+import { exportEgernNodes } from './egern-format'
+import { canonicalProxyDefinition, stableProxyKey } from './proxy-catalog'
 import { exportSingBoxNodes } from './sing-box-format'
 export { PROXY_EXPORT_FORMATS, type ProxyExportFormat } from '../../shared/proxy-export'
 type Options = {
@@ -29,6 +30,24 @@ export function comparableProxy(value: unknown): unknown {
       )
     )
   )
+}
+
+export function sameProxyList(expected: readonly unknown[], actual: readonly unknown[]): boolean {
+  if (expected.length !== actual.length) return false
+  // Exporters can reorder nodes. Count each definition to preserve duplicate multiplicity.
+  const counts = new Map<string, number>()
+  for (const node of expected) {
+    const key = stableProxyKey(comparableProxy(node))
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  for (const node of actual) {
+    const key = stableProxyKey(comparableProxy(node))
+    const count = counts.get(key)
+    if (!count) return false
+    if (count === 1) counts.delete(key)
+    else counts.set(key, count - 1)
+  }
+  return true
 }
 
 async function freePort(): Promise<number> {
@@ -172,14 +191,20 @@ export async function convertProxySource(
       throw new Error('Source contains no supported proxies')
     if (converterInput) {
       const original = JSON.parse(rawInput) as unknown[]
-      const remaining = parsed.data.processed.map(comparableProxy)
-      if (original.length !== remaining.length)
+      if (original.length !== parsed.data.processed.length)
         throw new Error('Source contains unsupported proxies')
-      for (const proxy of original.map(comparableProxy)) {
-        const match = remaining.findIndex((candidate) => isDeepStrictEqual(candidate, proxy))
-        if (match < 0) throw new Error('Source cannot preserve the supplied proxies')
-        remaining.splice(match, 1)
-      }
+      if (!sameProxyList(original, parsed.data.processed))
+        throw new Error('Source cannot preserve the supplied proxies')
+    }
+    // Sub-Store can omit the TCP-only flag. Encode the parsed nodes directly
+    // using the same format adapters as native lists.
+    if (options.target === 'sing-box' || options.target === 'Egern') {
+      const nodes = parsed.data.processed.map(comparableProxy)
+      const text =
+        options.target === 'sing-box'
+          ? JSON.stringify(exportSingBoxNodes(nodes), null, 2)
+          : exportEgernNodes(nodes)
+      return { text, omittedConfig }
     }
     const create = await fetch(base + '/api/subs', request)
     if (!create.ok) throw new Error('Converter could not prepare the source')
@@ -190,92 +215,19 @@ export async function convertProxySource(
     if (!output.ok) throw new Error('Converter could not export this format')
     const text = await output.text()
     if (!text.trim()) throw new Error('Target cannot preserve the source proxies')
-    let exportedCount = -1
+    let exported: unknown
     if (options.target === 'JSON') {
-      const result: unknown = JSON.parse(text)
-      if (Array.isArray(result)) {
-        exportedCount = result.length
-        const remaining = result.map(comparableProxy)
-        for (const proxy of parsed.data.processed.map(comparableProxy)) {
-          const match = remaining.findIndex((candidate) => isDeepStrictEqual(candidate, proxy))
-          if (match < 0) throw new Error('Target cannot preserve the source proxies')
-          remaining.splice(match, 1)
-        }
-      }
-    } else if (options.target === 'sing-box') {
-      const result = JSON.parse(text) as { outbounds?: unknown[]; endpoints?: unknown[] }
-      if (Array.isArray(result.outbounds) && Array.isArray(result.endpoints))
-        exportedCount = result.outbounds.length + result.endpoints.length
-    } else if (options.target === 'Egern') {
-      const result = parse(text) as { proxies?: unknown[] }
-      if (Array.isArray(result.proxies)) exportedCount = result.proxies.length
+      exported = JSON.parse(text)
     } else {
       const reverse = await fetch(base + '/api/preview/sub?target=JSON', {
         ...request,
         body: JSON.stringify({ ...record, content: text, process: [] })
       })
       const result = (await reverse.json()) as { data?: { processed?: unknown[] } }
-      if (reverse.ok && Array.isArray(result.data?.processed)) {
-        exportedCount = result.data.processed.length
-        const remaining = result.data.processed.map(comparableProxy)
-        for (const proxy of parsed.data.processed.map(comparableProxy)) {
-          const match = remaining.findIndex((candidate) => isDeepStrictEqual(candidate, proxy))
-          if (match < 0) throw new Error('Target cannot preserve the source proxies')
-          remaining.splice(match, 1)
-        }
-      }
+      if (reverse.ok) exported = result.data?.processed
     }
-    if (exportedCount !== parsed.data.processed.length)
+    if (!Array.isArray(exported) || !sameProxyList(parsed.data.processed, exported))
       throw new Error('Target cannot preserve the source proxies')
-    if (options.target === 'sing-box' || options.target === 'Egern') {
-      const allowed = new Set([
-        'name',
-        'type',
-        'server',
-        'port',
-        'cipher',
-        'password',
-        'id',
-        '_subName',
-        '_subDisplayName',
-        'udp',
-        'skip-cert-verify'
-      ])
-      const decoded = options.target === 'sing-box' ? JSON.parse(text) : parse(text)
-      const outputNodes: unknown[] =
-        options.target === 'sing-box' ? decoded.outbounds : decoded.proxies
-      const remaining = [...outputNodes]
-      for (const value of parsed.data.processed) {
-        if (!value || typeof value !== 'object' || Array.isArray(value))
-          throw new Error('Target cannot preserve the source proxies')
-        const proxy = value as Record<string, unknown>
-        if (
-          proxy.type !== 'ss' ||
-          Object.keys(proxy).some((key) => !allowed.has(key)) ||
-          (proxy.udp !== undefined && proxy.udp !== true) ||
-          (proxy['skip-cert-verify'] !== undefined && proxy['skip-cert-verify'] !== false)
-        )
-          throw new Error('Target cannot preserve the source proxies')
-        const match = remaining.findIndex((value) => {
-          if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-          const entry = value as Record<string, unknown>
-          const candidate = options.target === 'Egern' ? entry.shadowsocks : entry
-          if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false
-          const node = candidate as Record<string, unknown>
-          return (
-            (options.target === 'Egern' || node.type === 'shadowsocks') &&
-            (node.name ?? node.tag) === proxy.name &&
-            node.server === proxy.server &&
-            (node.port ?? node.server_port) === proxy.port &&
-            node.method === proxy.cipher &&
-            node.password === proxy.password &&
-            (options.target !== 'Egern' || node.udp_relay === true)
-          )
-        })
-        if (match < 0) throw new Error('Target cannot preserve the source proxies')
-        remaining.splice(match, 1)
-      }
-    }
     return { text, omittedConfig }
   } finally {
     clearTimeout(timeout)

@@ -74,15 +74,17 @@ export interface TrafficUsageBreakdownQuery {
 }
 
 export const TRAFFIC_USAGE_RESOLUTIONS = [
+  60 * 1000,
   5 * 60 * 1000,
   60 * 60 * 1000,
   24 * 60 * 60 * 1000
 ] as const
 
 export const TRAFFIC_USAGE_RETENTION: Readonly<Record<number, number>> = {
-  [TRAFFIC_USAGE_RESOLUTIONS[0]]: 25 * 60 * 60 * 1000,
-  [TRAFFIC_USAGE_RESOLUTIONS[1]]: 8 * 24 * 60 * 60 * 1000,
-  [TRAFFIC_USAGE_RESOLUTIONS[2]]: 31 * 24 * 60 * 60 * 1000
+  [TRAFFIC_USAGE_RESOLUTIONS[0]]: 6 * 60 * 60 * 1000,
+  [TRAFFIC_USAGE_RESOLUTIONS[1]]: 25 * 60 * 60 * 1000,
+  [TRAFFIC_USAGE_RESOLUTIONS[2]]: 8 * 24 * 60 * 60 * 1000,
+  [TRAFFIC_USAGE_RESOLUTIONS[3]]: 31 * 24 * 60 * 60 * 1000
 }
 
 export const TRAFFIC_USAGE_RESULT_LIMIT = 500
@@ -115,7 +117,10 @@ export function trafficUsageResolution(startTime: number, endTime: number): numb
   if (range <= TRAFFIC_USAGE_RETENTION[TRAFFIC_USAGE_RESOLUTIONS[1]]) {
     return TRAFFIC_USAGE_RESOLUTIONS[1]
   }
-  return TRAFFIC_USAGE_RESOLUTIONS[2]
+  if (range <= TRAFFIC_USAGE_RETENTION[TRAFFIC_USAGE_RESOLUTIONS[2]]) {
+    return TRAFFIC_USAGE_RESOLUTIONS[2]
+  }
+  return TRAFFIC_USAGE_RESOLUTIONS[3]
 }
 
 export class TrafficUsageAccumulator {
@@ -141,8 +146,8 @@ export class TrafficUsageAccumulator {
     const uploadTotal = info.uploadTotal || 0
     const downloadTotal = info.downloadTotal || 0
     if (uploadTotal < this.lastUploadTotal || downloadTotal < this.lastDownloadTotal) {
+      // A core restart invalidates the live counters, but buffered deltas are still owed.
       this.lastConnections.clear()
-      this.pending.clear()
     }
     this.lastUploadTotal = uploadTotal
     this.lastDownloadTotal = downloadTotal

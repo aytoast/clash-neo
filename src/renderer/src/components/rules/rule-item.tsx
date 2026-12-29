@@ -64,6 +64,7 @@ interface RuleItemProps extends IMihomoRulesDetail {
   bordered?: boolean
   striped?: boolean
   grouped?: boolean
+  database?: { label?: string; via?: string; hits?: number }
   onInspect?: () => void
   onEdit?: () => void
   onDelete?: () => Promise<void>
@@ -127,16 +128,17 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
             : t(originStyle.key, originStyle.fallback))
   const displayPayload = payload || '*'
 
+  const hits = extra?.hitCount ?? props.database?.hits ?? 0
   const hitsLabel =
-    extra && extra.hitCount > 0
-      ? extra.hitCount === 1
+    hits > 0
+      ? hits === 1
         ? t('rules.item.hit', {
-            count: extra.hitCount,
-            defaultValue: `${extra.hitCount.toLocaleString()} hit`
+            count: hits,
+            defaultValue: `${hits.toLocaleString()} hit`
           })
         : t('rules.item.hits', {
-            count: extra.hitCount,
-            defaultValue: `${extra.hitCount.toLocaleString()} hits`
+            count: hits,
+            defaultValue: `${hits.toLocaleString()} hits`
           })
       : null
 
@@ -195,6 +197,7 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
 
   return (
     <div
+      data-geo-rule={props.database ? displayPayload : undefined}
       role={rowClick ? 'button' : undefined}
       tabIndex={rowClick ? 0 : undefined}
       onClick={rowClick}
@@ -224,6 +227,14 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
         >
           {displayPayload}
         </span>
+        {props.database?.label && (
+          <span
+            title={props.database.label}
+            className="max-w-[45%] truncate text-2xs text-default-500"
+          >
+            {props.database.label}
+          </span>
+        )}
         {origin === 'override' && (
           <span className="meta-tag @[540px]:hidden shrink-0 bg-amber-500/12 text-amber-700 dark:text-amber-400 font-medium">
             {resolvedOriginLabel}
@@ -249,10 +260,14 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
 
       {/* Route Badge (always visible) */}
       <div
-        title={proxy}
+        title={props.database?.via ? proxy + ' · ' + props.database.via : proxy}
         className="flex w-[92px] @[540px]:w-[116px] h-full shrink-0 items-center justify-end @[540px]:justify-start overflow-hidden"
       >
-        <RoutePill route={proxy} />
+        {props.database && !proxy ? (
+          <span className="text-xs text-primary">{t('rules.setRoute', 'Set route')}</span>
+        ) : (
+          <RoutePill route={proxy} />
+        )}
       </div>
 
       {/* Hit Count (>= 640px) */}

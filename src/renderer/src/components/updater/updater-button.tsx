@@ -18,15 +18,18 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const { autoCheckUpdate = false, silentUpdate = true, useWindowFrame = false } = appConfig || {}
   const [openModal, setOpenModal] = useState(false)
   const silentUpdateInProgress = useRef(false)
-  const { data: latest } = useSWR(
-    autoCheckUpdate ? 'checkUpdate' : undefined,
-    autoCheckUpdate ? checkUpdate : (): undefined => {},
-    {
-      refreshInterval: 1000 * 60 * 10
-    }
-  )
   const canSilentlyUpdate = platform === 'win32' || platform === 'darwin'
   const shouldSilentlyUpdate = autoCheckUpdate && silentUpdate && canSilentlyUpdate
+  const { data: latest } = useSWR(
+    autoCheckUpdate ? 'checkUpdate' : null,
+    // At sign-in the local proxy may still be starting. Retry on the normal
+    // interval, even in the tray, and keep manual check errors visible.
+    () => checkUpdate().catch(() => undefined),
+    {
+      refreshInterval: 1000 * 60 * 10,
+      refreshWhenHidden: shouldSilentlyUpdate
+    }
+  )
 
   useEffect(() => {
     if (!latest || !shouldSilentlyUpdate || silentUpdateInProgress.current) return

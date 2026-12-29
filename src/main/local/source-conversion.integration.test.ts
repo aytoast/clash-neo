@@ -253,6 +253,9 @@ suite('application source conversion entry point', () => {
       const exported = await convertSourceContent(input, target)
       const imported = await normalizeSubscriptionInput(exported.text, 100, convertSourceContent)
       const config = parse(imported.data) as { proxies: Array<Record<string, unknown>> }
+      if (target === 'Egern' || target === 'sing-box') {
+        expect(config.proxies[0].udp).toBe(false)
+      }
       expect(config.proxies).toEqual([
         expect.objectContaining({
           name: 'demo',

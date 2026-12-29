@@ -24,8 +24,9 @@ function portableDataDir(): string {
 // 仍与正式版共享身份和数据，保持原有滚动升级路径。
 export function configureAppPaths(): void {
   if (!app.isPackaged) {
-    app.setName('mihomo-party-dev')
-    app.setPath('userData', path.join(app.getPath('appData'), 'mihomo-party-dev'))
+    const devName = process.platform === 'win32' ? 'clash-neo-dev' : 'mihomo-party-dev'
+    app.setName(devName)
+    app.setPath('userData', path.join(app.getPath('appData'), devName))
   }
 
   // portable 模式始终拥有最高优先级。

@@ -36,6 +36,9 @@ beforeEach(() => {
 
 describe('findDeepLink', () => {
   it('finds a supported scheme anywhere in the command line', () => {
+    expect(findDeepLink(['app', 'clash-neo://install-config?url=x'])).toBe(
+      'clash-neo://install-config?url=x'
+    )
     expect(findDeepLink(['app', '--flag', 'clash://install-config?url=x'])).toBe(
       'clash://install-config?url=x'
     )

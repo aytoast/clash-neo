@@ -367,10 +367,6 @@ export function buildDemoLiveConnections(
 }
 
 if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
-  if (!isIsolatedReview) {
-    console.info('[BrowserShim] Initializing Electron & IPC polyfill for web browser preview')
-  }
-
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
   const emit = (channel: string, ...args: unknown[]): void => {
     listeners.get(channel)?.forEach((cb) => cb({}, ...args))
@@ -476,6 +472,7 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
     mihomoConfig: {
       mode: 'rule',
       tun: { enable: mode === 'routing' },
+      'geodata-mode': true,
       'mixed-port': 17890
     },
     profileConfig:
@@ -577,6 +574,7 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
         mihomoConfig: {
           mode: 'rule',
           tun: { enable: true },
+          'geodata-mode': true,
           'mixed-port': 17890
         },
         profileConfig: {
@@ -792,7 +790,7 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
               payload: parsed.payload || parsed.type,
               proxy: parsed.target || 'Proxy',
               size: 12,
-              extra: { disabled: false, hitCount: 42 }
+              extra: { disabled: false, hitCount: 0 }
             })
           }
         }
@@ -843,6 +841,22 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
   }
 
   const mockInvokeHandlers: Record<string, (...args: unknown[]) => unknown> = {
+    getGeoSiteData: async () => {
+      const response = await fetch(new URL('../../../../extra/files/geosite.dat', import.meta.url))
+      if (!response.ok) throw new Error('GeoSite demo file unavailable')
+      return response.arrayBuffer()
+    },
+    getGeoNetworkData: async (kind) => {
+      if (kind !== 'geoip' && kind !== 'mmdb' && kind !== 'asn') throw new Error('Unknown database')
+      const files = {
+        geoip: new URL('../../../../extra/files/geoip.dat', import.meta.url),
+        mmdb: new URL('../../../../extra/files/country.mmdb', import.meta.url),
+        asn: new URL('../../../../extra/files/ASN.mmdb', import.meta.url)
+      }
+      const response = await fetch(files[kind])
+      if (!response.ok) throw new Error('Geo database demo file unavailable')
+      return response.arrayBuffer()
+    },
     getPlatform: () => 'win32',
     getVersion: () => '2.0.4',
     getAppConfig: () => state.appConfig,
@@ -860,6 +874,7 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
       emit('groupsUpdated')
     },
     getControledMihomoConfig: () => state.mihomoConfig,
+    getRuntimeConfig: () => state.mihomoConfig,
     patchControledMihomoConfig: (patch) => {
       if (patch && typeof patch === 'object') {
         state.mihomoConfig = { ...state.mihomoConfig, ...(patch as Record<string, unknown>) }
@@ -1229,12 +1244,17 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
       for (let t = Math.floor(start / bucket) * bucket; t <= end; t += bucket) {
         bucketMap.set(t, { timestamp: t, upload: 0, download: 0 })
       }
+      const slots = bucket < 300_000 ? Math.max(1, Math.round(300_000 / bucket)) : 1
       for (const b of LIVE_ACTIVITY_SNAPSHOT.trend) {
-        const ts = Math.floor((end - b.offsetMs) / bucket) * bucket
-        const existing = bucketMap.get(ts)
-        if (existing) {
-          existing.upload += b.upload
-          existing.download += b.download
+        const endTs = Math.floor((end - b.offsetMs) / bucket) * bucket
+        const perUp = b.upload / slots
+        const perDown = b.download / slots
+        for (let i = 0; i < slots; i++) {
+          const existing = bucketMap.get(endTs - i * bucket)
+          if (existing) {
+            existing.upload += perUp
+            existing.download += perDown
+          }
         }
       }
       const trend = Array.from(bucketMap.values())
@@ -1559,6 +1579,7 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
     getAppInfo: async (metadataArg) => {
       const meta = (metadataArg || {}) as { process?: string; processPath?: string }
       const clean = (meta.process || '').replace(/\.exe$/i, '')
+      if (isDataFixtureMode) return { name: clean, icon: '' }
       try {
         const params = new URLSearchParams()
         if (meta.process) params.set('process', meta.process)
@@ -1789,10 +1810,8 @@ if (typeof window !== 'undefined' && (!window.electron || isIsolatedReview)) {
       removeListener: (channel: string, callback: (...args: unknown[]) => void): void => {
         listeners.get(channel)?.delete(callback)
       },
-      send: (channel: string, ...args: unknown[]): void => {
-        if (!isIsolatedReview) {
-          console.debug(`[BrowserShim] ipcRenderer.send: ${channel}`, args)
-        }
+      send: (): void => {
+        // No-op in web preview shim
       }
     },
     process: {

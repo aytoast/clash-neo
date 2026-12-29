@@ -30,11 +30,12 @@ describe('opt-in preview connection', () => {
       report
     )
     expect(server).toBeDefined()
+    if (!server) throw new Error('Expected preview bridge server')
     await new Promise<void>((resolve, reject) =>
-      server!.once('listening', resolve).once('error', reject)
+      server.once('listening', resolve).once('error', reject)
     )
     await new Promise<void>((resolve, reject) =>
-      server!.close((error) => (error ? reject(error) : resolve()))
+      server.close((error) => (error ? reject(error) : resolve()))
     )
     expect(report).not.toHaveBeenCalled()
   })

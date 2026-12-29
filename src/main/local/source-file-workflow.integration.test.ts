@@ -29,6 +29,10 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('../resolve/plugin', () => ({ installRemotePlugin: vi.fn(), loginPlugin: vi.fn() }))
+vi.mock('../resolve/floatingWindow', () => ({
+  floatingWindow: undefined,
+  triggerFloatingWindow: vi.fn()
+}))
 vi.mock('../utils/init', () => ({ safeShowErrorBox: vi.fn() }))
 vi.mock('../window', () => ({ mainWindow: { webContents: { send: state.notify } } }))
 vi.mock('../utils/dirs', () => ({
@@ -128,7 +132,7 @@ suite('local source workflow with an isolated core', () => {
       !path.basename(resolved).startsWith('clash-source-workflow-')
     )
       throw new Error('Unexpected temporary directory')
-    await rm(resolved, { recursive: true, force: true })
+    await rm(resolved, { recursive: true, force: true, maxRetries: 3 })
     vi.clearAllMocks()
   })
 
@@ -173,12 +177,15 @@ suite('local source workflow with an isolated core', () => {
       )
       expect((await getProfileItem(added.id))?.sourcePath).toBe(source)
       expect((await getUnifiedProxyCatalog()).proxies).toHaveLength(1)
+      state.notify.mockClear()
       await writeFile(
         source,
         'proxies:\n  - {name: Two, type: http, server: two.invalid, port: 8081}\n'
       )
       await vi.waitFor(
         async () => {
+          // The catalog can see a new snapshot before the watcher finishes its writes.
+          expect(state.notify).toHaveBeenCalledWith('profileConfigUpdated')
           const catalog = await getUnifiedProxyCatalog()
           expect(
             catalog.proxies.some((node) =>

@@ -14,7 +14,7 @@ const platform = process.platform
 // 会误用宿主机的 x64 架构下载 sidecar，导致 arm64 包内混入 x64 二进制
 const SUPPORTED_ARCHS = ['x64', 'ia32', 'arm64']
 function resolveTargetArch() {
-  const args = process.argv.slice(2)
+  const args = process.argv.slice(2).filter((arg) => arg !== '--tauri')
   if (args.length !== 0) {
     return args[0].replace('--', '')
   }
@@ -493,19 +493,12 @@ const resolveSubstoreFrontend = async () => {
 
   console.log(`[INFO]: sub-store-frontend finished`)
 }
-const resolveFont = async () => {
-  const targetPath = path.join(cwd, 'src', 'renderer', 'src', 'assets', 'NotoColorEmoji.ttf')
-
-  if (fs.existsSync(targetPath)) {
-    return
-  }
-  await downloadFile(
-    'https://github.com/googlefonts/noto-emoji/raw/main/2D/fonts/NotoColorEmoji.ttf',
-    targetPath
-  )
-
-  console.log(`[INFO]: NotoColorEmoji.ttf finished`)
-}
+// A Tauri install needs only the stable core and the two bundled databases.
+const tauriFiles = new Map([
+  ['mihomo', platform === 'win32' ? 'sidecar/mihomo.exe' : 'sidecar/mihomo'],
+  ['metadb', 'files/geoip.metadb'],
+  ['geosite', 'files/geosite.dat']
+])
 
 const tasks = [
   {
@@ -529,11 +522,6 @@ const tasks = [
   { name: 'geoip', func: resolveGeoIP, retry: 5 },
   { name: 'asn', func: resolveASN, retry: 5 },
   { name: 'bundlemrs', func: resolveBundleMRS, retry: 5 },
-  {
-    name: 'font',
-    func: resolveFont,
-    retry: 5
-  },
   {
     name: 'enableLoopback',
     func: resolveEnableLoopback,
@@ -578,6 +566,12 @@ const tasks = [
 async function runTask() {
   const task = tasks.shift()
   if (!task) return
+  if (process.argv.includes('--tauri')) {
+    const file = tauriFiles.get(task.name)
+    if (!file || fs.statSync(path.join(cwd, 'extra', file), { throwIfNoEntry: false })?.size) {
+      return runTask()
+    }
+  }
   if (task.winOnly && platform !== 'win32') return runTask()
   if (task.linuxOnly && platform !== 'linux') return runTask()
   if (task.unixOnly && platform === 'win32') return runTask()

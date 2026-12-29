@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { IoCheckmark, IoClose, IoAlertSharp, IoInformationSharp, IoCopy } from 'react-icons/io5'
 import i18next from 'i18next'
+import { redactError } from '../../utils/redact-error'
 
 type ToastType = 'success' | 'error' | 'warning' | 'info'
 
@@ -24,9 +25,19 @@ const notifyListeners = (): void => {
   listeners.forEach((listener) => listener([...toasts]))
 }
 
-const addToast = (type: ToastType, message: string, title?: string, duration = 1500): void => {
+const addToast = (
+  type: ToastType,
+  message: string,
+  title?: string,
+  duration = 1500,
+  detailed = false
+): void => {
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  toasts = [...toasts.slice(-4), { id, type, message, title, duration }]
+  if (type === 'error') {
+    message = redactError(message)
+    if (title) title = redactError(title)
+  }
+  toasts = [...toasts.slice(-4), { id, type, message, title, duration, detailed }]
   notifyListeners()
 }
 
@@ -40,12 +51,6 @@ const removeToast = (id: string): void => {
   notifyListeners()
 }
 
-const addDetailedToast = (type: ToastType, message: string, title?: string): void => {
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  toasts = [...toasts.slice(-4), { id, type, message, title, duration: 8000, detailed: true }]
-  notifyListeners()
-}
-
 export const toast = {
   success: (message: string, title?: string): void => addToast('success', message, title),
   error: (message: string, title?: string): void => addToast('error', message, title, 1800),
@@ -54,7 +59,7 @@ export const toast = {
   info: (message: string, title?: string, duration?: number): void =>
     addToast('info', message, title, duration),
   detailedError: (message: string, title?: string): void =>
-    addDetailedToast('error', message, title)
+    addToast('error', message, title, 0, true)
 }
 
 const ToastItem: React.FC<{
@@ -105,7 +110,12 @@ const ToastItem: React.FC<{
 
   const [copied, setCopied] = useState(false)
   const handleCopy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(data.message)
+    try {
+      await navigator.clipboard.writeText(data.message)
+    } catch {
+      toast.error(i18next.t('common.copyFailed'))
+      return
+    }
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
@@ -114,15 +124,16 @@ const ToastItem: React.FC<{
     return (
       <div
         className={`
-          relative flex flex-col gap-3 p-4
+          relative flex min-w-0 max-w-full shrink-0 flex-col gap-3 p-4 [overflow-wrap:anywhere]
           bg-content1 rounded-xl
           shadow-xl border border-danger/30
           ${data.exiting ? 'toast-exit' : 'toast-enter'}
         `}
+        role="alert"
         style={{ width: 480 }}
       >
-        <div className="flex items-center justify-between overflow-visible">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3">
             <div
               className={`shrink-0 w-8 h-8 ${iconBg} rounded-full flex items-center justify-center`}
             >
@@ -132,8 +143,9 @@ const ToastItem: React.FC<{
               {data.title || i18next.t('common.error.default')}
             </p>
           </div>
-          <div className="relative" style={{ zIndex: 99999 }}>
+          <div className="relative shrink-0">
             <button
+              aria-label={i18next.t('common.copyError')}
               onClick={handleCopy}
               className="p-2 rounded-lg hover:bg-default-200 transition-[background-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.96]"
             >
@@ -147,15 +159,15 @@ const ToastItem: React.FC<{
               </div>
             </button>
             <div
-              className={`absolute top-full mt-1 left-1/2 -translate-x-1/2 px-2 py-1 text-xs text-foreground bg-content2 border border-default-200 rounded shadow-md whitespace-nowrap transition-[opacity,transform] duration-150 ease-[var(--ease-out)] ${copied ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'}`}
+              className={`absolute top-full mt-1 right-0 px-2 py-1 text-xs text-foreground bg-content2 border border-default-200 rounded shadow-md whitespace-nowrap transition-[opacity,transform] duration-150 ease-[var(--ease-out)] ${copied ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'}`}
               style={{ zIndex: 99999 }}
             >
               {i18next.t('common.copied')}
             </div>
           </div>
         </div>
-        <div className="bg-default-100 rounded-lg p-3 max-h-60 overflow-y-auto scrollbar-thin">
-          <pre className="text-xs text-foreground-600 whitespace-pre-wrap wrap-break-word font-mono select-text leading-relaxed">
+        <div className="bg-default-100 rounded-lg p-3 min-w-0 max-h-[min(15rem,40dvh)] overflow-y-auto scrollbar-thin">
+          <pre className="text-xs text-foreground-600 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono select-text leading-relaxed">
             {data.message}
           </pre>
         </div>
@@ -172,7 +184,7 @@ const ToastItem: React.FC<{
   return (
     <div
       className={`
-        relative overflow-hidden
+        relative max-w-full shrink-0 overflow-hidden [overflow-wrap:anywhere]
         flex items-center gap-3 p-3
         bg-content1/80 rounded-large
         shadow-large border border-default-200/50
@@ -222,7 +234,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       {children}
       {currentToasts.length > 0 &&
         createPortal(
-          <div className="fixed top-15 right-4 z-9999 flex flex-col gap-2">
+          <div className="fixed top-15 right-4 z-9999 flex max-h-[calc(100dvh-5rem)] w-max max-w-[calc(100vw-2rem)] flex-col items-end gap-2 overflow-y-auto overscroll-contain">
             {currentToasts.map((t) => (
               <ToastItem key={t.id} data={t} onRemove={handleRemove} />
             ))}

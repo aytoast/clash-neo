@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, realpath, rm, unlink } from 'fs/promises'
+import { access, mkdtemp, readFile, realpath, rm } from 'fs/promises'
 import { constants, existsSync } from 'fs'
 import { execFile } from 'child_process'
 import { isAbsolute, join, relative, resolve } from 'path'
@@ -23,13 +23,7 @@ import {
   refreshLocalProfileWatcher,
   removeProfileUpdater
 } from '../core/profileUpdater'
-import {
-  mihomoCorePath,
-  mihomoProfileWorkDir,
-  mihomoWorkDir,
-  profileConfigPath,
-  profilePath
-} from '../utils/dirs'
+import { mihomoProfileWorkDir, mihomoWorkDir, profileConfigPath, profilePath } from '../utils/dirs'
 import { createLogger } from '../utils/logger'
 import { atomicWriteFile, WriteQueue } from '../utils/safeFile'
 import { isHttpUrl } from '../utils/url'
@@ -42,7 +36,25 @@ import {
 import { getAppConfig } from './app'
 import { getControledMihomoConfig } from './controledMihomo'
 import { getPluginItem, pluginSchedule } from './plugin'
+import {
+  PLUGIN_PROFILE_INVALID,
+  PluginProfileInvalidError,
+  convertMrsRuleset,
+  getFileStr,
+  isPluginProfileInvalidError,
+  setFileStr
+} from './profile-files'
 import { runtimeConfigWriteQueue } from './runtimeConfigQueue'
+import { exceedsDownloadLimit, readSubscriptionResponse } from './subscription-response'
+
+export {
+  PLUGIN_PROFILE_INVALID,
+  PluginProfileInvalidError,
+  convertMrsRuleset,
+  getFileStr,
+  isPluginProfileInvalidError,
+  setFileStr
+}
 
 const profileLogger = createLogger('Profile')
 function scheduleLocationRefresh(): void {
@@ -796,6 +808,7 @@ async function fetchAndValidateSubscription(options: FetchOptions): Promise<Fetc
     data = typeof res.data === 'string' ? res.data : String(res.data ?? '')
     responseHeaders = normalizeAxiosHeaders(res.headers)
   } catch (error) {
+    if (exceedsDownloadLimit(error)) throw error
     if (!useProxy && !substore && typeof net?.fetch === 'function') {
       await profileLogger.warn(
         `Direct axios request failed url=${redactedUrl}; retrying with Electron net.fetch`,
@@ -811,12 +824,13 @@ async function fetchAndValidateSubscription(options: FetchOptions): Promise<Fetc
           signal: AbortSignal.timeout(timeout)
         })
         status = fetchRes.status
-        data = await fetchRes.text()
+        data = await readSubscriptionResponse(fetchRes, maxDownloadBytes)
         responseHeaders = {}
         fetchRes.headers.forEach((value, key) => {
           responseHeaders[key.toLowerCase()] = value
         })
       } catch (fetchError) {
+        if (exceedsDownloadLimit(fetchError)) throw fetchError
         await profileLogger.warn(
           `Electron net.fetch fallback failed url=${redactedUrl}`,
           fetchError
@@ -1026,6 +1040,7 @@ export async function createProfile(
       try {
         result = await fetchSub(false, userItemTimeoutMs)
       } catch (directError) {
+        if (exceedsDownloadLimit(directError)) throw directError
         await profileLogger.warn(
           `Direct remote profile fetch failed id=${id} url=${redactSubscriptionUrl(
             profileUrl
@@ -1416,97 +1431,7 @@ function parseSubinfo(str: string): ISubscriptionUserInfo {
   return obj
 }
 
-function isAbsolutePath(path: string): boolean {
-  return path.startsWith('/') || /^[a-zA-Z]:\\/.test(path)
-}
-
-export async function getFileStr(path: string): Promise<string> {
-  const { diffWorkDir = false } = await getAppConfig()
-  const { current } = await getProfileConfig()
-  if (isAbsolutePath(path)) {
-    return await readFile(path, 'utf-8')
-  } else {
-    return await readFile(
-      join(diffWorkDir ? mihomoProfileWorkDir(current) : mihomoWorkDir(), path),
-      'utf-8'
-    )
-  }
-}
-
-export async function setFileStr(path: string, content: string): Promise<void> {
-  const { diffWorkDir = false } = await getAppConfig()
-  const { current } = await getProfileConfig()
-  if (isAbsolutePath(path)) {
-    await atomicWriteFile(path, content, { encoding: 'utf8' })
-  } else {
-    await atomicWriteFile(
-      join(diffWorkDir ? mihomoProfileWorkDir(current) : mihomoWorkDir(), path),
-      content,
-      { encoding: 'utf8' }
-    )
-  }
-}
-
-const MRS_RULESET_BEHAVIORS = ['domain', 'ipcidr', 'classical'] as const
-
-export async function convertMrsRuleset(filePath: string, behavior: string): Promise<string> {
-  // behavior 来自订阅下发的 rule-providers，属于不可信输入，只接受内核支持的固定取值
-  if (!(MRS_RULESET_BEHAVIORS as readonly string[]).includes(behavior)) {
-    throw new Error(`Unsupported ruleset behavior: ${behavior}`)
-  }
-
-  const { core = 'mihomo' } = await getAppConfig()
-  const corePath = mihomoCorePath(core)
-  const { diffWorkDir = false } = await getAppConfig()
-  const { current } = await getProfileConfig()
-  let fullPath: string
-  if (isAbsolutePath(filePath)) {
-    fullPath = filePath
-  } else {
-    fullPath = join(diffWorkDir ? mihomoProfileWorkDir(current) : mihomoWorkDir(), filePath)
-  }
-
-  const tempFileName = `mrs-convert-${randomBytes(8).toString('hex')}.txt`
-  const tempFilePath = join(tmpdir(), tempFileName)
-
-  try {
-    // 使用 mihomo convert-ruleset 命令转换 MRS 文件为 text 格式
-    // 命令格式：mihomo convert-ruleset <behavior> <format> <source>
-    // 用 execFile 传参数数组，避免 behavior / 路径经过 shell 解析导致命令注入
-    await execFilePromise(corePath, ['convert-ruleset', behavior, 'mrs', fullPath, tempFilePath])
-    const content = await readFile(tempFilePath, 'utf-8')
-    await unlink(tempFilePath)
-
-    return content
-  } catch (error) {
-    try {
-      await unlink(tempFilePath)
-    } catch {
-      // ignore
-    }
-    throw error
-  }
-}
-
-// 插件订阅内容未通过核心校验：与磁盘写入失败区分开，调用方按"服务端给了坏配置"的瞬时失败处理，
-// 保留旧订阅。用 code 而不是 class 身份识别，模块被 mock 时依然可判。
-export const PLUGIN_PROFILE_INVALID = 'PLUGIN_PROFILE_INVALID'
-export class PluginProfileInvalidError extends Error {
-  code = PLUGIN_PROFILE_INVALID
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause))
-    this.name = 'PluginProfileInvalidError'
-  }
-}
-export function isPluginProfileInvalidError(e: unknown): boolean {
-  return (
-    typeof e === 'object' && e !== null && (e as { code?: unknown }).code === PLUGIN_PROFILE_INVALID
-  )
-}
-
-// 插件 profile：内容已由 plugin 网关取得，这里只写内容 + 维护 profile item，不走远程 URL 下载。
-// 写入前与远程订阅一样先跑候选校验（含用户 override 与核心 -t）：结构合法但语义非法的内容不得覆盖仍可用的旧订阅。
-// 核心校验子进程的硬上限：即便调用方没有预算 signal，一次 `-t` 也不能无限期占住插件锁
+// 插件订阅内容未通过核心校验的错误定义与文件读写已拆入 ./profile-files
 const PLUGIN_PROFILE_CHECK_TIMEOUT_MS = 60_000
 
 // 一次校验只覆盖当时参与生成运行配置的 override 集合（profile 自己的 override 列表 + 全局 override）。

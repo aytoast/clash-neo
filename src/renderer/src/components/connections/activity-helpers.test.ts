@@ -13,10 +13,12 @@ import {
   formatActivityTimingLabel,
   formatDurationShort,
   getFeedAxisLabels,
+  groupActivityByGeoSite,
   matchConnectionForFeedItem,
   reconcileBulkCloseSnapshot,
   resolveBulkClosePlan,
   resolveEffectiveSortKey,
+  UNMATCHED_GEOSITE,
   type ActivityTimelineItem
 } from './activity-helpers'
 import ConnectionTimeline, {
@@ -607,6 +609,39 @@ describe('history activity filters and sorting', () => {
   const providersMap = {
     'HK-01': ['AirportA']
   }
+
+  it('searches the same GeoSite labels that group live and historical activity', () => {
+    const geoSiteLabel = (host: string, sniffHost?: string) =>
+      [host, sniffHost].includes('api.github.com') ? 'DEVELOPER' : UNMATCHED_GEOSITE
+    const history = filterAndSortHistorySessions({
+      sessions,
+      proxyProvidersMap: providersMap,
+      routeFilter: 'all',
+      selectedProvider: 'all',
+      selectedDomain: 'all',
+      selectedApp: 'all',
+      query: 'developer',
+      geoSiteLabel,
+      sortBy: 'time',
+      direction: 'desc'
+    })
+    expect(history.map((item) => item.title)).toEqual(['api.github.com'])
+
+    const live = {
+      id: 'now',
+      title: '192.0.2.1',
+      sniffHost: 'api.github.com',
+      startMs: 2100,
+      endMs: 2300,
+      total: 10,
+      isActive: true
+    }
+    const unknown = { ...live, id: 'ip-only', sniffHost: undefined }
+    const groups = groupActivityByGeoSite([unknown, live, ...history], geoSiteLabel)
+    expect(groups.map((group) => group.label)).toEqual(['DEVELOPER', 'Unmatched'])
+    expect(groups[0].items).toEqual([live, ...history])
+    expect(groups[1].items).toEqual([unknown])
+  })
 
   it('derives accurate filter counts and options from history sessions', () => {
     const stats = buildHistoryFilterStats(sessions, providersMap)

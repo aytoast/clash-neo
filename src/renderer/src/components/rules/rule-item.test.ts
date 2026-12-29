@@ -1,11 +1,11 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import enUS from '../../locales/en-US.json'
-import zhCN from '../../locales/zh-CN.json'
-import zhTW from '../../locales/zh-TW.json'
-import ruRU from '../../locales/ru-RU.json'
-import faIR from '../../locales/fa-IR.json'
+import enUS from '../../../../shared/locales/en-US.json'
+import zhCN from '../../../../shared/locales/zh-CN.json'
+import zhTW from '../../../../shared/locales/zh-TW.json'
+import ruRU from '../../../../shared/locales/ru-RU.json'
+import faIR from '../../../../shared/locales/fa-IR.json'
 import RuleItem from './rule-item'
 
 let activeTranslations: Record<string, string> = zhCN as unknown as Record<string, string>

@@ -6,6 +6,7 @@ import { promisify } from 'util'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { app, dialog, ipcMain } from 'electron'
 import i18next from 'i18next'
+import { NEO_WINDOWS_APP_ID } from '../shared/neo-release'
 import { initI18n } from '../shared/i18n'
 import {
   registerIpcMainHandlers,
@@ -51,6 +52,7 @@ import {
   getSystemLanguage
 } from './lifecycle'
 import { configureAppPaths } from './utils/dirs'
+import { configureServiceMonitor } from './core/mihomoApi'
 import { setTrafficUsageEnabled } from './traffic/recorder'
 
 async function getWindowsPowerShellMajorVersion(): Promise<number | null> {
@@ -101,7 +103,10 @@ app.once('before-quit', stopProxyLocationChecks)
 if (!app.isPackaged) {
   app.commandLine.appendSwitch('remote-debugging-port', '9222')
 }
-subscribeAppConfig((config) => setTrafficUsageEnabled(config.enableTrafficLogger === true))
+subscribeAppConfig((config) => {
+  setTrafficUsageEnabled(config.enableTrafficLogger === true)
+  configureServiceMonitor(config)
+})
 
 const mainLogger = createLogger('Main')
 
@@ -286,7 +291,7 @@ async function ensureStartupAdminElevation(isAdmin: boolean): Promise<boolean> {
 app
   .whenReady()
   .then(async () => {
-    electronApp.setAppUserModelId('party.mihomo.app')
+    if (process.platform === 'win32') electronApp.setAppUserModelId(NEO_WINDOWS_APP_ID)
 
     const { appConfig, adminPromise } = await initPromise
     beginCoreInitialization()

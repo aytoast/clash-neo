@@ -12,6 +12,7 @@ import ReactMarkdown from 'react-markdown'
 import React, { useState, useEffect } from 'react'
 import { downloadAndInstallUpdate } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
+import { neoReleasePage } from '../../../../shared/neo-release'
 
 interface Props {
   version: string
@@ -52,7 +53,7 @@ const UpdaterModal: React.FC<Props> = (props) => {
             size="sm"
             className="flex app-nodrag"
             onPress={() => {
-              open(`https://github.com/clash-neo/clash-neo/releases/tag/v${version}`)
+              open(neoReleasePage(version))
             }}
           >
             {t('common.updater.goToDownload')}
