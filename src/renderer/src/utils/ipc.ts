@@ -22,9 +22,14 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 // IPC API 类型定义
 interface IpcApi {
   // Mihomo API
+  getGeoSiteData: () => Promise<ArrayBuffer | Uint8Array>
   mihomoVersion: () => Promise<IMihomoVersion>
   mihomoCloseConnection: (id: string) => Promise<void>
   mihomoCloseAllConnections: (group?: string) => Promise<void>
+  serviceRepairStatus: () => Promise<
+    import('../../../shared/service-health').RepairStatus | undefined
+  >
+  undoServiceRepair: () => Promise<void>
   mihomoRules: () => Promise<IMihomoRulesInfo>
   mihomoRulesDisable: (rules: Record<string, boolean>) => Promise<void>
   mihomoProxies: () => Promise<IMihomoProxies>
@@ -267,9 +272,12 @@ const ipc = new Proxy({} as IpcApi, {
 // 导出所有 IPC 方法
 export const {
   // Mihomo API
+  getGeoSiteData,
   mihomoVersion,
   mihomoCloseConnection,
   mihomoCloseAllConnections,
+  serviceRepairStatus,
+  undoServiceRepair,
   mihomoRules,
   mihomoRulesDisable,
   mihomoProxies,

@@ -1,5 +1,18 @@
 import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
 import { useAppInfoRegistry } from '@renderer/hooks/use-app-info'
+import type { ServiceMatch } from '@renderer/utils/service-attribution'
+import {
+  useServiceMatcher,
+  useServiceHealth,
+  supportsRepair,
+  clearServiceLearning
+} from '@renderer/hooks/use-service-health'
+import {
+  ServiceActivityBar,
+  ServiceIssues,
+  type LastServiceChange
+} from '@renderer/components/connections/service-activity'
+import { useGeoSite, useGeoSitePatterns } from '@renderer/hooks/use-geosite'
 import { useRules } from '@renderer/hooks/use-rules'
 import BasePage from '@renderer/components/base/base-page'
 import BaseConfirmModal from '@renderer/components/base/base-confirm-modal'
@@ -30,10 +43,12 @@ import {
   formatBulkCloseError,
   getBaseDomainFromHost,
   getOutboundProviders,
+  groupActivityByGeoSite,
   isHistorySupportedSortKey,
   reconcileBulkCloseSnapshot,
   resolveBulkClosePlan,
   resolveEffectiveSortKey,
+  UNMATCHED_GEOSITE,
   type ActivitySortKey,
   type BulkCloseSnapshot
 } from '@renderer/components/connections/activity-helpers'
@@ -42,7 +57,7 @@ import { formatTraffic } from '@renderer/utils/format'
 import { mihomoCloseAllConnections, mihomoCloseConnection } from '@renderer/utils/ipc'
 import { cleanNodeName } from '@renderer/utils/clean-nodes'
 import { getRouteColors } from '@renderer/utils/route-colors'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@heroui/react'
 import { Badge } from '@renderer/components/ui/badge'
 import dayjs from '@renderer/utils/dayjs'
@@ -78,132 +93,27 @@ import {
   getTrafficOverview,
   type TrafficUsageTimelineSession
 } from '@renderer/utils/dataUsage'
+import {
+  getConnectionTimelineEndMs,
+  mergeConnectionsIntoTimelineItems
+} from '@renderer/components/connections/live-connections'
+import {
+  useConnectionLogs,
+  useLiveConnections
+} from '@renderer/components/connections/use-live-connections'
 import type { LocalRuleEditor } from '../../../shared/local-config'
 
-let cachedConnections: IMihomoConnectionDetail[] = []
 const CONNECTIONS_FILTER_KEY = 'connections-filter'
-const MAX_INDEXED_LOGS = 800
 
-interface IndexedLog {
-  entry: IMihomoLogInfo
-  timestamp: number
-  srcAddr?: string
-  host?: string
-}
-
-const indexedLogs: IndexedLog[] = []
-const ipToHostMap = new Map<string, string>()
-const lastActivityByConnId = new Map<string, number>()
-const closedAtByConnId = new Map<string, number>()
-let notifyLogsChanged: (() => void) | null = null
-
-function stripPortLower(hostPort: string): string {
-  const trimmed = hostPort.trim().toLowerCase()
-  if (trimmed.startsWith('[')) {
-    const closeIdx = trimmed.indexOf(']')
-    return closeIdx > 0 ? trimmed.slice(1, closeIdx) : trimmed
-  }
-  const lastColon = trimmed.lastIndexOf(':')
-  if (lastColon > 0 && /^\d+$/.test(trimmed.slice(lastColon + 1))) {
-    return trimmed.slice(0, lastColon)
-  }
-  return trimmed
-}
-
-function parseAndIndexLog(raw: IMihomoLogInfo): void {
-  const now = Date.now()
-  const entry: IMihomoLogInfo = {
-    ...raw,
-    time: raw.time || new Date(now).toLocaleTimeString()
-  }
-  const p = (entry.payload || '').trim()
-  let srcAddr: string | undefined
-  let host: string | undefined
-
-  const connMatch = /^\[(TCP|UDP)\]\s+([^\s]+)\s+-->\s+([^\s]+)\s+match\s+/.exec(p)
-  if (connMatch) {
-    const rawSrc = connMatch[2]
-    const procIdx = rawSrc.indexOf('(')
-    srcAddr = procIdx > 0 ? rawSrc.slice(0, procIdx) : rawSrc
-    host = stripPortLower(connMatch[3])
-  } else {
-    const dialMatch = /^\[(TCP|UDP)\]\s+dial\s+.*?-->\s+([^\s]+)\s+error:/.exec(p)
-    if (dialMatch) {
-      host = stripPortLower(dialMatch[2])
-    } else {
-      const dnsResolve = /^\[DNS\]\s+(?:resolve|cache hit)\s+([^\s]+)\s+/.exec(p)
-      if (dnsResolve) {
-        host = stripPortLower(dnsResolve[1])
-      } else {
-        const dnsAns = /^\[DNS\]\s+([^\s]+)\s+-->\s+(.+)$/.exec(p)
-        if (dnsAns) {
-          host = stripPortLower(dnsAns[1])
-          const rhs = dnsAns[2]
-          const bracketMatch = /\[([^\]]+)\]/.exec(rhs)
-          const ips = bracketMatch ? bracketMatch[1].split(/\s+/) : [rhs.trim().split(/\s+/)[0]]
-          for (const ip of ips) {
-            if (ip && host) ipToHostMap.set(ip.toLowerCase(), host)
-          }
-        } else {
-          const procErr = /^\[Process\].*?for\s+([^\s:]+):/.exec(p)
-          if (procErr) {
-            host = stripPortLower(procErr[1])
-          } else {
-            const authMatch = /^Auth success from\s+([^\s]+)\s+->/.exec(p)
-            if (authMatch) {
-              srcAddr = authMatch[1]
-            }
-          }
-        }
-      }
-    }
-  }
-
-  indexedLogs.push({ entry, timestamp: now, srcAddr, host })
-  if (indexedLogs.length > MAX_INDEXED_LOGS) {
-    indexedLogs.splice(0, indexedLogs.length - MAX_INDEXED_LOGS)
-  }
-  notifyLogsChanged?.()
-}
-
-const unsubConnLogs = window.electron.ipcRenderer.on(
-  'mihomoLogs',
-  (_e: unknown, ...args: unknown[]) => {
-    const log = args[0] as IMihomoLogInfo | undefined
-    if (log) parseAndIndexLog(log)
-  }
-)
-
-if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    unsubConnLogs()
-  })
-}
-
-function getLogsForConnection(conn: IMihomoConnectionDetail): IMihomoLogInfo[] {
-  const srcKey = `${conn.metadata.sourceIP}:${conn.metadata.sourcePort}`
-  const rawHost = (conn.metadata.host || conn.metadata.sniffHost || '').toLowerCase()
-  const dstIp = (conn.metadata.destinationIP || '').toLowerCase()
-  const mappedHost = rawHost || (dstIp ? ipToHostMap.get(dstIp) || dstIp : '')
-
-  const matched: IMihomoLogInfo[] = []
-  for (const item of indexedLogs) {
-    if (item.srcAddr && item.srcAddr === srcKey) {
-      matched.push(item.entry)
-    } else if (mappedHost && item.host && (item.host === mappedHost || item.host === dstIp)) {
-      matched.push(item.entry)
-    }
-  }
-  return matched
-}
-
-function getLastActivityTimestamp(conn: IMihomoConnectionDetail): number {
-  const startMs = dayjs(conn.start).valueOf()
-  if (conn.isActive === false) {
-    return closedAtByConnId.get(conn.id) ?? lastActivityByConnId.get(conn.id) ?? startMs
-  }
-  return lastActivityByConnId.get(conn.id) ?? startMs
-}
+const groupProperties = [
+  { key: 'none', label: 'None' },
+  { key: 'geosite', label: 'GeoSite' },
+  { key: 'app', label: 'App' },
+  { key: 'domain', label: 'Domain' },
+  { key: 'provider', label: 'Provider' },
+  { key: 'node', label: 'Node' }
+] as const
+type ActivityGrouping = (typeof groupProperties)[number]['key']
 
 function getBaseDomain(conn: IMihomoConnectionDetail): string {
   const raw =
@@ -215,121 +125,10 @@ function getBaseDomain(conn: IMihomoConnectionDetail): string {
   return getBaseDomainFromHost(raw)
 }
 
-function getConnectionTimelineEndMs(conn: IMihomoConnectionDetail, nowMs: number): number {
-  const connStart = dayjs(conn.start).valueOf()
-  if (conn.isActive !== false) return nowMs
-  const fallbackEnd = Number.isFinite(connStart) ? connStart + 1000 : nowMs
-  return Math.max(
-    fallbackEnd,
-    closedAtByConnId.get(conn.id) ?? lastActivityByConnId.get(conn.id) ?? fallbackEnd
-  )
-}
-
 function formatInspectTimestamp(ts: number): string {
   return dayjs(ts).isSame(dayjs(), 'day')
     ? dayjs(ts).format('HH:mm:ss')
     : dayjs(ts).format('MMM D, HH:mm:ss')
-}
-
-function mergeConnectionsIntoTimelineItems(
-  conns: IMihomoConnectionDetail[],
-  nowMs: number,
-  windowMs?: number,
-  windowEndMs?: number
-): TimelineItem[] {
-  const byKey = new Map<string, TimelineItem>()
-  const effectiveEnd = windowEndMs ?? nowMs
-  const windowStart = windowMs ? effectiveEnd - windowMs : 0
-
-  for (const conn of conns) {
-    const title =
-      conn.metadata.host || conn.metadata.sniffHost || conn.metadata.destinationIP || 'Unknown'
-    const subtitle = conn.metadata.process?.replace(/\.exe$/, '') || conn.metadata.sourceIP || ''
-    const key = `${title.toLowerCase()}::${subtitle.toLowerCase()}`
-    const connStart = dayjs(conn.start).valueOf()
-    if (windowEndMs !== undefined && (!Number.isFinite(connStart) || connStart > windowEndMs)) {
-      continue
-    }
-    const fallbackEnd = Number.isFinite(connStart) ? connStart + 1000 : nowMs
-    const connEnd = conn.isActive
-      ? nowMs
-      : Math.max(
-          fallbackEnd,
-          closedAtByConnId.get(conn.id) ?? lastActivityByConnId.get(conn.id) ?? fallbackEnd
-        )
-    if (windowMs && (!Number.isFinite(connEnd) || connEnd < windowStart)) {
-      continue
-    }
-    const chain = conn.chains[0] || 'DIRECT'
-    const total = conn.upload + conn.download
-    const isDirect = chain.toUpperCase() === 'DIRECT'
-    const span = {
-      id: conn.id,
-      startMs: connStart,
-      endMs: connEnd,
-      isActive: conn.isActive,
-      total,
-      badge: chain,
-      isDirect
-    }
-
-    const existing = byKey.get(key)
-    if (existing) {
-      existing.total += total
-      existing.startMs = Math.min(existing.startMs, connStart)
-      existing.endMs = Math.max(existing.endMs, connEnd)
-      existing.isActive = Boolean(existing.isActive || conn.isActive)
-      existing.spans?.push(span)
-    } else {
-      byKey.set(key, {
-        id: conn.id,
-        title,
-        subtitle,
-        processPath: conn.metadata.processPath || undefined,
-        total,
-        startMs: connStart,
-        endMs: connEnd,
-        isActive: conn.isActive,
-        badge: chain,
-        isDirect,
-        spans: [span]
-      })
-    }
-  }
-
-  for (const item of byKey.values()) {
-    const raw = item.spans
-    if (!raw || raw.length <= 1) continue
-    const sorted = [...raw].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
-    const merged = [sorted[0]]
-    for (let i = 1; i < sorted.length; i++) {
-      const next = sorted[i]
-      const curr = merged[merged.length - 1]
-      if (next.startMs <= curr.endMs) {
-        if (next.endMs >= curr.endMs) {
-          curr.id = next.id
-          curr.badge = next.badge
-          curr.isDirect = next.isDirect
-        }
-        curr.endMs = Math.max(curr.endMs, next.endMs)
-        curr.total = (curr.total ?? 0) + (next.total ?? 0)
-        curr.isActive = Boolean(curr.isActive || next.isActive)
-      } else {
-        merged.push(next)
-      }
-    }
-    item.spans = merged
-  }
-
-  const items = Array.from(byKey.values())
-  items.sort((a, b) => {
-    if (Boolean(a.isActive) !== Boolean(b.isActive)) {
-      return a.isActive ? -1 : 1
-    }
-    if (b.endMs !== a.endMs) return b.endMs - a.endMs
-    return b.startMs - a.startMs
-  })
-  return items
 }
 
 type TimelineWindow = TimelineTimeWindow
@@ -366,29 +165,34 @@ const Connections: React.FC<ConnectionsProps> = ({
   )
   const [timelineAnchor, setTimelineAnchor] = useState(() => Date.now())
   const [followNow, setFollowNow] = useState(true)
-  const [liveNowMs, setLiveNowMs] = useState(() => Date.now())
   const [historyResetKey, setHistoryResetKey] = useState(0)
   const [trendData, setTrendData] = useState<
     { timestamp: number; upload: number; download: number }[]
   >([])
   const [historySessions, setHistorySessions] = useState<TrafficUsageTimelineSession[]>([])
   const [loadingOverview, setLoadingOverview] = useState(true)
-  const [groupBy, setGroupBy] = useState<'none' | 'app' | 'domain' | 'provider' | 'node'>('none')
+  const [groupBy, setGroupBy] = useState<ActivityGrouping>('none')
+  const [service, setService] = useState<ServiceMatch>()
+  const [routeChanges, setRouteChanges] = useState<LastServiceChange[]>([])
+  const lastChange = routeChanges.at(-1)
   const isHistoryMode = timeWindow !== '1h'
   const pinnedOverviewEnd = followNow ? null : timelineAnchor
 
   useEffect(() => {
     if (!followNow) return
-    setLiveNowMs(Date.now())
+    setTimelineAnchor(Date.now())
     const timer = setInterval(() => {
-      setLiveNowMs(Date.now())
+      setTimelineAnchor(Date.now())
     }, 5000)
     return () => clearInterval(timer)
   }, [followNow, timeWindow])
 
   useEffect(() => {
     let cancelled = false
+    let loading = false
     const loadOverview = async (isInitial: boolean): Promise<void> => {
+      if (loading) return
+      loading = true
       if (isInitial) setLoadingOverview(true)
       try {
         const end = pinnedOverviewEnd ?? Date.now()
@@ -397,7 +201,16 @@ const Connections: React.FC<ConnectionsProps> = ({
         if (cancelled) return
         setTrendData(overview.trend)
         setHistorySessions(overview.sessions ?? [])
+      } catch (err) {
+        if (cancelled) return
+        if (isInitial) {
+          setTrendData([])
+          setHistorySessions([])
+          toast.error(formatBulkCloseError(err))
+        }
+        console.error('Failed to load traffic history', err)
       } finally {
+        loading = false
         if (!cancelled && isInitial) setLoadingOverview(false)
       }
     }
@@ -422,15 +235,38 @@ const Connections: React.FC<ConnectionsProps> = ({
     }
   }, [qWindow, defaultWindow])
   const [filter, setFilter] = useState(() => localStorage.getItem(CONNECTIONS_FILTER_KEY) || '')
+  const {
+    categories,
+    match: matchHost,
+    patterns,
+    loading: loadingGeoSite,
+    error: geoSiteError,
+    retry: retryGeoSite
+  } = useGeoSite()
+  const serviceFor = useServiceMatcher(categories)
+  const { recent, repair } = useServiceHealth()
+  const [cleared, setCleared] = useState(false)
   const { appConfig, patchAppConfig } = useAppConfig()
-  const { mutate: mutateRules } = useRules()
+  const { rules, mutate: mutateRules } = useRules()
+  const nextRoutes = useMemo(() => {
+    const next = new Map<string, string>()
+    const touched = new Set(routeChanges.flatMap((c) => c.hosts))
+    for (const rule of rules?.rules ?? []) {
+      if (!touched.size) break
+      const host = rule.payload?.toLowerCase()
+      if (
+        !rule.extra?.disabled &&
+        rule.type.toLowerCase() === 'domain' &&
+        host &&
+        touched.delete(host)
+      )
+        next.set(host, rule.proxy)
+    }
+    return next
+  }, [rules, routeChanges])
   const { nameProviders: proxyProvidersMap } = useProfileProxies()
   const appConfigValues: Partial<IAppConfig> = appConfig ?? {}
   const { connectionDirection = 'desc', connectionOrderBy = 'time' } = appConfigValues
-  const [allConnections, setAllConnections] = useState<IMihomoConnectionDetail[]>(cachedConnections)
-  const { resolveAppVisual } = useAppInfoRegistry(allConnections)
-  const [activeConnections, setActiveConnections] = useState<IMihomoConnectionDetail[]>([])
-  const [closedConnections, setClosedConnections] = useState<IMihomoConnectionDetail[]>([])
   const [statusFilter, setStatusFilter] = useState<'active' | 'closed' | 'all'>('all')
   const [isPaused, setIsPaused] = useState(false)
   const [routeFilter, setRouteFilter] = useState<'all' | 'proxied' | 'direct'>('all')
@@ -444,7 +280,37 @@ const Connections: React.FC<ConnectionsProps> = ({
     ruleValue: string
     data: LocalRuleEditor
   } | null>(null)
-  const [logTick, setLogTick] = useState(0)
+  const {
+    active: activeConnections,
+    closed: closedConnections,
+    latest,
+    trashClosedConnections
+  } = useLiveConnections(isPaused)
+  const allConnections = useMemo(
+    () => [...activeConnections, ...closedConnections],
+    [activeConnections, closedConnections]
+  )
+  const { resolveAppVisual } = useAppInfoRegistry(allConnections)
+  const hosts = useMemo(() => {
+    if (!patterns?.size) return []
+    const names = historySessions.map((item) => item.host)
+    if (!isHistoryMode) {
+      for (const { metadata } of allConnections) {
+        if (metadata.host) names.push(metadata.host)
+        if (metadata.sniffHost) names.push(metadata.sniffHost)
+      }
+    }
+    return names
+  }, [patterns, allConnections, historySessions, isHistoryMode])
+  const match = useGeoSitePatterns(patterns, matchHost, hosts)
+  const geoSiteLabel = useMemo(() => {
+    if (loadingGeoSite || geoSiteError || !categories.length) return undefined
+    return (host: string, sniffHost?: string): string =>
+      match(host || '') ??
+      (sniffHost && sniffHost !== host ? match(sniffHost) : undefined) ??
+      UNMATCHED_GEOSITE
+  }, [categories.length, geoSiteError, loadingGeoSite, match])
+  const { hasIssues, getLogs } = useConnectionLogs()
   const [notionFilters, setNotionFilters] = useState<NotionFilterRule[]>([])
   const {
     isBarOpen: isFilterBarOpen,
@@ -477,21 +343,6 @@ const Connections: React.FC<ConnectionsProps> = ({
     }
   }, [confirmBulkAction, timeWindow])
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null
-    notifyLogsChanged = () => {
-      if (timer !== null) return
-      timer = setTimeout(() => {
-        timer = null
-        setLogTick((v) => v + 1)
-      }, 250)
-    }
-    return () => {
-      notifyLogsChanged = null
-      if (timer !== null) clearTimeout(timer)
-    }
-  }, [])
-
   const getConnectionProviders = useCallback(
     (conn: IMihomoConnectionDetail): string[] =>
       getOutboundProviders(conn.chains[0], proxyProvidersMap),
@@ -503,11 +354,12 @@ const Connections: React.FC<ConnectionsProps> = ({
     [isHistoryMode, historySessions, proxyProvidersMap]
   )
 
-  const statusFilteredList = useMemo(() => {
-    if (statusFilter === 'active') return activeConnections
-    if (statusFilter === 'closed') return closedConnections
-    return [...activeConnections, ...closedConnections]
-  }, [statusFilter, activeConnections, closedConnections])
+  const statusFilteredList =
+    statusFilter === 'active'
+      ? activeConnections
+      : statusFilter === 'closed'
+        ? closedConnections
+        : allConnections
 
   const providerOptions = useMemo(() => {
     const counts = new Map<string, number>()
@@ -544,16 +396,6 @@ const Connections: React.FC<ConnectionsProps> = ({
       .map(([name, count]) => ({ name, count }))
   }, [statusFilteredList])
 
-  const activeConnectionsRef = useRef(activeConnections)
-  const closedConnectionsRef = useRef(closedConnections)
-  const allConnectionsRef = useRef(allConnections)
-
-  useEffect(() => {
-    activeConnectionsRef.current = activeConnections
-    closedConnectionsRef.current = closedConnections
-    allConnectionsRef.current = allConnections
-  }, [activeConnections, closedConnections, allConnections])
-
   useEffect(() => {
     localStorage.setItem(CONNECTIONS_FILTER_KEY, filter)
   }, [filter])
@@ -568,14 +410,33 @@ const Connections: React.FC<ConnectionsProps> = ({
     )
   }, [sheetInspect, activeConnections, closedConnections])
 
+  const checkIssues =
+    healthFilter === 'issues' ||
+    notionFilters.some((rule) => rule.propertyId === 'health' && isNotionRuleActive(rule))
+      ? hasIssues
+      : undefined
+
   const filteredConnections = useMemo(() => {
+    const scoped = service
+      ? statusFilteredList.filter(
+          ({ metadata: m }) => serviceFor(m.host || '', m.process, m.sniffHost)?.id === service.id
+        )
+      : statusFilteredList
     let filtered =
       filter === ''
-        ? statusFilteredList
-        : statusFilteredList.filter((connection) => {
+        ? scoped
+        : scoped.filter((connection) => {
             const providers = getConnectionProviders(connection).join(' ')
             const raw = `${JSON.stringify(connection)} ${providers}`
-            return includesIgnoreCase(raw, filter)
+            const { host, sniffHost } = connection.metadata
+            return (
+              includesIgnoreCase(raw, filter) ||
+              includesIgnoreCase(
+                serviceFor(host || '', connection.metadata.process, sniffHost)?.name,
+                filter
+              ) ||
+              includesIgnoreCase(geoSiteLabel?.(host, sniffHost), filter)
+            )
           })
 
     if (routeFilter === 'proxied') {
@@ -599,12 +460,7 @@ const Connections: React.FC<ConnectionsProps> = ({
       })
     }
 
-    if (healthFilter === 'issues') {
-      void logTick
-      filtered = filtered.filter((c) =>
-        getLogsForConnection(c).some((l) => l.type === 'error' || l.type === 'warning')
-      )
-    }
+    if (healthFilter === 'issues' && checkIssues) filtered = filtered.filter(checkIssues)
 
     if (notionFilters.some(isNotionRuleActive)) {
       const kindMap = new Map<string, NotionPropertyKind>([
@@ -630,13 +486,8 @@ const Connections: React.FC<ConnectionsProps> = ({
               return conn.chains[0]?.toUpperCase() === 'DIRECT' ? 'direct' : 'proxied'
             case 'status':
               return conn.isActive !== false ? 'active' : 'closed'
-            case 'health': {
-              void logTick
-              const hasIssues = getLogsForConnection(conn).some(
-                (l) => l.type === 'error' || l.type === 'warning'
-              )
-              return hasIssues ? 'issues' : 'healthy'
-            }
+            case 'health':
+              return checkIssues?.(conn) ? 'issues' : 'healthy'
             case 'provider':
               return getConnectionProviders(conn)
             case 'domain':
@@ -675,8 +526,8 @@ const Connections: React.FC<ConnectionsProps> = ({
           case 'time':
             comparison =
               (a.isActive !== false ? 1 : 0) - (b.isActive !== false ? 1 : 0) ||
-              getLastActivityTimestamp(a) - getLastActivityTimestamp(b) ||
-              dayjs(a.start).valueOf() - dayjs(b.start).valueOf()
+              a.lastActivityMs - b.lastActivityMs ||
+              a.startMs - b.startMs
             break
           case 'upload':
             comparison = a.upload - b.upload
@@ -698,6 +549,8 @@ const Connections: React.FC<ConnectionsProps> = ({
     return filtered
   }, [
     statusFilteredList,
+    service,
+    serviceFor,
     filter,
     routeFilter,
     selectedProvider,
@@ -705,22 +558,13 @@ const Connections: React.FC<ConnectionsProps> = ({
     selectedApp,
     healthFilter,
     notionFilters,
-    logTick,
+    checkIssues,
     localSortBy,
     connectionDirection,
     connectionOrderBy,
+    geoSiteLabel,
     getConnectionProviders
   ])
-
-  const trashClosedConnections = useCallback((trashIds: Set<string>): void => {
-    if (trashIds.size === 0) return
-    setAllConnections((allConns) => {
-      const filtered = allConns.filter((conn) => !trashIds.has(conn.id))
-      cachedConnections = filtered
-      return filtered
-    })
-    setClosedConnections((closedConns) => closedConns.filter((conn) => !trashIds.has(conn.id)))
-  }, [])
 
   const closeConnection = useCallback(
     (id: string): void => {
@@ -748,7 +592,7 @@ const Connections: React.FC<ConnectionsProps> = ({
           healthFilter,
           filter
         },
-        hasActiveNotionFilters: notionFilters.some(isNotionRuleActive),
+        hasActiveNotionFilters: Boolean(service) || notionFilters.some(isNotionRuleActive),
         isPaused,
         followNow,
         windowStartMs: windowEndMs - WINDOW_MS_MAP[timeWindow],
@@ -766,6 +610,7 @@ const Connections: React.FC<ConnectionsProps> = ({
       selectedApp,
       healthFilter,
       filter,
+      service,
       notionFilters,
       isPaused,
       followNow,
@@ -775,106 +620,29 @@ const Connections: React.FC<ConnectionsProps> = ({
   )
 
   const liveBulkClosePlan = useMemo(
-    () => buildLiveBulkClosePlan(liveNowMs),
-    [buildLiveBulkClosePlan, liveNowMs]
+    () => buildLiveBulkClosePlan(timelineAnchor),
+    [buildLiveBulkClosePlan, timelineAnchor]
   )
-
-  useEffect(() => {
-    let pendingInfo: IMihomoConnectionsInfo | undefined
-    let frameId: number | undefined
-
-    const updateConnections = (info: IMihomoConnectionsInfo): void => {
-      if (!info.connections) return
-      // O(n+m) merge using Map instead of O(n²) unionWith
-      const allConnsMap = new Map(allConnectionsRef.current.map((c) => [c.id, c]))
-      activeConnectionsRef.current.forEach((c) => allConnsMap.set(c.id, c))
-      const allConns = Array.from(allConnsMap.values())
-
-      const now = Date.now()
-      const prevConnMap = new Map(activeConnectionsRef.current.map((c) => [c.id, c]))
-      const activeConns = info.connections.map((conn) => {
-        const preConn = prevConnMap.get(conn.id)
-        const downloadSpeed = preConn ? conn.download - preConn.download : 0
-        const uploadSpeed = preConn ? conn.upload - preConn.upload : 0
-        if (!lastActivityByConnId.has(conn.id)) {
-          lastActivityByConnId.set(conn.id, dayjs(conn.start).valueOf())
-        } else if (downloadSpeed > 0 || uploadSpeed > 0) {
-          lastActivityByConnId.set(conn.id, now)
-        }
-        return {
-          ...conn,
-          isActive: true,
-          downloadSpeed,
-          uploadSpeed
-        }
-      })
-      // O(n+m) difference using Set instead of O(n²) differenceWith
-      const activeIdSet = new Set(activeConns.map((c) => c.id))
-      const closedConns = allConns
-        .filter((c) => !activeIdSet.has(c.id))
-        .map((conn) => {
-          if (!closedAtByConnId.has(conn.id)) {
-            closedAtByConnId.set(conn.id, now)
-          }
-          return {
-            ...conn,
-            isActive: false,
-            downloadSpeed: 0,
-            uploadSpeed: 0
-          }
-        })
-
-      const sliced = allConns.slice(-(activeConns.length + 200))
-      setActiveConnections(activeConns)
-      setClosedConnections(closedConns)
-      setAllConnections(sliced)
-      cachedConnections = sliced
-    }
-
-    const handler = (_e: unknown, ...args: unknown[]): void => {
-      const info = args[0] as IMihomoConnectionsInfo | undefined
-      if (!info || document.hidden) return
-
-      pendingInfo = info
-      if (frameId !== undefined) return
-      frameId = window.requestAnimationFrame(() => {
-        frameId = undefined
-        const latestInfo = pendingInfo
-        pendingInfo = undefined
-        if (latestInfo && !document.hidden) updateConnections(latestInfo)
-      })
-    }
-
-    let unsubscribe: (() => void) | null = null
-    if (!isPaused) {
-      unsubscribe = window.electron.ipcRenderer.on('mihomoConnections', handler)
-    }
-
-    return (): void => {
-      unsubscribe?.()
-      if (frameId !== undefined) window.cancelAnimationFrame(frameId)
-      pendingInfo = undefined
-    }
-  }, [isPaused])
 
   const togglePause = useCallback(() => {
     setIsPaused((prev) => !prev)
   }, [])
 
-  const proxiedCount = useMemo(
-    () => statusFilteredList.filter((c) => c.chains[0]?.toUpperCase() !== 'DIRECT').length,
-    [statusFilteredList]
-  )
   const directCount = useMemo(
-    () => statusFilteredList.filter((c) => c.chains[0]?.toUpperCase() === 'DIRECT').length,
+    () =>
+      statusFilteredList.reduce(
+        (count, conn) => count + Number(conn.chains[0]?.toUpperCase() === 'DIRECT'),
+        0
+      ),
     [statusFilteredList]
   )
+  const proxiedCount = statusFilteredList.length - directCount
   const issueCount = useMemo(() => {
-    void logTick
-    return statusFilteredList.filter((c) =>
-      getLogsForConnection(c).some((l) => l.type === 'error' || l.type === 'warning')
-    ).length
-  }, [statusFilteredList, logTick])
+    if (isHistoryMode) return 0
+    let count = 0
+    for (const conn of statusFilteredList) if (hasIssues(conn)) count++
+    return count
+  }, [statusFilteredList, hasIssues, isHistoryMode])
 
   const activeNotionFilterCount = useMemo(
     () => notionFilters.filter(isNotionRuleActive).length,
@@ -893,7 +661,7 @@ const Connections: React.FC<ConnectionsProps> = ({
       (healthFilter !== 'all' ? 1 : 0)
   const activeFilterCount = activeNotionFilterCount + legacyFilterCount
 
-  const resetAllFilters = useCallback(() => {
+  const clearActivityFilters = useCallback(() => {
     setNotionFilters([])
     setStatusFilter('all')
     setRouteFilter('all')
@@ -904,71 +672,118 @@ const Connections: React.FC<ConnectionsProps> = ({
     setFilter('')
     setShowSortPill(false)
     setIsFilterBarOpen(false)
+  }, [setIsFilterBarOpen])
+  function selectService(match: ServiceMatch) {
+    clearActivityFilters()
+    setSearchOpen(false)
+    setGroupBy('none')
+    setService(match)
+  }
+  const issues = Array.from(recent.values())
+    .reverse()
+    .map((event) => ({ ...event, service: serviceFor(event.host) }))
+    .filter((e) => e.service && (!service || e.service.id === service.id))
+  const activeRepair =
+    repair && (!service || serviceFor(repair.host)?.id === service.id) ? repair : undefined
+  const resetAllFilters = useCallback(() => {
+    clearActivityFilters()
+    setService(undefined)
     setLocalSortBy(null)
     void patchAppConfig({ connectionOrderBy: 'time', connectionDirection: 'desc' })
-  }, [patchAppConfig, setIsFilterBarOpen])
+  }, [patchAppConfig, clearActivityFilters])
 
-  const merged1hItems = useMemo((): TimelineItem[] | undefined => {
-    if (timeWindow !== '1h') return undefined
-    const effectiveEnd = followNow ? liveNowMs : timelineAnchor
-    const liveItems = mergeConnectionsIntoTimelineItems(
-      filteredConnections,
-      effectiveEnd,
-      WINDOW_MS_MAP[timeWindow],
-      followNow ? undefined : timelineAnchor
-    )
-    if (statusFilter === 'active' || historySessions.length === 0) {
-      return liveItems
-    }
-    const rawHistItems = filterAndSortHistorySessions({
-      sessions: historySessions,
+  const historyItems = useMemo((): TimelineItem[] => {
+    const baseItems = filterAndSortHistorySessions({
+      sessions: service
+        ? historySessions.filter((s) => serviceFor(s.host, s.process)?.id === service.id)
+        : historySessions,
+      serviceName: (host, process) => serviceFor(host, process)?.name,
       proxyProvidersMap,
       routeFilter,
       selectedProvider,
       selectedDomain,
       selectedApp,
       query: filter,
+      geoSiteLabel,
       sortBy: (localSortBy ?? connectionOrderBy) as ActivitySortKey,
       direction: connectionDirection
     })
-    const histItems = notionFilters.some(isNotionRuleActive)
-      ? (() => {
-          const kindMap = new Map<string, NotionPropertyKind>([
-            ['host', 'text'],
-            ['route', 'select'],
-            ['status', 'select'],
-            ['provider', 'select'],
-            ['domain', 'select'],
-            ['app', 'select']
-          ])
-          return rawHistItems.filter((item) =>
-            matchesAllNotionRules(item, notionFilters, kindMap, (entry, propId) => {
-              switch (propId) {
-                case 'host':
-                  return entry.title
-                case 'route':
-                  return entry.isDirect ? 'direct' : 'proxied'
-                case 'status':
-                  return entry.isActive ? 'active' : 'closed'
-                case 'provider':
-                  return getOutboundProviders(entry.badge, proxyProvidersMap)
-                case 'domain':
-                  return getBaseDomainFromHost(entry.title)
-                case 'app':
-                  return entry.subtitle || 'System'
-                default:
-                  return ''
-              }
-            })
-          )
-        })()
-      : rawHistItems
+    const kindMap = new Map<string, NotionPropertyKind>([
+      ['host', 'text'],
+      ['route', 'select'],
+      ['provider', 'select'],
+      ['domain', 'select'],
+      ['app', 'select']
+    ])
+    if (!isHistoryMode) kindMap.set('status', 'select')
+    const filtered = !notionFilters.some(isNotionRuleActive)
+      ? baseItems
+      : baseItems.filter((item) =>
+          matchesAllNotionRules(item, notionFilters, kindMap, (entry, propId) => {
+            switch (propId) {
+              case 'host':
+                return entry.title
+              case 'route':
+                return entry.isDirect ? 'direct' : 'proxied'
+              case 'status':
+                return isHistoryMode ? '' : 'closed'
+              case 'provider':
+                return getOutboundProviders(entry.badge, proxyProvidersMap)
+              case 'domain':
+                return getBaseDomainFromHost(entry.title)
+              case 'app':
+                return entry.subtitle || 'System'
+              default:
+                return ''
+            }
+          })
+        )
+    return filtered.map((item) => {
+      const visual = resolveAppVisual(item.subtitle, item.processPath)
+      return {
+        ...item,
+        appIcon: visual.icon,
+        appLabel: visual.label,
+        appKind: visual.kind
+      }
+    })
+  }, [
+    isHistoryMode,
+    historySessions,
+    service,
+    serviceFor,
+    proxyProvidersMap,
+    filter,
+    geoSiteLabel,
+    routeFilter,
+    selectedProvider,
+    selectedDomain,
+    selectedApp,
+    notionFilters,
+    localSortBy,
+    connectionOrderBy,
+    connectionDirection,
+    resolveAppVisual
+  ])
+
+  const merged1hItems = useMemo((): TimelineItem[] | undefined => {
+    if (timeWindow !== '1h') return undefined
+    const liveItems = mergeConnectionsIntoTimelineItems(
+      filteredConnections,
+      timelineAnchor,
+      WINDOW_MS_MAP[timeWindow],
+      followNow ? undefined : timelineAnchor,
+      serviceFor
+    )
+    if (statusFilter === 'active' || historyItems.length === 0) {
+      return liveItems
+    }
     const liveByKey = new Map<string, TimelineItem>()
     for (const item of liveItems) {
       liveByKey.set(`${item.title.toLowerCase()}::${(item.subtitle ?? '').toLowerCase()}`, item)
     }
     const extraHist: TimelineItem[] = []
-    for (const h of histItems) {
+    for (const h of historyItems) {
       const key = `${h.title.toLowerCase()}::${(h.subtitle ?? '').toLowerCase()}`
       const existing = liveByKey.get(key)
       if (!existing) {
@@ -994,93 +809,27 @@ const Connections: React.FC<ConnectionsProps> = ({
   }, [
     timeWindow,
     filteredConnections,
-    liveNowMs,
     followNow,
     timelineAnchor,
     statusFilter,
-    historySessions,
-    proxyProvidersMap,
-    routeFilter,
-    selectedProvider,
-    selectedDomain,
-    selectedApp,
-    filter,
-    notionFilters,
-    localSortBy,
-    connectionOrderBy,
-    connectionDirection,
+    historyItems,
+    serviceFor,
     resolveAppVisual
   ])
 
-  const historyItems = useMemo((): TimelineItem[] | undefined => {
-    if (!isHistoryMode) return undefined
-    const baseItems = filterAndSortHistorySessions({
-      sessions: historySessions,
-      proxyProvidersMap,
-      routeFilter,
-      selectedProvider,
-      selectedDomain,
-      selectedApp,
-      query: filter,
-      sortBy: (localSortBy ?? connectionOrderBy) as ActivitySortKey,
-      direction: connectionDirection
-    })
-    const kindMap = new Map<string, NotionPropertyKind>([
-      ['host', 'text'],
-      ['route', 'select'],
-      ['provider', 'select'],
-      ['domain', 'select'],
-      ['app', 'select']
-    ])
-    const filtered = !notionFilters.some(isNotionRuleActive)
-      ? baseItems
-      : baseItems.filter((item) =>
-          matchesAllNotionRules(item, notionFilters, kindMap, (entry, propId) => {
-            switch (propId) {
-              case 'host':
-                return entry.title
-              case 'route':
-                return entry.isDirect ? 'direct' : 'proxied'
-              case 'provider':
-                return getOutboundProviders(entry.badge, proxyProvidersMap)
-              case 'domain':
-                return getBaseDomainFromHost(entry.title)
-              case 'app':
-                return entry.subtitle || 'System'
-              default:
-                return ''
-            }
-          })
-        )
-    return filtered.map((item) => {
-      const visual = resolveAppVisual(item.subtitle, item.processPath)
-      return {
-        ...item,
-        appIcon: visual.icon,
-        appLabel: visual.label,
-        appKind: visual.kind
-      }
-    })
-  }, [
-    isHistoryMode,
-    historySessions,
-    proxyProvidersMap,
-    filter,
-    routeFilter,
-    selectedProvider,
-    selectedDomain,
-    selectedApp,
-    notionFilters,
-    localSortBy,
-    connectionOrderBy,
-    connectionDirection,
-    resolveAppVisual
-  ])
-
+  const activityItems = useMemo(
+    () =>
+      (isHistoryMode ? historyItems : (merged1hItems ?? [])).map((item) =>
+        item.isHistorical ? { ...item, service: serviceFor(item.title, item.subtitle) } : item
+      ),
+    [isHistoryMode, historyItems, merged1hItems, serviceFor]
+  )
   const timelineGroups = useMemo((): TimelineGroup[] | undefined => {
     if (groupBy === 'none') return undefined
-    const sourceItems = isHistoryMode ? historyItems : merged1hItems
-    if (!sourceItems) return undefined
+    const sourceItems = activityItems
+    if (groupBy === 'geosite') {
+      return geoSiteLabel ? groupActivityByGeoSite(sourceItems, geoSiteLabel) : undefined
+    }
     const map = new Map<string, TimelineItem[]>()
     for (const item of sourceItems) {
       let keys: string[]
@@ -1109,7 +858,7 @@ const Connections: React.FC<ConnectionsProps> = ({
         items: groupItems
       }
     })
-  }, [isHistoryMode, groupBy, historyItems, merged1hItems, proxyProvidersMap])
+  }, [groupBy, activityItems, proxyProvidersMap, geoSiteLabel])
 
   const notionFilterProperties = useMemo<NotionFilterPropertyDef[]>(() => {
     const scopedProviderOptions = historyFilterStats
@@ -1250,18 +999,6 @@ const Connections: React.FC<ConnectionsProps> = ({
     isHistoryMode
   )
 
-  const groupProperties = useMemo(
-    () =>
-      [
-        { key: 'none', label: 'None' },
-        { key: 'app', label: 'App' },
-        { key: 'domain', label: 'Domain' },
-        { key: 'provider', label: 'Provider' },
-        { key: 'node', label: 'Node' }
-      ] as const,
-    []
-  )
-
   const notionSortProperties = useMemo<NotionSortPropertyDef[]>(
     () =>
       sortProperties.map((prop) => ({
@@ -1335,7 +1072,9 @@ const Connections: React.FC<ConnectionsProps> = ({
         value={filter}
         onChange={setFilter}
         placeholder={
-          isHistoryMode ? 'Search host, app, or outbound...' : 'Search host, app, or rule...'
+          isHistoryMode
+            ? 'Search service, host, app or outbound...'
+            : 'Search service, host, app or rule...'
         }
         ariaLabel="Search"
       />
@@ -1359,7 +1098,7 @@ const Connections: React.FC<ConnectionsProps> = ({
         isOpen={isSettingsOpen}
         onOpenChange={(open) => {
           if (open && followNow) {
-            setLiveNowMs(Date.now())
+            setTimelineAnchor(Date.now())
           }
           setIsSettingsOpen(open)
         }}
@@ -1444,15 +1183,17 @@ const Connections: React.FC<ConnectionsProps> = ({
 
             <div className="space-y-1.5">
               <div className="px-1 text-2xs font-medium text-default-500">Group by</div>
-              <div className="flex flex-wrap gap-1">
+              <div className="grid grid-cols-3 gap-1" role="group" aria-label="Group by">
                 {groupProperties.map((prop) => {
                   const selectedGroup = groupBy === prop.key
                   return (
                     <button
                       key={prop.key}
                       type="button"
+                      data-activity-group-by={prop.key}
+                      aria-pressed={selectedGroup}
                       onClick={() => setGroupBy(prop.key)}
-                      className={`min-h-7 px-2.5 rounded-lg text-xs transition-colors ${
+                      className={`min-h-9 sm:min-h-7 px-1 rounded-lg text-xs transition-colors ${
                         selectedGroup
                           ? 'bg-primary/14 text-primary font-medium'
                           : 'bg-content2/60 text-default-600 hover:bg-default-100 hover:text-foreground'
@@ -1466,7 +1207,53 @@ const Connections: React.FC<ConnectionsProps> = ({
             </div>
 
             <div className="space-y-0.5 pt-2 border-t border-divider/60">
-              <div className="px-1 pb-0.5 text-2xs font-medium text-default-500">Actions</div>
+              <div className="px-1 pb-0.5 text-2xs font-medium text-default-500">Services</div>
+              <div className="flex items-center justify-between px-1 py-1">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="accent-primary"
+                    disabled={appConfig?.enableTrafficLogger === false}
+                    checked={
+                      appConfig?.serviceLearning !== false &&
+                      appConfig?.enableTrafficLogger !== false
+                    }
+                    onChange={(e) => {
+                      setCleared(false)
+                      void patchAppConfig({ serviceLearning: e.target.checked })
+                    }}
+                  />
+                  Learn on this device
+                </label>
+                <button
+                  type="button"
+                  title="Clear learned service associations"
+                  className="px-1 text-default-500 hover:text-foreground"
+                  onClick={() => {
+                    clearServiceLearning()
+                    setCleared(true)
+                  }}
+                >
+                  {cleared ? 'Cleared' : 'Clear'}
+                </button>
+              </div>
+              {supportsRepair() && (
+                <label className="flex items-start cursor-pointer gap-1.5 px-1 py-1">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 accent-primary"
+                    checked={!!appConfig?.serviceAutoRepair}
+                    onChange={(e) => void patchAppConfig({ serviceAutoRepair: e.target.checked })}
+                  />
+                  <span>
+                    Auto-repair routes
+                    <span className="block mt-0.5 text-[11px] leading-4 text-default-500">
+                      Test the affected host and temporarily retry within its automatic proxy group.
+                    </span>
+                  </span>
+                </label>
+              )}
+              <div className="px-1 pt-2 pb-0.5 text-2xs font-medium text-default-500">Actions</div>
               <button
                 type="button"
                 onClick={() => {
@@ -1520,7 +1307,9 @@ const Connections: React.FC<ConnectionsProps> = ({
                     ) : (
                       <>
                         <CgClose className="size-3.5" />
-                        <span>{t('connections.closeAll')}</span>
+                        <span>
+                          {service ? 'Close filtered connections' : t('connections.closeAll')}
+                        </span>
                       </>
                     )}
                   </button>
@@ -1650,8 +1439,8 @@ const Connections: React.FC<ConnectionsProps> = ({
 
               const reconciled = reconcileBulkCloseSnapshot({
                 snapshot: confirmBulkAction.snapshot,
-                activeConnections: activeConnectionsRef.current,
-                closedConnections: closedConnectionsRef.current
+                activeConnections: latest.current.active,
+                closedConnections: latest.current.closed
               })
               const result = await executeBulkClose({
                 reconciled,
@@ -1726,7 +1515,7 @@ const Connections: React.FC<ConnectionsProps> = ({
             <ConnectionInspectorPanel
               connection={inspectedConnection}
               laneConnections={inspectedLaneConnections}
-              getLogs={getLogsForConnection}
+              getLogs={getLogs}
               tab={sheetInspect.tab}
               onTabChange={(tab) => setSheetInspect((prev) => (prev ? { ...prev, tab } : null))}
               onReroute={(target) => {
@@ -1798,25 +1587,66 @@ const Connections: React.FC<ConnectionsProps> = ({
         </div>
       )}
 
+      {groupBy === 'geosite' && !loadingGeoSite && !geoSiteLabel && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 px-3 py-1 text-xs text-default-500"
+        >
+          <span>GeoSite unavailable. Showing ungrouped activity.</span>
+          <button
+            type="button"
+            onClick={retryGeoSite}
+            className="min-h-8 px-2 rounded-lg text-primary hover:bg-default-100"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {timeWindow === '1h' && !isPaused && (
+        <ServiceIssues
+          issues={issues}
+          repair={activeRepair}
+          selected={!!service}
+          onSelect={selectService}
+          resolve={serviceFor}
+        />
+      )}
       <div className="flex-1 min-h-0 overflow-hidden">
         <ConnectionTimeline
           connections={timeWindow === '1h' ? filteredConnections : undefined}
-          items={timeWindow === '1h' ? merged1hItems : historyItems}
+          key={service?.id ?? 'all-activity'}
+          items={activityItems}
+          onServiceClick={selectService}
+          nextRoutes={nextRoutes}
+          serviceBar={
+            service &&
+            ((visibleItems) => (
+              <ServiceActivityBar
+                key={service.id}
+                service={service}
+                items={visibleItems}
+                failures={
+                  timeWindow === '1h' && !isPaused && !filter && !activeFilterCount ? issues : []
+                }
+                change={lastChange?.service.id === service.id ? lastChange : undefined}
+                onChange={(value) =>
+                  setRouteChanges((prev) => (value ? [...prev, value] : prev.slice(0, -1)))
+                }
+                onBack={() => {
+                  clearActivityFilters()
+                  setService(undefined)
+                }}
+              />
+            ))
+          }
           groups={timelineGroups}
-          trendData={trendData}
-          isLoading={loadingOverview}
+          trendData={service ? [] : trendData}
+          isLoading={loadingOverview || (groupBy === 'geosite' && loadingGeoSite)}
           windowMs={WINDOW_MS_MAP[timeWindow]}
           timeWindow={timeWindow}
           onChangeTimeWindow={setTimeWindow}
           anchorEnd={timelineAnchor}
           followNow={followNow}
-          onChangeAnchor={(nextAnchor, nextFollow) => {
-            setTimelineAnchor(nextAnchor)
-            setFollowNow(nextFollow)
-          }}
-          getConnectionEndMs={(conn) =>
-            closedAtByConnId.get(conn.id) ?? lastActivityByConnId.get(conn.id)
-          }
           onSelectItem={(item, view, matchedConn) => {
             setSheetInspect({
               item,

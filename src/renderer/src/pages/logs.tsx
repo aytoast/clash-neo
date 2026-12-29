@@ -1,9 +1,11 @@
 import BasePage from '@renderer/components/base/base-page'
+import { clearLogs, readLogs, subscribeLogs } from '@renderer/components/logs/session-logs'
 import LogItem from '@renderer/components/logs/log-item'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, useReducedMotion } from 'motion/react'
-import { Input } from '@heroui/react'
+import { Input } from '@renderer/components/ui/input'
+import { LuX } from 'react-icons/lu'
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso'
 import { IoLocationSharp } from 'react-icons/io5'
 import { CgTrash } from 'react-icons/cg'
@@ -12,7 +14,6 @@ import { includesIgnoreCase } from '@renderer/utils/includes'
 
 const LOGS_FILTER_KEY = 'logs-filter'
 const LOGS_LEVEL_FILTER_KEY = 'logs-level-filter'
-const MAX_CACHED_LOGS = 500
 const LOG_RENDER_INTERVAL_MS = 100
 const logLevelOrder: Record<LogLevel, number> = {
   silent: 0,
@@ -20,42 +21,6 @@ const logLevelOrder: Record<LogLevel, number> = {
   warning: 2,
   info: 3,
   debug: 4
-}
-
-const cachedLogs: {
-  log: IMihomoLogInfo[]
-  trigger: ((i: IMihomoLogInfo[]) => void) | null
-  clean: () => void
-} = {
-  log: [],
-  trigger: null,
-  clean(): void {
-    this.log = []
-    if (this.trigger !== null) {
-      this.trigger(this.log)
-    }
-  }
-}
-
-const onLog = (_e: unknown, ...args: unknown[]): void => {
-  const log = args[0] as IMihomoLogInfo
-  log.time = new Date().toLocaleString()
-  cachedLogs.log.push(log)
-  if (cachedLogs.log.length > MAX_CACHED_LOGS) {
-    cachedLogs.log.splice(0, cachedLogs.log.length - MAX_CACHED_LOGS)
-  }
-  cachedLogs.trigger?.(cachedLogs.log)
-}
-
-// Keep streaming while this page is hidden so returning users can see intervening logs.
-// The session cache is bounded by MAX_CACHED_LOGS, so stopping on unmount hurts UX
-// without providing meaningful memory savings.
-const unsubscribeLogs = window.electron.ipcRenderer.on('mihomoLogs', onLog)
-
-if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    unsubscribeLogs()
-  })
 }
 
 interface LogsProps {
@@ -66,7 +31,7 @@ const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
   const { t } = useTranslation()
   const reducedMotion = useReducedMotion()
   const navigate = useNavigate()
-  const [logs, setLogs] = useState<IMihomoLogInfo[]>(cachedLogs.log)
+  const [logs, setLogs] = useState(readLogs)
   const [filter, setFilter] = useState(() => {
     return localStorage.getItem(LOGS_FILTER_KEY) || ''
   })
@@ -98,19 +63,18 @@ const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
   }, [levelFilter])
 
   useEffect(() => {
-    const old = cachedLogs.trigger
     let renderTimer: ReturnType<typeof setTimeout> | null = null
 
-    cachedLogs.trigger = (): void => {
+    const unsubscribe = subscribeLogs(() => {
       if (renderTimer !== null) return
       renderTimer = setTimeout(() => {
         renderTimer = null
-        setLogs([...cachedLogs.log])
+        setLogs(readLogs())
       }, LOG_RENDER_INTERVAL_MS)
-    }
+    })
 
     return (): void => {
-      cachedLogs.trigger = old
+      unsubscribe()
       if (renderTimer !== null) {
         clearTimeout(renderTimer)
       }
@@ -162,7 +126,7 @@ const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
         type="button"
         title={t('logs.clear')}
         aria-label={t('logs.clear')}
-        onClick={() => cachedLogs.clean()}
+        onClick={clearLogs}
         className="h-7 w-7 inline-flex items-center justify-center rounded-md text-danger hover:bg-danger/10 transition-colors"
       >
         <CgTrash className="text-base" />
@@ -174,17 +138,25 @@ const Logs: React.FC<LogsProps> = ({ embedded = false }: LogsProps) => {
     <div className="flex flex-col h-full w-full">
       <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-divider shrink-0">
         <div className="w-full flex flex-wrap px-4 py-2 min-h-[40px] items-center justify-between gap-2">
-          <Input
-            size="sm"
-            value={filter}
-            placeholder={t('logs.filter')}
-            isClearable
-            className="min-w-[160px] flex-1 max-w-sm"
-            classNames={{
-              inputWrapper: 'h-7 min-h-7 bg-content1/60 border border-divider shadow-none'
-            }}
-            onValueChange={setFilter}
-          />
+          <div className="relative min-w-[160px] flex-1 max-w-sm">
+            <Input
+              value={filter}
+              placeholder={t('logs.filter')}
+              aria-label={t('logs.filter')}
+              className="h-7 border-divider bg-content1/60 pr-7 text-xs shadow-none"
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            {filter && (
+              <button
+                type="button"
+                aria-label="Clear filter"
+                onClick={() => setFilter('')}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-default-400 hover:bg-content2 hover:text-foreground"
+              >
+                <LuX className="size-3.5" />
+              </button>
+            )}
+          </div>
           {headerControls}
         </div>
       </div>

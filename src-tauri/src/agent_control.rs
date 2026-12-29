@@ -135,7 +135,10 @@ async fn handle_conn(
             let proxy = body.get("proxy").and_then(|v| v.as_str()).unwrap_or("");
             mihomo.change_proxy(&app, group, proxy).await
         }
-        ("PATCH", "/config/app") => patch_app_config(&paths, body),
+        ("PATCH", "/config/app") => patch_app_config(&paths, body).and_then(|next| {
+            mihomo.apply_traffic_config(&next)?;
+            Ok(next)
+        }),
         ("PATCH", "/config/mihomo") => {
             let next = patch_mihomo_config(&paths, body)?;
             let _ = mihomo.hot_reload(&app).await;

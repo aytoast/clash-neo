@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+import { convertSourceContent } from './source-conversion'
 
 const calls = vi.hoisted(() => ({ convert: vi.fn() }))
 vi.mock('../utils/dirs', () => ({ mihomoWorkDir: () => 'test-work' }))
 vi.mock('./proxy-format-converter', () => ({ convertProxySource: calls.convert }))
-import { convertSourceContent } from './source-conversion'
 
 describe('source conversion entry point', () => {
   it('uses the installed converter and forwards the selected format', async () => {

@@ -5,7 +5,11 @@ import {
   type TrafficUsageSample,
   type TrafficUsageWriteBatch
 } from '../../shared/trafficUsage'
-import { closeTrafficUsageDatabase, writeTrafficUsage } from './database'
+import {
+  clearTrafficUsage as clearDatabase,
+  closeTrafficUsageDatabase,
+  writeTrafficUsage
+} from './database'
 
 const FLUSH_DELAY_MS = 5000
 const recorderLogger = createLogger('TrafficUsage')
@@ -50,7 +54,7 @@ export function setTrafficUsageEnabled(nextEnabled: boolean): void {
 }
 
 export function recordTrafficUsage(info: IMihomoConnectionsInfo): void {
-  if (__LEGACY_BUILD__ || !enabled) return
+  if (__LEGACY_BUILD__ || !enabled || shuttingDown) return
   const shouldFlush = accumulator.addSnapshot(info)
   if (accumulator.droppedCount !== lastDroppedCount) {
     lastDroppedCount = accumulator.droppedCount
@@ -88,16 +92,26 @@ export async function flushTrafficUsage(): Promise<void> {
   return inFlight
 }
 
+async function drainTrafficUsage(): Promise<void> {
+  clearFlushTimer()
+  if (inFlight) await inFlight
+  // A retry owns an older batch. New samples remain in the accumulator.
+  if (retryBatch) await flushTrafficUsage()
+  if (!retryBatch && accumulator.pendingSize) await flushTrafficUsage()
+}
+
+export async function clearTrafficUsage(): Promise<void> {
+  // Order buffered writes before the worker's clear request. Keep connection
+  // counters so the next snapshot only adds bytes transferred after the clear.
+  await drainTrafficUsage()
+  if (retryBatch) throw new Error('Traffic database write pending. Retry clearing history.')
+  await clearDatabase()
+}
+
 export async function closeTrafficUsage(): Promise<void> {
   if (__LEGACY_BUILD__) return
   shuttingDown = true
-  clearFlushTimer()
-  if (inFlight) await inFlight
-  clearFlushTimer()
-  if (enabled && (retryBatch || accumulator.pendingSize > 0)) {
-    await flushTrafficUsage()
-    if (inFlight) await inFlight
-  }
+  await drainTrafficUsage()
   enabled = false
   accumulator.setEnabled(false)
   await closeTrafficUsageDatabase()

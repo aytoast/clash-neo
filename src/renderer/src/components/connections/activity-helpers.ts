@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import type { ServiceMatch } from '../../utils/service-attribution'
 import type { TrafficUsageTimelineSession } from '../../../../shared/trafficUsage'
 import { cleanNodeName } from '../../utils/clean-nodes'
 import { includesIgnoreCase } from '../../utils/includes'
@@ -22,8 +23,10 @@ export interface ActivityTimelineSpan {
 }
 
 export interface ActivityTimelineItem {
+  service?: ServiceMatch
   id: string
   title: string
+  sniffHost?: string
   subtitle?: string
   processPath?: string
   appIcon?: string
@@ -37,6 +40,31 @@ export interface ActivityTimelineItem {
   badge?: string
   isDirect?: boolean
   spans?: ActivityTimelineSpan[]
+}
+
+export const UNMATCHED_GEOSITE = 'Unmatched'
+
+export function groupActivityByGeoSite(
+  items: ActivityTimelineItem[],
+  geoSiteLabel: (host: string, sniffHost?: string) => string
+) {
+  const matches = new Map<string, ActivityTimelineItem[]>()
+  const unmatched: ActivityTimelineItem[] = []
+  for (const item of items) {
+    const label = geoSiteLabel(item.title, item.sniffHost)
+    if (label === UNMATCHED_GEOSITE) {
+      unmatched.push(item)
+      continue
+    }
+    const group = matches.get(label)
+    if (group) group.push(item)
+    else matches.set(label, [item])
+  }
+  if (unmatched.length) matches.set(UNMATCHED_GEOSITE, unmatched)
+  return Array.from(matches, ([label, members]) => {
+    const geoSite = label === UNMATCHED_GEOSITE ? 'unmatched' : label
+    return { key: `geosite:${geoSite}`, label, geoSite, items: members }
+  })
 }
 
 export interface FilterOptionCount {
@@ -210,6 +238,8 @@ export function filterAndSortHistorySessions(params: {
   selectedDomain: string
   selectedApp: string
   query: string
+  geoSiteLabel?: (host: string) => string
+  serviceName?: (host: string, process?: string) => string | undefined
   sortBy: ActivitySortKey
   direction: 'asc' | 'desc'
 }): ActivityTimelineItem[] {
@@ -241,7 +271,9 @@ export function filterAndSortHistorySessions(params: {
         !includesIgnoreCase(s.process, q) &&
         !includesIgnoreCase(cleanProc, q) &&
         !includesIgnoreCase(s.outbound, q) &&
-        !includesIgnoreCase(providerText, q)
+        !includesIgnoreCase(providerText, q) &&
+        !includesIgnoreCase(params.geoSiteLabel?.(s.host), q) &&
+        !includesIgnoreCase(params.serviceName?.(s.host, s.process), q)
       ) {
         return false
       }

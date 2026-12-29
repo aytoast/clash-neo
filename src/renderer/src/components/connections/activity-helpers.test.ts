@@ -13,10 +13,12 @@ import {
   formatActivityTimingLabel,
   formatDurationShort,
   getFeedAxisLabels,
+  groupActivityByGeoSite,
   matchConnectionForFeedItem,
   reconcileBulkCloseSnapshot,
   resolveBulkClosePlan,
   resolveEffectiveSortKey,
+  UNMATCHED_GEOSITE,
   type ActivityTimelineItem
 } from './activity-helpers'
 import ConnectionTimeline, {
@@ -608,6 +610,39 @@ describe('history activity filters and sorting', () => {
     'HK-01': ['AirportA']
   }
 
+  it('searches the same GeoSite labels that group live and historical activity', () => {
+    const geoSiteLabel = (host: string, sniffHost?: string) =>
+      [host, sniffHost].includes('api.github.com') ? 'DEVELOPER' : UNMATCHED_GEOSITE
+    const history = filterAndSortHistorySessions({
+      sessions,
+      proxyProvidersMap: providersMap,
+      routeFilter: 'all',
+      selectedProvider: 'all',
+      selectedDomain: 'all',
+      selectedApp: 'all',
+      query: 'developer',
+      geoSiteLabel,
+      sortBy: 'time',
+      direction: 'desc'
+    })
+    expect(history.map((item) => item.title)).toEqual(['api.github.com'])
+
+    const live = {
+      id: 'now',
+      title: '192.0.2.1',
+      sniffHost: 'api.github.com',
+      startMs: 2100,
+      endMs: 2300,
+      total: 10,
+      isActive: true
+    }
+    const unknown = { ...live, id: 'ip-only', sniffHost: undefined }
+    const groups = groupActivityByGeoSite([unknown, live, ...history], geoSiteLabel)
+    expect(groups.map((group) => group.label)).toEqual(['DEVELOPER', 'Unmatched'])
+    expect(groups[0].items).toEqual([live, ...history])
+    expect(groups[1].items).toEqual([unknown])
+  })
+
   it('derives accurate filter counts and options from history sessions', () => {
     const stats = buildHistoryFilterStats(sessions, providersMap)
     expect(stats.totalCount).toBe(3)
@@ -925,6 +960,55 @@ describe('ConnectionTimeline direction, responsiveness, overflow, and historical
       })
     ).toBe(true)
     expect(onSelectConnection).toHaveBeenCalledWith(liveConn, 'details')
+  })
+
+  it('keeps services flat and limits route selection to hosts in the current view', () => {
+    const endMs = 1700000000000
+    const item = {
+      id: 'cdn',
+      title: 'example.cloudfront.net',
+      service: { id: 'chatgpt', name: 'ChatGPT', routable: false, evidence: 'App only' },
+      subtitle: 'ChatGPT',
+      total: 2048,
+      startMs: endMs - 20_000,
+      endMs: endMs - 10_000,
+      badge: 'SG'
+    }
+    const props = {
+      items: [
+        item,
+        {
+          ...item,
+          id: 'old',
+          title: 'old.example.org',
+          startMs: endMs - 7_200_000,
+          endMs: endMs - 7_140_000
+        }
+      ],
+      anchorEnd: endMs,
+      followNow: false,
+      windowMs: 3_600_000,
+      trendData: [],
+      onServiceClick: vi.fn()
+    }
+    const flat = renderToStaticMarkup(React.createElement(ConnectionTimeline, props))
+    expect(flat).toContain('View all ChatGPT activity')
+    expect(flat).toContain('Excluded from routing')
+    expect(flat).toContain('Domain')
+    const visible: string[] = []
+    const filtered = renderToStaticMarkup(
+      React.createElement(ConnectionTimeline, {
+        ...props,
+        serviceBar: (rows) => {
+          visible.push(...rows.map((r) => r.title))
+          return 'ChatGPT'
+        }
+      })
+    )
+    expect(visible).toEqual(['example.cloudfront.net'])
+    expect(filtered).toContain('View only')
+    expect(filtered).toContain('Transferred')
+    expect(filtered).not.toContain('data-activity-service')
   })
 
   it('renders DevTools waterfall overview, clips group labels, and orders ticks left-to-right', () => {

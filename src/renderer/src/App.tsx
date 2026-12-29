@@ -2,12 +2,13 @@ import { useTheme } from '@renderer/hooks/use-theme'
 import { MotionConfig } from 'motion/react'
 import { Suspense, useCallback, useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
-import routes, { useDeferredRoutePreload } from '@renderer/routes'
+import routes from '@renderer/routes'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { applyTheme, setNativeTheme, setTitleBarOverlay } from '@renderer/utils/ipc'
 import { platform } from '@renderer/utils/init'
 import { TitleBarOverlayOptions } from 'electron'
+import { useServiceMonitor } from '@renderer/hooks/use-service-health'
 import { useTrafficLogger } from '@renderer/hooks/use-traffic-logger'
 import { useDnsOverrideAutoDisabledNotice } from '@renderer/hooks/use-dns-override-notice'
 import { createTourDriver, getDriver, startTourIfNeeded } from '@renderer/utils/tour'
@@ -17,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import { DEFAULT_ENABLE_TRAFFIC_LOGGER } from '../../shared/appConfig'
 import MobileShell from './components/mobile/mobile-shell'
 import CommandPalette from './components/base/command-palette'
+import SplashScreen from './components/base/splash-screen'
 import { getSiderCardByPath } from './utils/sider'
 import { markInitialContentPartReady } from './utils/startup'
 
@@ -55,9 +57,9 @@ const App: React.FC = () => {
     rememberSelectedSiderCard = false
   } = appConfig || {}
   useTrafficLogger(enableTrafficLogger)
+  useServiceMonitor(appConfig, profileConfig?.current)
   useDnsOverrideAutoDisabledNotice()
 
-  useDeferredRoutePreload()
   const { setTheme, systemTheme } = useTheme()
   const navigate = useNavigate()
   const page = useRoutes(routes)
@@ -126,9 +128,16 @@ const App: React.FC = () => {
     if (!ready || !hasAppConfig || !hasProfileConfig || needsProfileOnboarding) {
       return
     }
-    createTourDriver(t, navigate)
-    startTourIfNeeded()
-  }, [t, ready, navigate, hasAppConfig, hasProfileConfig, needsProfileOnboarding])
+    const compact = window.matchMedia('(width < 440px)')
+    const configure = (): void => createTourDriver(t, compact.matches)
+    configure()
+    compact.addEventListener('change', configure)
+    const cancel = startTourIfNeeded()
+    return () => {
+      compact.removeEventListener('change', configure)
+      cancel()
+    }
+  }, [t, ready, hasAppConfig, hasProfileConfig, needsProfileOnboarding])
 
   useEffect(() => {
     setNativeTheme(appTheme)
@@ -173,6 +182,7 @@ const App: React.FC = () => {
   return (
     <MotionConfig reducedMotion="user">
       <div className="@container relative flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground">
+        <SplashScreen />
         <CommandPalette />
         {shellContent}
       </div>

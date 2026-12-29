@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultLocalDraft } from '../../shared/local-config'
 import { parse } from '../utils/yaml'
+import { commitLocalState, getLocalState, importLocalProfileContent, saveLocalState } from './store'
 
 const ctx = vi.hoisted(() => ({ dir: '', check: vi.fn(), reload: vi.fn() }))
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
@@ -28,7 +29,6 @@ vi.mock('../core/mihomoApi', () => ({ mihomoHotReloadConfig: ctx.reload }))
 vi.mock('./subscriptions', () => ({
   resolveLocalDraft: vi.fn(async (draft) => structuredClone(draft))
 }))
-import { commitLocalState, getLocalState, importLocalProfileContent, saveLocalState } from './store'
 
 describe('local source state persistence', () => {
   beforeEach(async () => {

@@ -38,11 +38,11 @@ fn has_ascii_word(lower: &str, word: &str) -> bool {
     let mut start = 0;
     while let Some(pos) = lower[start..].find(word) {
         let abs = start + pos;
-        let left_ok = abs == 0
-            || !(bytes[abs - 1].is_ascii_alphanumeric() || bytes[abs - 1] == b'_');
+        let left_ok =
+            abs == 0 || !(bytes[abs - 1].is_ascii_alphanumeric() || bytes[abs - 1] == b'_');
         let end = abs + wlen;
-        let right_ok = end == bytes.len()
-            || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+        let right_ok =
+            end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
         if left_ok && right_ok {
             return true;
         }
@@ -317,8 +317,10 @@ fn proxy_fingerprint(proxy: &Map<String, Value>) -> String {
         Value::String(s) => Some(s.trim().to_string()),
         _ => None,
     });
-    if let (Some(srv), Some(prt)) = (server.filter(|s| !s.is_empty()), port.filter(|p| !p.is_empty()))
-    {
+    if let (Some(srv), Some(prt)) = (
+        server.filter(|s| !s.is_empty()),
+        port.filter(|p| !p.is_empty()),
+    ) {
         let kind = proxy.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let cred = proxy
             .get("uuid")
@@ -376,7 +378,10 @@ fn merge_all_profile_proxies(
             let Some(mut obj) = proxy.as_object().cloned() else {
                 continue;
             };
-            let Some(raw_name) = obj.get("name").and_then(|v| v.as_str()).map(|s| s.to_string())
+            let Some(raw_name) = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
             else {
                 continue;
             };
@@ -485,6 +490,21 @@ fn ensure_location_proxy_groups(paths: &AppPaths, profile: &mut Value) {
         }));
     }
 
+    // A subscription can route to a selector whose default is another
+    // selector, e.g. Domestic -> 全球直连 -> DIRECT. Resolve before replacing groups.
+    let defaults: HashMap<String, String> = profile_obj
+        .get("proxy-groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|g| g["type"] == "select")
+        .filter_map(|g| {
+            Some((
+                g["name"].as_str()?.to_string(),
+                g["proxies"][0].as_str()?.to_string(),
+            ))
+        })
+        .collect();
     profile_obj.insert("proxy-groups".to_string(), Value::Array(next_groups));
 
     let mut valid_targets: HashSet<String> = HashSet::new();
@@ -523,6 +543,17 @@ fn ensure_location_proxy_groups(paths: &AppPaths, profile: &mut Value) {
                 if is_builtin || valid_targets.contains(target) {
                     return rule.clone();
                 }
+                let mut member = target;
+                for _ in 0..defaults.len() {
+                    let Some(next) = defaults.get(member) else {
+                        break;
+                    };
+                    member = next;
+                    if matches!(member, "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS") {
+                        parts[idx] = member.to_string();
+                        return Value::String(parts.join(","));
+                    }
+                }
                 let lower_target = target.to_lowercase();
                 parts[idx] = if lower_target.contains("auto") || target.contains("自动") {
                     "Auto".to_string()
@@ -553,8 +584,13 @@ pub fn atomic_write_str(path: &Path, content: &str) -> Result<(), String> {
     if path.exists() {
         let _ = fs::remove_file(path);
     }
-    fs::rename(&tmp, path)
-        .map_err(|e| format!("Failed to rename {} -> {}: {e}", tmp.display(), path.display()))
+    fs::rename(&tmp, path).map_err(|e| {
+        format!(
+            "Failed to rename {} -> {}: {e}",
+            tmp.display(),
+            path.display()
+        )
+    })
 }
 
 pub fn read_yaml_as_json(path: &Path) -> Value {
@@ -616,7 +652,8 @@ pub fn default_app_config() -> Value {
 pub fn default_mihomo_config() -> Value {
     json!({
         "mode": "rule",
-        "mixed-port": 7890,
+        // Keep the original Android install's loopback proxy separate.
+        "mixed-port": if cfg!(target_os = "android") { 27890 } else { 7890 },
         "allow-lan": false,
         "ipv6": false,
         "log-level": "info",
@@ -656,6 +693,10 @@ pub fn get_mihomo_config(paths: &AppPaths) -> Value {
     let mut base = default_mihomo_config();
     let disk = read_yaml_as_json(&paths.mihomo_config_path());
     base = deep_merge_json(base, disk);
+    #[cfg(target_os = "android")]
+    {
+        base["tun"]["enable"] = json!(crate::android_vpn::active());
+    }
     base
 }
 
@@ -745,12 +786,20 @@ pub fn generate_runtime_config(
         base_profile = Value::Object(Map::new());
     }
 
-    merge_all_profile_proxies(paths, &profile_cfg, current_id.as_deref(), &mut base_profile);
+    merge_all_profile_proxies(
+        paths,
+        &profile_cfg,
+        current_id.as_deref(),
+        &mut base_profile,
+    );
 
     // Apply global YAML overrides (+rules / rules+ / rules)
     if let Some(items) = override_cfg.get("items").and_then(|v| v.as_array()) {
         for item in items {
-            let is_global = item.get("global").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_global = item
+                .get("global")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let ext = item.get("ext").and_then(|v| v.as_str()).unwrap_or("");
             let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
             if !is_global || ext != "yaml" || id.is_empty() {
@@ -758,15 +807,19 @@ pub fn generate_runtime_config(
             }
             let ovr = read_yaml_as_json(&paths.override_file_path(id, "yaml"));
             if let Some(ovr_obj) = ovr.as_object() {
+                if id.starts_with("neo-cli-") {
+                    if let Some(hosts) = ovr_obj.get("hosts").and_then(Value::as_object) {
+                        for (name, addr) in hosts {
+                            base_profile["hosts"][name] = addr.clone();
+                        }
+                    }
+                }
                 let prepend = ovr_obj
                     .get("+rules")
                     .or_else(|| ovr_obj.get("prepend-rules"))
                     .and_then(|v| v.as_array())
                     .cloned();
-                let append = ovr_obj
-                    .get("rules+")
-                    .and_then(|v| v.as_array())
-                    .cloned();
+                let append = ovr_obj.get("rules+").and_then(|v| v.as_array()).cloned();
                 let replace = ovr_obj.get("rules").and_then(|v| v.as_array()).cloned();
 
                 if let Some(base_obj) = base_profile.as_object_mut() {
@@ -827,7 +880,10 @@ pub fn generate_runtime_config(
                 .and_then(|n| n.as_str())
                 .unwrap_or("DIRECT")
                 .to_string();
-            obj.insert("rules".to_string(), json!([format!("MATCH,{primary_group}")]));
+            obj.insert(
+                "rules".to_string(),
+                json!([format!("MATCH,{primary_group}")]),
+            );
         }
         obj.insert(
             "external-controller".to_string(),
@@ -836,6 +892,21 @@ pub fn generate_runtime_config(
         obj.insert("secret".to_string(), Value::String(secret.to_string()));
     }
 
+    #[cfg(target_os = "android")]
+    if !disable_routing_rules
+        && app_cfg["domesticDirect"]
+            .as_bool()
+            .unwrap_or_else(|| std::env::var("CLASH_NEO_DOMESTIC_DIRECT").as_deref() == Ok("1"))
+    {
+        domestic_default(&mut merged);
+    }
+    #[cfg(target_os = "android")]
+    apply_android_tunnel(
+        &mut merged,
+        crate::android_vpn::fd()
+            .as_deref()
+            .map(std::os::fd::AsRawFd::as_raw_fd),
+    );
     write_json_as_yaml(&paths.work_config_path(), &merged)?;
     Ok(merged)
 }
@@ -926,7 +997,15 @@ proxy-groups:
   - name: "♻️ 自动选择"
     type: url-test
     proxies: ["🇭🇰 香港01"]
+  - {name: "🎯 全球直连", type: select, proxies: [DIRECT, "🇭🇰 香港01"]}
+  - {name: "Domestic", type: select, proxies: ["🎯 全球直连", "🚀 节点选择"]}
+  - {name: "Ads", type: select, proxies: [REJECT, DIRECT]}
 rules:
+  - DOMAIN-SUFFIX,local,🎯 全球直连
+  - DOMAIN-SUFFIX,cn,Domestic
+  - IP-CIDR,192.168.0.0/16,🎯 全球直连,no-resolve
+  - GEOIP,CN,🎯 全球直连
+  - DOMAIN,ads.example,Ads
   - DOMAIN-SUFFIX,openai.com,🚀 节点选择
   - DOMAIN-SUFFIX,fast.com,♻️ 自动选择
   - DOMAIN-SUFFIX,local.dev,DIRECT
@@ -983,6 +1062,11 @@ proxies:
         assert_eq!(
             rules,
             vec![
+                "DOMAIN-SUFFIX,local,DIRECT",
+                "DOMAIN-SUFFIX,cn,DIRECT",
+                "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+                "GEOIP,CN,DIRECT",
+                "DOMAIN,ads.example,REJECT",
                 "DOMAIN-SUFFIX,openai.com,Proxy",
                 "DOMAIN-SUFFIX,fast.com,Auto",
                 "DOMAIN-SUFFIX,local.dev,DIRECT",
@@ -991,4 +1075,177 @@ proxies:
         );
         let _ = fs::remove_dir_all(&tmp);
     }
+}
+
+#[cfg(any(test, target_os = "android"))]
+fn apply_android_tunnel(cfg: &mut Value, fd: Option<i32>) {
+    // Android owns routes, addresses and DNS interception. Never reuse an fd from YAML.
+    cfg["tun"] = json!({
+        "enable": fd.is_some(), "file-descriptor": fd.unwrap_or(0),
+        "stack": "gvisor", "mtu": 1500,
+        "auto-route": false, "auto-detect-interface": false, "auto-redirect": false,
+        "dns-hijack": ["any:53"]
+    });
+    if fd.is_some() {
+        cfg["dns"]["enable"] = json!(true);
+        if cfg["dns"]["nameserver"]
+            .as_array()
+            .is_none_or(|a| a.is_empty())
+        {
+            cfg["dns"]["nameserver"] = json!(["223.5.5.5", "1.1.1.1"]);
+        }
+    }
+}
+
+#[test]
+fn android_tunnel_uses_only_live_descriptors() {
+    let mut cfg = json!({"tun":{"enable":true,"file-descriptor":999,"auto-route":true},
+                      "dns":{"enable":false,"nameserver":["9.9.9.9"]}});
+    apply_android_tunnel(&mut cfg, None);
+    assert_eq!(cfg["tun"]["enable"], false);
+    assert_eq!(cfg["tun"]["file-descriptor"], 0);
+    apply_android_tunnel(&mut cfg, Some(81));
+    assert_eq!(cfg["tun"]["file-descriptor"], 81);
+    assert_eq!(cfg["tun"]["enable"], true);
+    assert_eq!(cfg["tun"]["auto-route"], false);
+    assert_eq!(cfg["tun"]["auto-detect-interface"], false);
+    assert_eq!(cfg["dns"]["enable"], true);
+    assert_eq!(cfg["dns"]["nameserver"][0], "9.9.9.9");
+}
+
+#[cfg(any(test, target_os = "android"))]
+fn domestic_default(cfg: &mut Value) {
+    if !cfg["proxy-groups"]
+        .as_array()
+        .is_some_and(|gs| gs.iter().any(|g| g["name"] == "Proxy"))
+    {
+        return;
+    }
+    let Some(rules) = cfg["rules"].as_array_mut() else {
+        return;
+    };
+    // Match literal LAN addresses without forcing DNS before service rules.
+    for rule in rules.iter_mut() {
+        if let Some(
+            text @ ("IP-CIDR,10.0.0.0/8,DIRECT"
+            | "IP-CIDR,172.16.0.0/12,DIRECT"
+            | "IP-CIDR,192.168.0.0/16,DIRECT"),
+        ) = rule.as_str()
+        {
+            *rule = json!(format!("{text},no-resolve"));
+        }
+    }
+    // Keep explicit service, LAN and deny rules. Add missing service domains
+    // before GeoIP fallbacks, then send unclassified traffic directly.
+    if let Some(i) = rules.iter().position(|r| {
+        r.as_str()
+            .is_some_and(|v| v.starts_with("MATCH,") || v.starts_with("FINAL,"))
+    }) {
+        if matches!(
+            rules[i].as_str().and_then(|s| s.split(',').nth(1)),
+            Some("REJECT" | "REJECT-DROP")
+        ) {
+            return;
+        }
+        rules.truncate(i);
+    }
+    let idx = rules
+        .iter()
+        .position(|r| {
+            r.as_str()
+                .is_some_and(|s| s.starts_with("GEOIP,CN,") || s.starts_with("GEOIP,cn,"))
+        })
+        .unwrap_or(rules.len());
+    let mut extra = Vec::new();
+    for domain in [
+        "x.com",
+        "twitter.com",
+        "twimg.com",
+        "t.co",
+        "facebook.com",
+        "facebook.net",
+        "fbcdn.net",
+        "messenger.com",
+        "instagram.com",
+        "cdninstagram.com",
+        "whatsapp.com",
+        "whatsapp.net",
+        "telegram.org",
+        "t.me",
+        "discord.com",
+        "discord.gg",
+        "discordapp.net",
+        "youtube.com",
+        "youtu.be",
+        "ytimg.com",
+        "googlevideo.com",
+        "youtubei.googleapis.com",
+        "ggpht.com",
+        "google.com",
+        "gstatic.com",
+        "googleapis.com",
+        "googleusercontent.com",
+        "gmail.com",
+        "tiktok.com",
+        "tiktokcdn.com",
+        "tiktokv.com",
+        "reddit.com",
+        "redd.it",
+        "netflix.com",
+        "nflxvideo.net",
+        "chatgpt.com",
+        "openai.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "claude.ai",
+        "anthropic.com",
+        "perplexity.ai",
+        "grok.com",
+        "x.ai",
+    ] {
+        let prefix = format!("DOMAIN-SUFFIX,{domain},");
+        if !rules
+            .iter()
+            .any(|r| r.as_str().is_some_and(|s| s.starts_with(&prefix)))
+        {
+            extra.push(json!(format!("{prefix}Proxy")));
+        }
+    }
+    rules.splice(idx..idx, extra);
+    rules.push(json!("MATCH,DIRECT"));
+}
+
+#[test]
+fn domestic_default_retains_explicit_actions_and_covers_services() {
+    let mut cfg = json!({"proxy-groups":[{"name":"Proxy"}],"rules":[
+        "DOMAIN-SUFFIX,local,DIRECT","DOMAIN,blocked.example,REJECT",
+        "DOMAIN-SUFFIX,facebook.com,Proxy","GEOIP,CN,DIRECT","MATCH,Proxy"
+    ]});
+    domestic_default(&mut cfg);
+    let rules = cfg["rules"].as_array().unwrap();
+    for rule in [
+        "DOMAIN-SUFFIX,local,DIRECT",
+        "DOMAIN,blocked.example,REJECT",
+        "DOMAIN-SUFFIX,facebook.com,Proxy",
+        "DOMAIN-SUFFIX,youtube.com,Proxy",
+        "DOMAIN-SUFFIX,x.com,Proxy",
+        "DOMAIN-SUFFIX,chatgpt.com,Proxy",
+    ] {
+        assert_eq!(rules.iter().filter(|v| **v == rule).count(), 1);
+    }
+    assert_eq!(rules.last().unwrap(), "MATCH,DIRECT");
+    assert!(!rules.contains(&json!("MATCH,Proxy")));
+}
+
+#[test]
+fn private_ranges_skip_preemptive_domain_lookup() {
+    let mut cfg = json!({"proxy-groups":[{"name":"Proxy"}],"rules":[
+        "IP-CIDR,10.0.0.0/8,DIRECT","IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+        "IP-CIDR,172.16.0.0/12,DIRECT","IP-CIDR,203.0.113.0/24,REJECT","MATCH,Proxy"
+    ]});
+    domestic_default(&mut cfg);
+    assert_eq!(cfg["rules"][0], "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve");
+    assert_eq!(cfg["rules"][1], "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve");
+    assert_eq!(cfg["rules"][2], "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve");
+    assert_eq!(cfg["rules"][3], "IP-CIDR,203.0.113.0/24,REJECT");
 }

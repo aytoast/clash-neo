@@ -96,9 +96,12 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
   )
 
   const updateProfileItem = useCallback(
-    (item: IProfileItem) =>
-      withErrorHandling(() => update(item), 'common.error.updateProfileFailed')(),
-    [withErrorHandling]
+    async (item: IProfileItem) => {
+      await update(item)
+      void mutate()
+      window.electron.ipcRenderer.send('updateTrayMenu')
+    },
+    [mutate]
   )
 
   const processChange = useCallback(async () => {

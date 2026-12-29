@@ -108,10 +108,11 @@ import { toast } from '@renderer/components/base/toast'
 import {
   classifyRuleOrigin,
   isCustomRulesFile,
+  ruleMatchKey,
   sameRule,
   withoutCustomOccurrences
 } from '@renderer/components/rules/rule-provenance'
-import { parseLocalRule } from '../../../shared/local-rules'
+import { normalizeRuleType, parseLocalRule } from '../../../shared/local-rules'
 import { type LocalRuleEditor } from '../../../shared/local-config'
 
 const RULES_FILTER_KEY = 'rules-filter'
@@ -144,6 +145,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     [groups, profileProxies]
   )
   const overrideItems = useMemo(() => overrideConfig?.items ?? [], [overrideConfig?.items])
+  const [overrideRevision, setOverrideRevision] = useState(0)
   const [customRuleEntries, setCustomRuleEntries] = useState<IMihomoRulesDetail[]>([])
   const [overrideRuleKeys, setOverrideRuleKeys] = useState<Set<string>>(() => new Set())
   const [overrideRuleSourceMap, setOverrideRuleSourceMap] = useState<Map<string, string>>(
@@ -175,8 +177,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             for (const entry of list) {
               if (typeof entry !== 'string') continue
               const parsedRule = parseLocalRule(entry)
-              const k =
-                `${parsedRule.type}|${parsedRule.payload}|${parsedRule.target}`.toLowerCase()
+              const k = ruleMatchKey(parsedRule.type, parsedRule.payload, parsedRule.target)
               if (isCustomRulesFile(item)) {
                 keys.add(k)
                 if (field === '+rules')
@@ -204,7 +205,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     return () => {
       cancelled = true
     }
-  }, [overrideItems, t])
+  }, [overrideItems, overrideRevision, t])
 
   const { appConfig } = useAppConfig()
   const routingRulesEnabled = appConfig?.disableRoutingRules !== true
@@ -313,7 +314,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const editing = localMode && editMode
   const isRuleFromOverride = useCallback(
     (rule: IMihomoRulesDetail): boolean => {
-      const key = `${rule.type}|${rule.payload}|${rule.proxy}`.toLowerCase()
+      const key = ruleMatchKey(rule.type, rule.payload, rule.proxy)
       const hasSource =
         overrideRuleSourceMap.has(key) ||
         Object.values(profileRulesMap).some((keys) =>
@@ -326,7 +327,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const getRuleOriginLabel = useCallback(
     (rule: IMihomoRulesDetail): string | undefined => {
       if (editing) return t('rules.origin.local', 'Local')
-      const overrideKey = `${rule.type}|${rule.payload}|${rule.proxy}`.toLowerCase()
+      const overrideKey = ruleMatchKey(rule.type, rule.payload, rule.proxy)
       const sourceName = overrideRuleSourceMap.get(overrideKey)
       if (sourceName) return sourceName
       if (isRuleFromOverride(rule)) return undefined
@@ -471,53 +472,85 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     [overrideItems]
   )
 
+  const prependCustomRuleWithRollback = async (
+    ruleStr: string,
+    replaceExisting = false
+  ): Promise<() => Promise<void>> => {
+    const existing = findPrimaryCustomRulesFile()
+    if (existing) {
+      let previousRaw: string | null = null
+      let doc: Record<string, unknown> = {}
+      try {
+        previousRaw = await getOverride(existing.id, 'yaml')
+        const parsed = parse(previousRaw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          doc = parsed as Record<string, unknown>
+        }
+      } catch {
+        // start fresh if unparseable
+      }
+      const previousGlobal = existing.global
+      const currentList = Array.isArray(doc['+rules'])
+        ? (doc['+rules'] as unknown[]).filter((x): x is string => typeof x === 'string')
+        : []
+      const shouldWrite = replaceExisting || !currentList.includes(ruleStr)
+      if (shouldWrite) {
+        doc['+rules'] = replaceExisting
+          ? [ruleStr, ...currentList.filter((r) => r !== ruleStr)]
+          : [ruleStr, ...currentList]
+        await setOverride(existing.id, 'yaml', stringify(doc))
+      }
+      if (!previousGlobal) {
+        await updateOverrideItem({ ...existing, global: true })
+      }
+      return async () => {
+        if (shouldWrite && previousRaw !== null) {
+          await setOverride(existing.id, 'yaml', previousRaw)
+        }
+        if (!previousGlobal) {
+          await updateOverrideItem({ ...existing, global: previousGlobal })
+        }
+      }
+    }
+
+    const newId = Date.now().toString(16)
+    await addOverrideItem({
+      id: newId,
+      name: 'Custom Rules',
+      type: 'local',
+      ext: 'yaml',
+      global: true,
+      file: stringify({ '+rules': [ruleStr] })
+    })
+    return async () => {
+      await removeOverrideItem(newId)
+    }
+  }
+
   const handleAddQuickRule = async (): Promise<void> => {
     const payload = quickRulePayload.trim()
-    if (quickRuleType !== 'MATCH' && !payload) return
+    const normalizedType = normalizeRuleType(quickRuleType) || 'DOMAIN-SUFFIX'
+    if (normalizedType !== 'MATCH' && !payload) return
     const ruleStr =
-      quickRuleType === 'MATCH'
+      normalizedType === 'MATCH'
         ? `MATCH,${quickRuleTarget}`
-        : `${quickRuleType},${payload},${quickRuleTarget}`
+        : `${normalizedType},${payload},${quickRuleTarget}`
     setSavingQuickRule(true)
+    let rollback: (() => Promise<void>) | null = null
     try {
-      const existing = findPrimaryCustomRulesFile()
-      if (existing) {
-        let doc: Record<string, unknown> = {}
-        try {
-          const raw = await getOverride(existing.id, 'yaml')
-          const parsed = parse(raw)
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            doc = parsed as Record<string, unknown>
-          }
-        } catch {
-          // start fresh if unparseable
-        }
-        const currentList = Array.isArray(doc['+rules'])
-          ? (doc['+rules'] as unknown[]).filter((x): x is string => typeof x === 'string')
-          : []
-        if (!currentList.includes(ruleStr)) {
-          doc['+rules'] = [ruleStr, ...currentList]
-          await setOverride(existing.id, 'yaml', stringify(doc))
-        }
-        if (!existing.global) {
-          await updateOverrideItem({ ...existing, global: true })
-        }
-      } else {
-        await addOverrideItem({
-          name: 'Custom Rules',
-          type: 'local',
-          ext: 'yaml',
-          global: true,
-          file: stringify({ '+rules': [ruleStr] })
-        })
-      }
+      rollback = await prependCustomRuleWithRollback(ruleStr)
       await mihomoHotReloadConfig()
+      setOverrideRevision((r) => r + 1)
       await mutateOverrideConfig()
       mutate()
       setQuickRulePayload('')
       setShowQuickRule(false)
       toast.success(t('rules.toast.overrideAdded', 'Override rule added'))
     } catch (e) {
+      if (rollback) {
+        await rollback().catch(() => {})
+        mutateOverrideConfig()
+      }
       toast.error(String(e))
     } finally {
       setSavingQuickRule(false)
@@ -534,9 +567,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [savingEditRule, setSavingEditRule] = useState(false)
 
   const openEditModal = useCallback((rule: IMihomoRulesDetail, isOverride: boolean) => {
+    const normalizedType = normalizeRuleType(rule.type) || 'DOMAIN-SUFFIX'
     setRuleToEdit({ rule, isOverride })
-    setEditRuleType(rule.type)
-    setEditRulePayload(rule.type === 'MATCH' ? '' : rule.payload || '')
+    setEditRuleType(normalizedType)
+    setEditRulePayload(normalizedType === 'MATCH' ? '' : rule.payload || '')
     setEditRuleTarget(rule.proxy || 'DIRECT')
   }, [])
 
@@ -553,8 +587,9 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       'PROCESS-NAME',
       'MATCH'
     ]
-    if (ruleToEdit && !list.includes(ruleToEdit.rule.type)) {
-      list.unshift(ruleToEdit.rule.type)
+    const normalizedType = ruleToEdit ? normalizeRuleType(ruleToEdit.rule.type) : ''
+    if (normalizedType && !list.includes(normalizedType)) {
+      list.unshift(normalizedType)
     }
     return list
   }, [ruleToEdit])
@@ -562,19 +597,25 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const handleSaveEditedRule = async (): Promise<void> => {
     if (!ruleToEdit) return
     const payload = editRulePayload.trim()
-    if (editRuleType !== 'MATCH' && !payload) {
+    const normalizedType = normalizeRuleType(editRuleType) || 'DOMAIN-SUFFIX'
+    if (normalizedType !== 'MATCH' && !payload) {
       toast.error(t('rules.toast.payloadRequired', 'Payload cannot be empty'))
       return
     }
     const newRuleStr =
-      editRuleType === 'MATCH'
+      normalizedType === 'MATCH'
         ? `MATCH,${editRuleTarget}`
-        : `${editRuleType},${payload},${editRuleTarget}`
+        : `${normalizedType},${payload},${editRuleTarget}`
 
     setSavingEditRule(true)
+    let rollback: (() => Promise<void>) | null = null
     try {
-      const existing = findPrimaryCustomRulesFile()
+      let successMessage = t(
+        'rules.toast.overrideCreated',
+        'Created override rule to shadow source rule'
+      )
       if (ruleToEdit.isOverride) {
+        successMessage = t('rules.toast.overrideUpdated', 'Updated override rule')
         let updated = false
         const activeYamlOverrides = overrideItems.filter(
           (item) => item.global && isCustomRulesFile(item)
@@ -595,6 +636,9 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                 rulesList[matchIdx] = newRuleStr
                 doc['+rules'] = rulesList
                 await setOverride(item.id, 'yaml', stringify(doc))
+                rollback = async () => {
+                  await setOverride(item.id, 'yaml', raw)
+                }
                 updated = true
                 break
               }
@@ -604,62 +648,23 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           }
         }
         if (!updated) {
-          if (existing) {
-            const raw = await getOverride(existing.id, 'yaml')
-            const doc = (parse(raw) as Record<string, unknown>) || {}
-            const currentList = Array.isArray(doc['+rules']) ? (doc['+rules'] as string[]) : []
-            doc['+rules'] = [newRuleStr, ...currentList.filter((r) => r !== newRuleStr)]
-            await setOverride(existing.id, 'yaml', stringify(doc))
-          } else {
-            await addOverrideItem({
-              name: 'Custom Rules',
-              type: 'local',
-              ext: 'yaml',
-              global: true,
-              file: stringify({ '+rules': [newRuleStr] })
-            })
-          }
+          rollback = await prependCustomRuleWithRollback(newRuleStr, true)
         }
-        toast.success(t('rules.toast.overrideUpdated', 'Updated override rule'))
       } else {
-        if (existing) {
-          let doc: Record<string, unknown> = {}
-          try {
-            const raw = await getOverride(existing.id, 'yaml')
-            const parsed = parse(raw)
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-              doc = parsed as Record<string, unknown>
-            }
-          } catch {
-            // ignore
-          }
-          const currentList = Array.isArray(doc['+rules'])
-            ? (doc['+rules'] as unknown[]).filter((x): x is string => typeof x === 'string')
-            : []
-          doc['+rules'] = [newRuleStr, ...currentList.filter((r) => r !== newRuleStr)]
-          await setOverride(existing.id, 'yaml', stringify(doc))
-          if (!existing.global) {
-            await updateOverrideItem({ ...existing, global: true })
-          }
-        } else {
-          await addOverrideItem({
-            name: 'Custom Rules',
-            type: 'local',
-            ext: 'yaml',
-            global: true,
-            file: stringify({ '+rules': [newRuleStr] })
-          })
-        }
-        toast.success(
-          t('rules.toast.overrideCreated', 'Created override rule to shadow source rule')
-        )
+        rollback = await prependCustomRuleWithRollback(newRuleStr, true)
       }
 
       await mihomoHotReloadConfig()
+      setOverrideRevision((r) => r + 1)
       await mutateOverrideConfig()
       mutate()
+      toast.success(successMessage)
       setRuleToEdit(null)
     } catch (e) {
+      if (rollback) {
+        await rollback().catch(() => {})
+        mutateOverrideConfig()
+      }
       toast.error(String(e))
     } finally {
       setSavingEditRule(false)
@@ -674,27 +679,35 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       try {
         const raw = await getOverride(item.id, 'yaml')
         const doc = parse(raw) as Record<string, unknown> | null
-        if (doc && typeof doc === 'object' && Array.isArray(doc['+rules'])) {
-          const rulesList = (doc['+rules'] as unknown[]).filter(
-            (x): x is string => typeof x === 'string'
-          )
+        if (!doc || typeof doc !== 'object') continue
+        let changed = false
+        let remainingTotal = 0
+        for (const field of ['+rules', 'rules', 'prepend-rules', 'append-rules']) {
+          const rawList = doc[field]
+          if (!Array.isArray(rawList)) continue
+          const rulesList = rawList.filter((x): x is string => typeof x === 'string')
           const filtered = rulesList.filter((entry) => !sameRule(parseLocalRule(entry), rule))
           if (filtered.length !== rulesList.length) {
-            if (filtered.length === 0 && item.name.startsWith('Route: ')) {
-              await removeOverrideItem(item.id)
-            } else {
-              doc['+rules'] = filtered
-              await setOverride(item.id, 'yaml', stringify(doc))
-            }
-            await mihomoHotReloadConfig()
-            await mutateOverrideConfig()
-            mutate()
-            toast.success(t('rules.toast.overrideDeleted', 'Deleted override rule'))
-            if (ruleToEdit?.rule.payload === rule.payload) {
-              setRuleToEdit(null)
-            }
-            return
+            doc[field] = filtered
+            changed = true
           }
+          remainingTotal += filtered.length
+        }
+        if (changed) {
+          if (remainingTotal === 0 && item.name.startsWith('Route: ')) {
+            await removeOverrideItem(item.id)
+          } else {
+            await setOverride(item.id, 'yaml', stringify(doc))
+          }
+          await mihomoHotReloadConfig()
+          setOverrideRevision((r) => r + 1)
+          await mutateOverrideConfig()
+          mutate()
+          toast.success(t('rules.toast.overrideDeleted', 'Deleted override rule'))
+          if (ruleToEdit?.rule.payload === rule.payload) {
+            setRuleToEdit(null)
+          }
+          return
         }
       } catch {
         // ignore
@@ -722,9 +735,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       result = label
         ? result.filter(
             (rule) =>
-              overrideRuleSourceMap.get(
-                `${rule.type}|${rule.payload}|${rule.proxy}`.toLowerCase()
-              ) === label
+              overrideRuleSourceMap.get(ruleMatchKey(rule.type, rule.payload, rule.proxy)) === label
           )
         : []
     }
@@ -1500,7 +1511,11 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         <OverrideEditFileModal
           id={editingOverrideFile.id}
           language={editingOverrideFile.ext === 'yaml' ? 'yaml' : 'javascript'}
-          onClose={() => setEditingOverrideFile(null)}
+          onClose={() => {
+            setEditingOverrideFile(null)
+            setOverrideRevision((r) => r + 1)
+            mutate()
+          }}
         />
       )}
       {deleteConfirmSource && (

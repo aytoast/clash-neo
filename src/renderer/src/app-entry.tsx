@@ -7,7 +7,6 @@ import { init, platform } from '@renderer/utils/init'
 import '@renderer/assets/main.css'
 import 'flag-icons/css/flag-icons.min.css'
 import App from '@renderer/App'
-import PreviewStage from './components/base/preview-stage'
 import BaseErrorBoundary from './components/base/base-error-boundary'
 import { TooltipProvider } from './components/ui/tooltip'
 import { openDevTools, quitApp } from './utils/ipc'
@@ -20,6 +19,7 @@ import { RulesProvider } from './hooks/use-rules'
 import { GroupsProvider } from './hooks/use-groups'
 import { ToastProvider } from './components/base/toast'
 import './i18n'
+import './components/logs/session-logs'
 
 let F12Count = 0
 
@@ -87,10 +87,13 @@ export async function mountApp(): Promise<void> {
     (window.electron as { __isBrowserShim?: boolean } | undefined)?.__isBrowserShim
   )
   const isDemoFrame = new URLSearchParams(window.location.search).get('demoFrame') === '1'
-  const showPreviewStage = isBrowserShim && !isDemoFrame
+  const PreviewStage =
+    import.meta.env.DEV && isBrowserShim && !isDemoFrame
+      ? (await import('./components/base/preview-stage')).default
+      : null
 
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-    showPreviewStage ? (
+    PreviewStage ? (
       <React.StrictMode>
         <PreviewStage showToggle={import.meta.env.DEV} />
       </React.StrictMode>

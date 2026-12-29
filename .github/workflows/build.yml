@@ -1,12 +1,6 @@
 name: Build
 on:
-  push:
-    tags:
-      - v*
-    paths-ignore:
-      - 'README.md'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/workflows/issues.yml'
+  # Stable tags contain pre-tested platform artifacts. Never run the upstream release job on tag creation.
   workflow_dispatch:
 
 permissions: write-all

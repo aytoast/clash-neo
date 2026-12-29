@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatGroupSelectionLabel, shouldUseDashboardEgress } from './egress'
+import { formatGroupSelectionLabel, resolveExitTarget, shouldUseDashboardEgress } from './egress'
 
 function makeGroup(name: string, type: MihomoGroupType, now: string): IMihomoMixedGroup {
   return {
@@ -76,8 +76,40 @@ describe('formatGroupSelectionLabel', () => {
   it('ignores local CN or disconnected egress geo when a non-CN node is selected', () => {
     expect(shouldUseDashboardEgress({ countryCode: 'CN' }, 'SG', false)).toBe(false)
     expect(shouldUseDashboardEgress({ countryCode: 'CN' }, 'SG', true)).toBe(false)
+    expect(shouldUseDashboardEgress({ countryCode: 'HK' }, 'SG', true)).toBe(false)
     expect(shouldUseDashboardEgress({ countryCode: 'SG' }, 'SG', true)).toBe(true)
     expect(shouldUseDashboardEgress({ countryCode: 'SG' }, 'SG', false)).toBe(false)
     expect(shouldUseDashboardEgress({ countryCode: 'CN' }, 'DIRECT', true)).toBe(false)
+  })
+
+  it('displays member latency as soon as any node in a group has latency', () => {
+    const untestedNode = {
+      id: 'sg-1',
+      name: '🇸🇬 新加坡01',
+      type: 'Shadowsocks' as const,
+      alive: true,
+      history: [],
+      tfo: false,
+      udp: true,
+      xudp: false,
+      uot: false,
+      mptcp: false,
+      smux: false,
+      extra: {}
+    }
+    const testedNode = {
+      ...untestedNode,
+      id: 'sg-2',
+      name: '🇸🇬 新加坡02',
+      history: [{ time: '', delay: 42 }]
+    }
+    const sgGroup: IMihomoMixedGroup = {
+      ...makeGroup('SG', 'URLTest', '🇸🇬 新加坡01'),
+      all: [untestedNode, testedNode]
+    }
+    const groups = [sgGroup]
+    const groupMap = new Map(groups.map((g) => [g.name, g]))
+
+    expect(resolveExitTarget(groups, groupMap, 'SG').delay).toBe(42)
   })
 })

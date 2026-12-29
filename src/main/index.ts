@@ -51,6 +51,7 @@ import {
   getSystemLanguage
 } from './lifecycle'
 import { configureAppPaths } from './utils/dirs'
+import { configureServiceMonitor } from './core/mihomoApi'
 import { setTrafficUsageEnabled } from './traffic/recorder'
 
 async function getWindowsPowerShellMajorVersion(): Promise<number | null> {
@@ -101,7 +102,10 @@ app.once('before-quit', stopProxyLocationChecks)
 if (!app.isPackaged) {
   app.commandLine.appendSwitch('remote-debugging-port', '9222')
 }
-subscribeAppConfig((config) => setTrafficUsageEnabled(config.enableTrafficLogger === true))
+subscribeAppConfig((config) => {
+  setTrafficUsageEnabled(config.enableTrafficLogger === true)
+  configureServiceMonitor(config)
+})
 
 const mainLogger = createLogger('Main')
 

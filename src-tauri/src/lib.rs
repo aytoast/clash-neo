@@ -1,21 +1,26 @@
 mod agent_control;
+#[cfg(target_os = "android")]
+mod android_vpn;
 mod config;
 mod ipc;
 mod mihomo;
+#[cfg(any(test, target_os = "android"))]
+mod mobile_control;
 mod paths;
 mod profiles;
 mod traffic;
 
 use std::sync::Arc;
 
+#[cfg(desktop)]
 use serde_json::json;
+use tauri::Manager;
 #[cfg(desktop)]
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    WindowEvent,
+    Emitter, WindowEvent,
 };
-use tauri::{Emitter, Manager};
 
 use crate::ipc::AppState;
 use crate::mihomo::MihomoManager;
@@ -36,6 +41,7 @@ pub fn run() {
 
             let traffic_db = Arc::new(TrafficDb::open(&paths.traffic_db_path())?);
             let mihomo = Arc::new(MihomoManager::new(paths.clone(), traffic_db.clone()));
+            mihomo.apply_traffic_config(&config::get_app_config(&paths))?;
 
             app.manage(AppState {
                 paths: paths.clone(),
@@ -103,6 +109,9 @@ pub fn run() {
                 let _ = tray_builder.build(app);
             }
 
+            #[cfg(target_os = "android")]
+            let _ = android_vpn::APP.set(app.handle().clone());
+
             // Start Mihomo + WS streams + agent control in background so window opens immediately
             let app_handle = app.handle().clone();
             let paths_bg = paths.clone();
@@ -114,6 +123,15 @@ pub fn run() {
                     mihomo_bg.clone(),
                 )
                 .await;
+                #[cfg(target_os = "android")]
+                {
+                    // A cold quick-settings start may already have attached a live tunnel.
+                    let _lock = mihomo_bg.lifecycle.lock().await;
+                    if android_vpn::fd().is_none() {
+                        let _ = mihomo_bg.start_locked(app_handle).await;
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
                 let _ = mihomo_bg.start(app_handle).await;
             });
 
@@ -135,7 +153,11 @@ pub fn run() {
     });
 
     builder
-        .invoke_handler(tauri::generate_handler![ipc::ipc_invoke, ipc::ipc_send])
+        .invoke_handler(tauri::generate_handler![
+            ipc::ipc_invoke,
+            ipc::ipc_send,
+            ipc::geo_site_data
+        ])
         .build(tauri::generate_context!())
         .expect("error while building Clash Neo Tauri application")
         .run(|app_handle, event| {

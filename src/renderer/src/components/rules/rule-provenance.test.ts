@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { normalizeRuleType } from '../../../../shared/local-rules'
 import {
   classifyRuleOrigin,
   isCustomRulesFile,
+  ruleMatchKey,
   sameRule,
   withoutCustomOccurrences
 } from './rule-provenance'
@@ -45,6 +47,25 @@ describe('rule provenance', () => {
         { type: 'MATCH', payload: 'FINAL', proxy: 'DIRECT' }
       )
     ).toBe(true)
+    expect(sameRule(entry, { type: 'DomainSuffix', payload: 'example.com', proxy: 'DIRECT' })).toBe(
+      true
+    )
+    expect(
+      sameRule(
+        { type: 'MATCH', payload: '', target: 'DIRECT' },
+        { type: 'Match', payload: 'FINAL', proxy: 'DIRECT' }
+      )
+    ).toBe(true)
+  })
+  it('normalizes Mihomo runtime rule types to canonical YAML rule types', () => {
+    expect(normalizeRuleType('DomainSuffix')).toBe('DOMAIN-SUFFIX')
+    expect(normalizeRuleType('DomainKeyword')).toBe('DOMAIN-KEYWORD')
+    expect(normalizeRuleType('IPCIDR')).toBe('IP-CIDR')
+    expect(normalizeRuleType('ProcessName')).toBe('PROCESS-NAME')
+    expect(normalizeRuleType('Match')).toBe('MATCH')
+    expect(ruleMatchKey('DomainSuffix', 'Bilibili.com', 'DIRECT')).toBe(
+      ruleMatchKey('DOMAIN-SUFFIX', 'bilibili.com', 'direct')
+    )
   })
   it('keeps a matching source rule when a custom rule has identical content', () => {
     const item = { type: 'DOMAIN-SUFFIX', payload: 'openai.com', proxy: 'JP' }

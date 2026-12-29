@@ -114,11 +114,6 @@ pre,
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
 }
 
-@font-face {
-  font-family: 'Noto Color Emoji';
-  src: url('./NotoColorEmoji.ttf');
-}
-
 .driver-popover {
   background-color: hsl(var(--heroui-content1)) !important;
   border: 1px solid hsl(var(--heroui-divider)) !important;
@@ -215,7 +210,8 @@ body:has([data-open='true'] [role='menu']) .app-drag {
 }
 
 .flag-emoji {
-  font-family: 'Inter', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif !important;
+  font-family:
+    'Inter', 'Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Emoji', sans-serif !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -458,6 +454,56 @@ body:has([data-open='true'] [role='menu']) .app-drag {
   animation: panel-reveal 180ms var(--ease-out) both;
 }
 
+@keyframes splash-stroke-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.splash-stroke-primary {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: splash-stroke-draw 320ms var(--ease-out) 40ms forwards;
+}
+
+.splash-stroke-accent {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: splash-stroke-draw 140ms var(--ease-out) 380ms forwards;
+}
+
+@keyframes splash-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes splash-overlay-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+}
+
+.splash-overlay {
+  animation: splash-overlay-in 180ms var(--ease-out) both;
+}
+
+.splash-overlay[data-exiting='true'] {
+  animation: splash-overlay-out 220ms var(--ease-out) forwards;
+  pointer-events: none;
+}
+
 .skeleton-shimmer {
   position: relative;
   overflow: hidden;
@@ -497,6 +543,16 @@ body:has([data-open='true'] [role='menu']) .app-drag {
   .disclosure-enter {
     animation: none;
     opacity: 1;
+    transform: none;
+  }
+
+  .splash-stroke-primary,
+  .splash-stroke-accent {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .splash-overlay[data-exiting='true'] {
     transform: none;
   }
 

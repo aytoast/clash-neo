@@ -1,8 +1,12 @@
 use std::fs;
+use std::io::Read;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(desktop)]
+use tauri::Manager;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::config::{
     atomic_write_str, get_app_config, get_mihomo_config, get_override_config, get_profile_config,
@@ -12,6 +16,7 @@ use crate::mihomo::MihomoManager;
 use crate::paths::AppPaths;
 use crate::profiles::{
     add_profile_item, change_current_profile, fetch_ip_info, measure_latency, remove_profile_item,
+    update_profile_item,
 };
 use crate::traffic::TrafficDb;
 
@@ -19,6 +24,40 @@ pub struct AppState {
     pub paths: AppPaths,
     pub mihomo: Arc<MihomoManager>,
     pub traffic_db: Arc<TrafficDb>,
+}
+
+fn read_geo_site_data(dir: &Path) -> Result<Vec<u8>, String> {
+    let path = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| {
+            entry
+                .file_name()
+                .eq_ignore_ascii_case(std::ffi::OsStr::new("geosite.dat"))
+        })
+        .map(|entry| entry.path())
+        .min()
+        .ok_or_else(|| "Local GeoSite database unavailable".to_string())?;
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    if size == 0 || size > 32 * 1024 * 1024 {
+        return Err("Invalid GeoSite database size".to_string());
+    }
+    let mut bytes = vec![0; size as usize];
+    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+// Return raw bytes so the database never becomes a JSON array of numbers.
+#[tauri::command]
+pub async fn geo_site_data(state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    let dir = state.paths.work_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        read_geo_site_data(&dir).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -76,6 +115,7 @@ async fn dispatch_invoke(
         "patchAppConfig" => {
             let patch = args.first().cloned().unwrap_or_else(|| json!({}));
             let next = patch_app_config(paths, patch)?;
+            mihomo.apply_traffic_config(&next)?;
             let _ = app.emit("appConfigUpdated", json!(null));
             Ok(next)
         }
@@ -93,6 +133,13 @@ async fn dispatch_invoke(
         "getControledMihomoConfig" => Ok(get_mihomo_config(paths)),
         "patchControledMihomoConfig" => {
             let patch = args.first().cloned().unwrap_or_else(|| json!({}));
+            #[cfg(target_os = "android")]
+            if let Some(enable) = patch.pointer("/tun/enable").and_then(Value::as_bool) {
+                if enable != crate::android_vpn::active() {
+                    crate::android_vpn::request(app, enable).await?;
+                    return Ok(get_mihomo_config(paths));
+                }
+            }
             let next = patch_mihomo_config(paths, patch)?;
             let _ = app.emit("controledMihomoConfigUpdated", json!(null));
             let _ = mihomo.hot_reload(app).await;
@@ -119,13 +166,17 @@ async fn dispatch_invoke(
         "mihomoUpdateProxyProviders" => {
             let name = args.first().and_then(|v| v.as_str()).unwrap_or("");
             let enc = urlencoding::encode(name);
-            mihomo.put_json(&format!("/providers/proxies/{enc}"), json!({})).await
+            mihomo
+                .put_json(&format!("/providers/proxies/{enc}"), json!({}))
+                .await
         }
         "mihomoRuleProviders" => mihomo.get_json("/providers/rules").await,
         "mihomoUpdateRuleProviders" => {
             let name = args.first().and_then(|v| v.as_str()).unwrap_or("");
             let enc = urlencoding::encode(name);
-            mihomo.put_json(&format!("/providers/rules/{enc}"), json!({})).await
+            mihomo
+                .put_json(&format!("/providers/rules/{enc}"), json!({}))
+                .await
         }
         "mihomoChangeProxy" => {
             let group = args.first().and_then(|v| v.as_str()).unwrap_or("");
@@ -170,9 +221,9 @@ async fn dispatch_invoke(
             mihomo.start(app.clone()).await?;
             Ok(Value::Null)
         }
-        "getProxyRuntimeStatus" => {
-            Ok(mihomo.runtime_status(is_elevated(), is_sysproxy_enabled()).await)
-        }
+        "getProxyRuntimeStatus" => Ok(mihomo
+            .runtime_status(is_elevated(), is_sysproxy_enabled())
+            .await),
         "triggerSysProxy" => {
             let enable = args.first().and_then(|v| v.as_bool()).unwrap_or(false);
             let port = get_mihomo_config(paths)
@@ -195,26 +246,27 @@ async fn dispatch_invoke(
             state.traffic_db.query_overview(dim, start, end, bucket)
         }
         "queryTrafficUsageBreakdown" => {
-            let query = args.first().cloned().unwrap_or_else(|| json!({}));
-            let dim = query.get("type").and_then(|v| v.as_str()).unwrap_or("host");
-            let start = query.get("startTime").and_then(|v| v.as_i64()).unwrap_or(0);
-            let end = query
-                .get("endTime")
-                .and_then(|v| v.as_i64())
-                .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-            let list = state.traffic_db.query_breakdown(dim, start, end)?;
+            let query = args.first().ok_or("Missing traffic query")?;
+            let list = state.traffic_db.query_breakdown(query)?;
             Ok(Value::Array(list))
         }
         "clearTrafficUsage" => {
             state.traffic_db.clear_all()?;
             Ok(Value::Null)
         }
-        "importTrafficUsage" => Ok(Value::Null),
+        "importTrafficUsage" => {
+            let batch = args.first().ok_or("Missing traffic migration batch")?;
+            state.traffic_db.import_batch(batch)?;
+            Ok(Value::Null)
+        }
 
         // Profiles
         "getProfileConfig" => Ok(get_profile_config(paths)),
         "setProfileConfig" => {
-            let cfg = args.first().cloned().unwrap_or_else(|| json!({ "items": [] }));
+            let cfg = args
+                .first()
+                .cloned()
+                .unwrap_or_else(|| json!({ "items": [] }));
             set_profile_config(paths, &cfg)?;
             let _ = app.emit("profileConfigUpdated", json!(null));
             Ok(Value::Null)
@@ -265,7 +317,8 @@ async fn dispatch_invoke(
         }
         "updateProfileItem" => {
             let item = args.first().cloned().unwrap_or_else(|| json!({}));
-            add_profile_item(paths, app, mihomo, item).await?;
+            update_profile_item(paths, item)?;
+            let _ = app.emit("profileConfigUpdated", json!(null));
             Ok(Value::Null)
         }
         "removeProfileItem" => {
@@ -283,7 +336,10 @@ async fn dispatch_invoke(
         // Overrides
         "getOverrideConfig" => Ok(get_override_config(paths)),
         "setOverrideConfig" => {
-            let cfg = args.first().cloned().unwrap_or_else(|| json!({ "items": [] }));
+            let cfg = args
+                .first()
+                .cloned()
+                .unwrap_or_else(|| json!({ "items": [] }));
             set_override_config(paths, &cfg)?;
             let _ = app.emit("overrideConfigUpdated", json!(null));
             let _ = mihomo.hot_reload(app).await;
@@ -317,7 +373,10 @@ async fn dispatch_invoke(
                 .filter(|s| !s.is_empty())
                 .unwrap_or("yaml")
                 .to_string();
-            if let Some(content) = item.get("file").and_then(|v| v.as_str()).map(|s| s.to_string())
+            if let Some(content) = item
+                .get("file")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
             {
                 atomic_write_str(&paths.override_file_path(&id, &ext), &content)?;
             }
@@ -443,8 +502,13 @@ async fn dispatch_invoke(
 
         // Themes
         "resolveThemes" => Ok(json!([{ "key": "default.css", "label": "Default", "content": "" }])),
-        "applyTheme" | "setNativeTheme" | "setTitleBarOverlay" | "updateTrayIcon"
-        | "updateTrayIconImmediate" | "updateTrayMenu" | "updateFloatingWindow"
+        "applyTheme"
+        | "setNativeTheme"
+        | "setTitleBarOverlay"
+        | "updateTrayIcon"
+        | "updateTrayIconImmediate"
+        | "updateTrayMenu"
+        | "updateFloatingWindow"
         | "startMonitor" => Ok(Value::Null),
 
         // Window controls (desktop only)
@@ -523,7 +587,9 @@ async fn dispatch_invoke(
             let txt = fs::read_to_string(p).map_err(|e| e.to_string())?;
             Ok(Value::String(txt))
         }
-        "checkAdminPrivileges" | "checkTunPermissions" | "checkMihomoCorePermissions"
+        "checkAdminPrivileges"
+        | "checkTunPermissions"
+        | "checkMihomoCorePermissions"
         | "checkHighPrivilegeCore" => Ok(json!(is_elevated())),
         "checkAutoRun" => Ok(json!(false)),
         "showTunPermissionDialog" => Ok(json!(true)),

@@ -108,6 +108,29 @@ export interface ResolvedExitTarget {
   isBuiltin: boolean
 }
 
+function firstMemberPositiveDelay(
+  group: IMihomoMixedGroup,
+  groupMap: ReadonlyMap<string, IMihomoMixedGroup>,
+  visited = new Set<string>()
+): number {
+  if (visited.has(group.name)) return -1
+  visited.add(group.name)
+  let best = -1
+  for (const member of group.all ?? []) {
+    if (!member) continue
+    const nested = groupMap.get(member.name)
+    const d = nested
+      ? firstMemberPositiveDelay(nested, groupMap, visited)
+      : member.history?.length
+        ? member.history[member.history.length - 1].delay
+        : -1
+    if (d > 0 && (best < 0 || d < best)) {
+      best = d
+    }
+  }
+  return best
+}
+
 export function resolveExitTarget(
   groups: readonly IMihomoMixedGroup[],
   groupMap: ReadonlyMap<string, IMihomoMixedGroup>,
@@ -132,12 +155,22 @@ export function resolveExitTarget(
     for (const grp of groups) {
       const found = grp.all?.find((p) => p.name === currentName && !groupMap.has(p.name))
       if (found) {
-        const d = found.history?.length ? found.history[found.history.length - 1].delay : -1
+        let d = found.history?.length ? found.history[found.history.length - 1].delay : -1
         const alive = !('alive' in found && found.alive === false) && d !== 0
+        if (d < 0 && viaGroup) {
+          const fallbackDelay = firstMemberPositiveDelay(viaGroup, groupMap)
+          if (fallbackDelay > 0) d = fallbackDelay
+        }
         return { leafNode: found, viaGroup, delay: d, alive, isBuiltin: false }
       }
     }
     break
+  }
+  if (viaGroup) {
+    const fallbackDelay = firstMemberPositiveDelay(viaGroup, groupMap)
+    if (fallbackDelay > 0) {
+      return { viaGroup, delay: fallbackDelay, alive: true, isBuiltin: false }
+    }
   }
   return { viaGroup, delay: -1, alive: true, isBuiltin: false }
 }
@@ -187,7 +220,7 @@ export function shouldUseDashboardEgress(
   if (upper === 'DIRECT' || upper === 'REJECT' || upper === 'REJECT-DROP') return false
   const expectedCountry = inferCountryFromName(nodeName)?.toUpperCase()
   const actualCountry = egress.countryCode?.trim().toUpperCase()
-  if (expectedCountry && expectedCountry !== 'CN' && actualCountry === 'CN') {
+  if (expectedCountry && actualCountry && actualCountry !== expectedCountry) {
     return false
   }
   return true

@@ -130,15 +130,12 @@ export function computeSplitBarHeights(
   maxBytes: number
 ): { downPct: number; upPct: number; touchesMiddle: boolean } {
   const safeMax = Math.max(1, maxBytes)
-  const rawDownPct = downBytes > 0 ? Math.max((downBytes / safeMax) * 100, 9) : 0
-  const rawUpPct = upBytes > 0 ? Math.max((upBytes / safeMax) * 100, 9) : 0
-  const overflowScale =
-    rawDownPct > 0 && rawUpPct > 0 && rawDownPct + rawUpPct > 100
-      ? 100 / (rawDownPct + rawUpPct)
-      : 1
+  const rawDownPct = downBytes > 0 ? Math.max((downBytes / safeMax) * 100, 4) : 0
+  const rawUpPct = upBytes > 0 ? Math.max((upBytes / safeMax) * 100, 4) : 0
+  const overflowScale = rawDownPct + rawUpPct > 100 ? 100 / (rawDownPct + rawUpPct) : 1
   const downPct = rawDownPct * overflowScale
   const upPct = rawUpPct * overflowScale
-  const touchesMiddle = downPct > 0 && upPct > 0 && downPct + upPct >= 99.5
+  const touchesMiddle = downPct > 0 && upPct > 0
   return { downPct, upPct, touchesMiddle }
 }
 
@@ -210,10 +207,10 @@ export const ThroughputBarStrip: React.FC<ThroughputBarStripProps> = ({
         const isDimmed = !isUnderlay && hoveredIndex !== null && !isHovered
 
         const slotClass = isUnderlay
-          ? `flex h-full flex-1 flex-col justify-between overflow-hidden rounded-[3px] transition-colors duration-150 ${
+          ? `flex h-full flex-1 flex-col justify-end overflow-hidden rounded-[3px] transition-colors duration-150 ${
               isHovered ? 'bg-content3/30' : 'bg-transparent'
             }`
-          : `flex h-full flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[4px] transition-[opacity,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+          : `flex h-full flex-1 cursor-pointer flex-col justify-end overflow-hidden rounded-[4px] transition-[opacity,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
               isHovered
                 ? 'bg-content3/80 ring-1 ring-inset ring-foreground/25 opacity-100'
                 : isDimmed
@@ -259,28 +256,24 @@ export const ThroughputBarStrip: React.FC<ThroughputBarStripProps> = ({
 
         return (
           <div key={bucket.ts} className={slotClass} {...interactiveProps}>
-            {downPct > 0 ? (
-              <div
-                className={`w-full shrink-0 transition-[height,background-color] duration-200 ease-out ${downBarClass} ${
-                  touchesMiddle ? 'rounded-t-[3px] rounded-b-none' : 'rounded-[3px]'
-                }`}
-                style={{ height: `${downPct}%` }}
-              />
-            ) : (
-              <span aria-hidden="true" />
-            )}
-            {upPct > 0 ? (
+            {upPct > 0 && (
               <div
                 className={`w-full shrink-0 transition-[height,background-color] duration-200 ease-out ${upBarClass} ${
-                  touchesMiddle ? 'rounded-b-[3px] rounded-t-none' : 'rounded-[3px]'
+                  touchesMiddle ? 'rounded-t-[3px] rounded-b-none' : 'rounded-[3px]'
                 }`}
                 style={{ height: `${upPct}%` }}
               />
-            ) : downPct > 0 || isUnderlay ? (
-              <span aria-hidden="true" />
-            ) : (
-              <div className="h-[2px] w-full rounded-full bg-divider/50" />
             )}
+            {downPct > 0 ? (
+              <div
+                className={`w-full shrink-0 transition-[height,background-color] duration-200 ease-out ${downBarClass} ${
+                  touchesMiddle ? 'rounded-b-[3px] rounded-t-none' : 'rounded-[3px]'
+                }`}
+                style={{ height: `${downPct}%` }}
+              />
+            ) : upPct === 0 && !isUnderlay ? (
+              <div className="h-[2px] w-full rounded-full bg-divider/50" />
+            ) : null}
           </div>
         )
       })}

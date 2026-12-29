@@ -11,15 +11,87 @@ import { floatingWindow } from '../resolve/floatingWindow'
 import { recordTrafficUsage } from '../traffic/recorder'
 import { createLogger } from '../utils/logger'
 import { mihomoWorkConfigPath } from '../utils/dirs'
+import { stringify } from '../utils/yaml'
 import { generateProfile, getRuntimeConfig } from './factory'
 import { syncControlDnsAfterApply } from './dnsOverrideGuard'
-import { confirmAppliedProfile } from './applied-profile'
+import {
+  confirmAppliedProfile,
+  currentAppliedGeneration,
+  getAppliedProfile
+} from './applied-profile'
+import { ServiceRepair } from './service-repair'
 import { getMihomoIpcPath, hasCoreProcess, restartCore } from './manager'
 
 const mihomoApiLogger = createLogger('MihomoApi')
 
 let axiosIns: AxiosInstance | null = null
 let currentIpcPath: string = ''
+
+let learning = false
+const serviceRepair = new ServiceRepair(
+  async () => {
+    const generation = currentAppliedGeneration()
+    const base = getAppliedProfile()
+    if (!base || !hasCoreProcess() || !Array.isArray(base.rules)) return
+    const { getCurrentProfileItem, getProfile } = await import('../config/profile')
+    const profile = await getCurrentProfileItem()
+    if (profile.type !== 'remote' || profile.override?.length) return
+    const current = () => hasCoreProcess() && currentAppliedGeneration() === generation
+    const instance = await getAxios()
+    const config = await instance.get<never, IMihomoConfig>('/configs')
+    if (config.mode?.toLowerCase() !== 'rule' || !current()) return
+    const subscription = (await getProfile(profile.id)).rules
+    if (!Array.isArray(subscription)) return
+    return {
+      current,
+      base,
+      subscription,
+      groups: async () => (await mihomoProxies()).proxies,
+      rules: async () => (await mihomoRules()).rules,
+      probe: async (name, host) => {
+        try {
+          const result = await instance.get<never, IMihomoDelay>(
+            `/proxies/${encodeURIComponent(name)}/delay`,
+            {
+              params: { url: 'https://' + host + '/', timeout: 3500 },
+              timeout: 5500
+            }
+          )
+          return typeof result.delay === 'number' && result.delay > 0
+        } catch (error) {
+          // A broken controller isn't evidence that one route failed.
+          if (
+            (error as { message?: string })?.message?.match(
+              /timeout|timed out|delay|connect|refused/i
+            ) &&
+            !axios.isAxiosError(error)
+          )
+            return false
+          throw error
+        }
+      },
+      apply: async (config) => {
+        if (!current()) throw new Error('Core changed')
+        const level = config['log-level']
+        const payload = stringify({ ...config, 'log-level': level === 'debug' ? 'debug' : 'info' })
+        await instance.put('/configs?force=true', { payload })
+        mainWindow?.webContents.send('rulesUpdated')
+      }
+    }
+  },
+  () => {
+    if (mainWindow && !mainWindow.isDestroyed())
+      mainWindow.webContents.send('serviceRepairUpdated', serviceRepair.read())
+  }
+)
+
+export function configureServiceMonitor(config: IAppConfig) {
+  learning = config.serviceLearning !== false && config.enableTrafficLogger !== false
+  serviceRepair.enable(config.serviceAutoRepair === true && !config.disableRoutingRules)
+}
+
+export const serviceRepairStatus = async () => serviceRepair.read()
+export const undoServiceRepair = async () => serviceRepair.undo()
 
 const MAX_RETRY = 10
 const RECONNECT_INTERVAL_MS = 1000
@@ -214,6 +286,7 @@ export async function mihomoVersion(): Promise<IMihomoVersion> {
 export const patchMihomoConfig = async (patch: Partial<IMihomoConfig>): Promise<void> => {
   const patchConfig = async (): Promise<void> => {
     const instance = await getAxios()
+    await serviceRepair.beforeEdit()
     await instance.patch('/configs', patch)
   }
 
@@ -263,6 +336,7 @@ export const mihomoRules = async (): Promise<IMihomoRulesInfo> => {
 }
 
 export const mihomoRulesDisable = async (rules: Record<string, boolean>): Promise<void> => {
+  await serviceRepair.beforeEdit()
   const instance = await getAxios()
   return await instance.patch('/rules/disable', rules)
 }
@@ -390,11 +464,13 @@ export const mihomoUpdateRuleProviders = async (name: string): Promise<void> => 
 }
 
 export const mihomoChangeProxy = async (group: string, proxy: string): Promise<IMihomoProxy> => {
+  await serviceRepair.beforeEdit()
   const instance = await getAxios()
   return await instance.put(`/proxies/${encodeURIComponent(group)}`, { name: proxy })
 }
 
 export const mihomoUnfixedProxy = async (group: string): Promise<IMihomoProxy> => {
+  await serviceRepair.beforeEdit()
   const instance = await getAxios()
   return await instance.delete(`/proxies/${encodeURIComponent(group)}`)
 }
@@ -418,7 +494,7 @@ export const mihomoProxyDelay = async (
   return await instance.get(path, {
     params: {
       url: delayTestUrl || url || 'https://www.gstatic.com/generate_204',
-      timeout: delayTestTimeout || 5000
+      timeout: delayTestTimeout || 3000
     }
   })
 }
@@ -430,7 +506,7 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
   return await instance.get(`/group/${encodeURIComponent(group)}/delay`, {
     params: {
       url: delayTestUrl || url || 'https://www.gstatic.com/generate_204',
-      timeout: delayTestTimeout || 5000
+      timeout: delayTestTimeout || 3000
     }
   })
 }
@@ -446,6 +522,7 @@ export const mihomoUpgradeUI = async (): Promise<void> => {
 }
 
 export const mihomoHotReloadConfig = async (): Promise<void> => {
+  await serviceRepair.beforeEdit()
   mihomoApiLogger.info('mihomoHotReloadConfig called')
   if (!hasCoreProcess()) {
     mihomoApiLogger.warn('Core is not running, restarting core instead of hot reload')
@@ -623,7 +700,9 @@ const mihomoLogs = async (): Promise<void> => {
     const data = e.data as string
     logsStream.retry = MAX_RETRY
     try {
-      mainWindow?.webContents.send('mihomoLogs', JSON.parse(data) as IMihomoLogInfo)
+      const entry = JSON.parse(data) as IMihomoLogInfo
+      serviceRepair.log(entry)
+      mainWindow?.webContents.send('mihomoLogs', entry)
     } catch {
       // ignore
     }
@@ -646,6 +725,7 @@ export const startMihomoConnections = async (): Promise<void> => {
 }
 
 export const stopMihomoConnections = (): void => {
+  serviceRepair.coreStopped()
   stopStream(connectionsStream)
 }
 
@@ -664,7 +744,8 @@ const mihomoConnections = async (): Promise<void> => {
     try {
       const info = JSON.parse(data) as IMihomoConnectionsInfo
       recordTrafficUsage(info)
-      if (__LEGACY_BUILD__ || mainWindow?.isVisible()) {
+      serviceRepair.connections(info.connections ?? [])
+      if (learning || __LEGACY_BUILD__ || mainWindow?.isVisible()) {
         mainWindow?.webContents.send('mihomoConnections', info)
       }
     } catch {

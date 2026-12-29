@@ -3,8 +3,10 @@ import v8 from 'v8'
 import { readFile } from 'fs/promises'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import i18next from 'i18next'
-import { canEditProfileFile } from '../../shared/local-config'
+import { canEditProfileFile, isLocalProfile } from '../../shared/local-config'
 import {
+  serviceRepairStatus,
+  undoServiceRepair,
   mihomoChangeProxy,
   mihomoCloseAllConnections,
   mihomoCloseConnection,
@@ -146,8 +148,8 @@ import {
   patchPluginItem
 } from '../resolve/plugin'
 import { getPluginConfig } from '../config/plugin'
+import { clearTrafficUsage } from '../traffic/recorder'
 import {
-  clearTrafficUsage,
   importTrafficUsage,
   queryTrafficUsageBreakdown,
   queryTrafficUsageOverview
@@ -181,6 +183,7 @@ import { refreshProxyLocations } from '../local/proxy-location-service'
 import { getProxyHealth, probeProxyHealth } from '../local/proxy-health-service'
 import { startAgentControlServer } from '../core/agentControl'
 import { createConfigFileHotReloader } from '../core/configHotReload'
+import { readGeoSiteData } from './geo-data'
 import { getImageDataURL } from './image'
 import { get as httpGet } from './chromeRequest'
 import { getAppInfo } from './app-info'
@@ -189,6 +192,8 @@ import {
   controledMihomoConfigPath,
   dataDir,
   logDir,
+  mihomoProfileWorkDir,
+  mihomoWorkDir,
   overrideConfigPath,
   profileConfigPath,
   rulePath
@@ -301,6 +306,14 @@ async function setTitleBarOverlay(overlay: Electron.TitleBarOverlayOptions): Pro
 
 const asyncHandlers: Record<string, AsyncFn> = {
   // Mihomo API
+  getGeoSiteData: async () => {
+    const [{ diffWorkDir }, profile] = await Promise.all([getAppConfig(), getCurrentProfileItem()])
+    const dir =
+      diffWorkDir && !isLocalProfile(profile) ? mihomoProfileWorkDir(profile.id) : mihomoWorkDir()
+    return readGeoSiteData(dir)
+  },
+  serviceRepairStatus,
+  undoServiceRepair,
   mihomoVersion,
   mihomoCloseConnection,
   mihomoCloseAllConnections,

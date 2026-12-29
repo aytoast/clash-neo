@@ -26,6 +26,8 @@ export type CatalogProxy = {
   location?: ProxyLocation
 }
 
+export { stable as stableProxyKey }
+
 function stable(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean')
     return JSON.stringify(value)

@@ -3,9 +3,12 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 // 允许的 invoke channels 白名单
 const validInvokeChannels = [
   // Mihomo API
+  'getGeoSiteData',
   'mihomoVersion',
   'mihomoCloseConnection',
   'mihomoCloseAllConnections',
+  'serviceRepairStatus',
+  'undoServiceRepair',
   'mihomoRules',
   'mihomoRulesDisable',
   'mihomoProxies',
@@ -216,6 +219,7 @@ const validListenChannels = [
   'controledMihomoConfigUpdated',
   'profileConfigUpdated',
   'groupsUpdated',
+  'serviceRepairUpdated',
   'rulesUpdated',
   'localConfigUpdated',
   'proxyCatalogUpdated',

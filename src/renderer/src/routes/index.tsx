@@ -21,8 +21,6 @@ import {
   SubStore
 } from './route-pages'
 
-export { useDeferredRoutePreload } from './route-pages'
-
 const HomeRedirect: React.FC = () => {
   const { appConfig } = useAppConfig()
   const { profileConfig } = useProfileConfig()

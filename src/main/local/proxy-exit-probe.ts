@@ -119,6 +119,7 @@ export async function verifyProbePort(
           hostname: '127.0.0.1',
           port,
           path: target.url,
+          agent: false,
           method: 'GET',
           signal,
           headers: {

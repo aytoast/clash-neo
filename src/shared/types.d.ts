@@ -345,6 +345,8 @@ interface IAppConfig {
   proxyInTray: boolean
   showCurrentProxyInTray: boolean
   enableTrafficLogger?: boolean
+  serviceLearning?: boolean
+  serviceAutoRepair?: boolean
   siderOrder: string[]
   lastSelectedSiderCard?: SiderCardKey
   rememberSelectedSiderCard?: boolean

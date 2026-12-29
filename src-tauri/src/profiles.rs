@@ -6,9 +6,7 @@ use reqwest::{Client, Proxy};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
-use crate::config::{
-    atomic_write_str, get_mihomo_config, get_profile_config, set_profile_config,
-};
+use crate::config::{atomic_write_str, get_mihomo_config, get_profile_config, set_profile_config};
 use crate::mihomo::MihomoManager;
 use crate::paths::AppPaths;
 
@@ -22,6 +20,19 @@ fn build_http_client(mixed_port: Option<u16>) -> Client {
         builder = builder.no_proxy();
     }
     builder.build().unwrap_or_else(|_| Client::new())
+}
+
+fn subscription_error(error: reqwest::Error) -> String {
+    // URLs can contain subscription credentials, including in the path.
+    if error.is_timeout() {
+        "Subscription request timed out. Check your connection and retry.".into()
+    } else if error.is_connect() {
+        "Could not connect to the subscription server. Check the address and connection.".into()
+    } else if error.is_builder() {
+        "Invalid subscription URL or request settings.".into()
+    } else {
+        "Subscription download failed. Check the subscription link and retry.".into()
+    }
 }
 
 pub async fn fetch_remote_text(
@@ -52,24 +63,68 @@ pub async fn fetch_remote_text(
         .await
     {
         Ok(r) => r,
-        Err(first_err) if use_proxy => build_http_client(None)
+        Err(_) if use_proxy => build_http_client(None)
             .get(url)
             .header("User-Agent", ua)
             .send()
             .await
-            .map_err(|_| format!("Subscription fetch failed: {first_err}"))?,
-        Err(e) => return Err(format!("Subscription fetch failed: {e}")),
+            .map_err(subscription_error)?,
+        Err(e) => return Err(subscription_error(e)),
     };
 
     if !resp.status().is_success() {
         return Err(format!("Subscription request returned {}", resp.status()));
     }
     let headers = resp.headers().clone();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("Failed reading subscription body: {e}"))?;
+    let text = resp.text().await.map_err(subscription_error)?;
     Ok((text, headers))
+}
+
+// Editing settings must leave the last successful download and its metadata intact.
+pub fn update_profile_item(paths: &AppPaths, mut item: Value) -> Result<(), String> {
+    let mut config = get_profile_config(paths);
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or("Missing profile ID")?;
+    let current = config["items"]
+        .as_array_mut()
+        .and_then(|items| {
+            items
+                .iter_mut()
+                .find(|entry| entry["id"].as_str() == Some(id))
+        })
+        .ok_or("Profile not found")?;
+    if item["type"] == "local" {
+        if let Some(file) = item["file"].as_str() {
+            if file.trim().is_empty() {
+                return Err("The selected profile file is empty".into());
+            }
+            atomic_write_str(&paths.profile_file_path(id), file)?;
+        }
+    }
+    let fields = item.as_object_mut().ok_or("Invalid profile")?;
+    fields.remove("file");
+    for key in [
+        "updated",
+        "home",
+        "extra",
+        "sourceBase",
+        "sourceHash",
+        "sourceNodeKey",
+        "sourceNodeNames",
+        "sourceNodeSticky",
+        "sourceNodeDeduplicate",
+    ] {
+        if let Some(value) = current.get(key) {
+            fields.insert(key.into(), value.clone());
+        } else {
+            fields.remove(key);
+        }
+    }
+    *current = item;
+    set_profile_config(paths, &config)
 }
 
 pub async fn add_profile_item(
@@ -127,7 +182,8 @@ pub async fn add_profile_item(
         let content = item
             .get("file")
             .and_then(|v| v.as_str())
-            .unwrap_or("")
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("A local profile requires a non-empty file")?
             .to_string();
         atomic_write_str(&paths.profile_file_path(&id), &content)?;
     }
@@ -208,12 +264,11 @@ pub async fn remove_profile_item(
                 .get("items")
                 .and_then(|v| v.as_array())
                 .and_then(|arr| {
-                    arr.iter()
-                        .find_map(|x| {
-                            x.get("id")
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty() && *s != "local" && *s != "simple-mode")
-                        })
+                    arr.iter().find_map(|x| {
+                        x.get("id")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty() && *s != "local" && *s != "simple-mode")
+                    })
                 })
                 .map(|s| Value::String(s.to_string()))
                 .unwrap_or(Value::Null);
@@ -275,4 +330,60 @@ fn parse_subinfo(raw: &str) -> Value {
         }
     }
     Value::Object(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_edits_preserve_saved_content_and_download_metadata() {
+        let root =
+            std::env::temp_dir().join(format!("clash-neo-profile-{}", rand::random::<u64>()));
+        let paths = AppPaths {
+            data_dir: root.clone(),
+            resource_dir: root.join("res"),
+        };
+        paths.ensure_dirs().unwrap();
+        set_profile_config(
+            &paths,
+            &json!({"current":"r","items":[
+                {"id":"r","type":"remote","updated":30,"extra":{"total":42}},
+                {"id":"l","type":"local"}
+            ]}),
+        )
+        .unwrap();
+        for id in ["r", "l"] {
+            atomic_write_str(&paths.profile_file_path(id), "proxies: []").unwrap();
+        }
+        update_profile_item(&paths, json!({"id":"r","type":"remote","name":"New","url":"https://offline.invalid","updated":0})).unwrap();
+        update_profile_item(&paths, json!({"id":"l","type":"local","name":"Local"})).unwrap();
+        for id in ["r", "l"] {
+            assert_eq!(
+                fs::read_to_string(paths.profile_file_path(id)).unwrap(),
+                "proxies: []"
+            );
+        }
+        let cfg = get_profile_config(&paths);
+        assert_eq!(cfg["current"], "r");
+        assert_eq!(cfg["items"][0]["name"], "New");
+        assert_eq!(cfg["items"][0]["updated"], 30);
+        assert_eq!(cfg["items"][0]["extra"]["total"], 42);
+        assert!(update_profile_item(&paths, json!({"id":"missing","type":"local"})).is_err());
+        assert!(update_profile_item(&paths, json!({"id":"l","type":"local","file":" "})).is_err());
+        assert_eq!(get_profile_config(&paths), cfg);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn subscription_errors_exclude_request_urls() {
+        let error = Client::new()
+            .get("https://example.invalid/private?token=secret")
+            .header("User-Agent", "invalid\nheader")
+            .build()
+            .unwrap_err();
+        let message = subscription_error(error);
+        assert!(!message.contains("example.invalid"));
+        assert!(!message.contains("secret"));
+    }
 }

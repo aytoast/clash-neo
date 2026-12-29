@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { cleanNodeName } from '../utils/clean-nodes'
 import { classifyRouteKind } from '../utils/route-colors'
 
@@ -20,8 +20,8 @@ export interface LiveProxyUsage {
 }
 
 export const EMPTY_LIVE_PROXY_USAGE: LiveProxyUsage = {
-  nodeCounts: {},
-  groupCounts: {},
+  nodeCounts: Object.create(null),
+  groupCounts: Object.create(null),
   activeProxyNodes: [],
   totalProxiedConnections: 0
 }
@@ -32,7 +32,7 @@ export function aggregateLiveProxyUsage(
   if (!connections || connections.length === 0) return EMPTY_LIVE_PROXY_USAGE
 
   const rawLeafCounts = new Map<string, number>()
-  const groupCounts: Record<string, number> = {}
+  const groupCounts: Record<string, number> = Object.create(null)
   let totalProxiedConnections = 0
 
   for (const conn of connections) {
@@ -52,7 +52,7 @@ export function aggregateLiveProxyUsage(
 
   if (totalProxiedConnections === 0) return EMPTY_LIVE_PROXY_USAGE
 
-  const nodeCounts: Record<string, number> = {}
+  const nodeCounts: Record<string, number> = Object.create(null)
   const activeProxyNodes: ActiveProxyNodeUsage[] = []
 
   for (const [name, count] of rawLeafCounts.entries()) {
@@ -74,31 +74,64 @@ export function aggregateLiveProxyUsage(
   }
 }
 
-function usageSignature(u: LiveProxyUsage): string {
-  if (u.totalProxiedConnections === 0) return '0'
-  const nodes = u.activeProxyNodes.map((n) => `${n.name}:${n.count}`).join('|')
-  const groups = Object.entries(u.groupCounts)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}:${v}`)
-    .join('|')
-  return `${u.totalProxiedConnections};${nodes};${groups}`
+function sameUsage(a: LiveProxyUsage, b: LiveProxyUsage): boolean {
+  if (a === b) return true
+  if (
+    a.totalProxiedConnections !== b.totalProxiedConnections ||
+    a.activeProxyNodes.length !== b.activeProxyNodes.length
+  )
+    return false
+  for (const [i, node] of a.activeProxyNodes.entries()) {
+    const other = b.activeProxyNodes[i]
+    if (node.name !== other.name || node.count !== other.count) return false
+  }
+  const groups = Object.keys(a.groupCounts)
+  return (
+    groups.length === Object.keys(b.groupCounts).length &&
+    groups.every((name) => a.groupCounts[name] === b.groupCounts[name])
+  )
 }
 
-export function useLiveProxyUsage(): LiveProxyUsage {
-  const [usage, setUsage] = useState<LiveProxyUsage>(EMPTY_LIVE_PROXY_USAGE)
+// The sidebar and Proxies page consume the same stream. Subscribe and
+// aggregate once, and release the snapshot when the last consumer leaves.
+export function createLiveProxyUsageStore(
+  listen: (onSnapshot: (info: IMihomoConnectionsInfo) => void) => () => void
+) {
+  const listeners = new Set<() => void>()
+  let usage = EMPTY_LIVE_PROXY_USAGE
+  let unsubscribe: (() => void) | undefined
 
-  useEffect(() => {
-    let lastSig = '0'
-    const onConns = (_e: unknown, ...args: unknown[]): void => {
-      const info = args[0] as IMihomoConnectionsInfo | undefined
-      const next = aggregateLiveProxyUsage(info?.connections)
-      const sig = usageSignature(next)
-      if (sig === lastSig) return
-      lastSig = sig
-      setUsage(next)
+  function onSnapshot(info: IMihomoConnectionsInfo): void {
+    const next = aggregateLiveProxyUsage(info.connections)
+    if (sameUsage(next, usage)) return
+    usage = next
+    for (const listener of listeners) listener()
+  }
+
+  return {
+    getSnapshot: () => usage,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      unsubscribe ??= listen(onSnapshot)
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) {
+          unsubscribe?.()
+          unsubscribe = undefined
+          usage = EMPTY_LIVE_PROXY_USAGE
+        }
+      }
     }
-    return window.electron.ipcRenderer.on('mihomoConnections', onConns)
-  }, [])
+  }
+}
 
-  return usage
+const store = createLiveProxyUsageStore((onSnapshot) =>
+  window.electron.ipcRenderer.on('mihomoConnections', (_event, ...args) => {
+    const info = args[0] as IMihomoConnectionsInfo | undefined
+    if (info) onSnapshot(info)
+  })
+)
+
+export function useLiveProxyUsage(): LiveProxyUsage {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
 }

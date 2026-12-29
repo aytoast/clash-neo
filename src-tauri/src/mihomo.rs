@@ -29,6 +29,7 @@ pub struct MihomoManager {
     paths: AppPaths,
     http: Client,
     traffic_db: Arc<TrafficDb>,
+    pub(crate) lifecycle: Mutex<()>,
     inner: Mutex<MihomoRuntime>,
     ready_tx: watch::Sender<CoreReadyState>,
     ready_rx: watch::Receiver<CoreReadyState>,
@@ -43,6 +44,11 @@ struct MihomoRuntime {
 }
 
 impl MihomoManager {
+    pub fn apply_traffic_config(&self, config: &Value) -> Result<(), String> {
+        self.traffic_db
+            .set_enabled(config["enableTrafficLogger"] == true)
+    }
+
     pub fn new(paths: AppPaths, traffic_db: Arc<TrafficDb>) -> Self {
         let http = Client::builder()
             .no_proxy()
@@ -55,6 +61,7 @@ impl MihomoManager {
             paths,
             http,
             traffic_db,
+            lifecycle: Mutex::new(()),
             inner: Mutex::new(MihomoRuntime {
                 child: None,
                 ctl_addr: String::new(),
@@ -68,6 +75,31 @@ impl MihomoManager {
     }
 
     pub async fn start(self: &Arc<Self>, app: AppHandle) -> Result<(), String> {
+        let _lock = self.lifecycle.lock().await;
+        self.start_locked(app).await
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) async fn tunnel_running(&self) -> bool {
+        // A stalled controller must not tie up the VPN worker for ten HTTP timeouts.
+        tokio::time::timeout(Duration::from_secs(4), async {
+            for _ in 0..10 {
+                if let Ok(cfg) = self.get_json("/configs").await {
+                    if cfg["tun"]["enable"] == true {
+                        return true;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            false
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    pub(crate) async fn start_locked(self: &Arc<Self>, app: AppHandle) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        crate::mobile_control::reset_rates();
         let _ = self.ready_tx.send(CoreReadyState::Starting);
         let res = self.start_inner(&app).await;
         match &res {
@@ -143,6 +175,8 @@ impl MihomoManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
+        #[cfg(target_os = "android")]
+        crate::android_vpn::inherit(&mut cmd);
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn {}: {e}", bin.display()))?;
@@ -155,7 +189,14 @@ impl MihomoManager {
             guard.log_offset = 0;
         }
 
-        if let Err(err) = self.wait_until_ready(&ctl_addr, &secret, &log_path).await {
+        let readiness = self.wait_until_ready(&ctl_addr, &secret, &log_path);
+        #[cfg(target_os = "android")]
+        let result = tokio::time::timeout(Duration::from_secs(16), readiness)
+            .await
+            .unwrap_or_else(|_| Err("Mihomo controller startup timed out".into()));
+        #[cfg(not(target_os = "android"))]
+        let result = readiness.await;
+        if let Err(err) = result {
             self.stop().await;
             return Err(err);
         }
@@ -189,6 +230,7 @@ impl MihomoManager {
     }
 
     pub async fn hot_reload(&self, app: &AppHandle) -> Result<(), String> {
+        let _lock = self.lifecycle.lock().await;
         let (ctl_addr, secret) = self.controller().await?;
         let merged = generate_runtime_config(&self.paths, &ctl_addr, &secret)?;
         let log_path = self.paths.data_dir.join("logs").join("tauri-core.log");
@@ -198,11 +240,8 @@ impl MihomoManager {
             guard.log_offset = next_offset;
         }
         let path_str = self.paths.work_config_path().to_string_lossy().to_string();
-        self.put_json(
-            "/configs?force=true",
-            json!({ "path": path_str }),
-        )
-        .await?;
+        self.put_json("/configs?force=true", json!({ "path": path_str }))
+            .await?;
         let tun_wanted = merged
             .get("tun")
             .and_then(|t| t.get("enable"))
@@ -482,7 +521,12 @@ impl MihomoManager {
         ))
     }
 
-    pub async fn change_proxy(&self, app: &AppHandle, group: &str, proxy: &str) -> Result<Value, String> {
+    pub async fn change_proxy(
+        &self,
+        app: &AppHandle,
+        group: &str,
+        proxy: &str,
+    ) -> Result<Value, String> {
         let enc = urlencoding::encode(group);
         let res = self
             .put_json(&format!("/proxies/{enc}"), json!({ "name": proxy }))
@@ -635,6 +679,10 @@ async fn ws_forward_loop(
                         Ok(m) if m.is_text() => {
                             if let Ok(text) = m.to_text() {
                                 if let Ok(val) = serde_json::from_str::<Value>(text) {
+                                    #[cfg(target_os = "android")]
+                                    if endpoint == "/traffic" {
+                                        crate::mobile_control::record_rates(&val);
+                                    }
                                     let _ = app.emit(&event_name, val);
                                 }
                             }
@@ -656,7 +704,6 @@ async fn ws_connections_loop(
     secret: String,
     traffic_db: Arc<TrafficDb>,
 ) {
-    let mut prev_totals: HashMap<String, (i64, i64)> = HashMap::new();
     loop {
         let ws_url = format!("ws://{ctl_addr}/connections");
         if let Ok(mut req) = ws_url.into_client_request() {
@@ -669,7 +716,10 @@ async fn ws_connections_loop(
                         Ok(m) if m.is_text() => {
                             if let Ok(text) = m.to_text() {
                                 if let Ok(val) = serde_json::from_str::<Value>(text) {
-                                    record_connection_deltas(&val, &mut prev_totals, &traffic_db);
+                                    let now = chrono::Utc::now().timestamp_millis();
+                                    if let Err(err) = traffic_db.record_snapshot(&val, now) {
+                                        eprintln!("Traffic recording failed: {err}");
+                                    }
                                     let _ = app.emit("mihomoConnections", val);
                                 }
                             }
@@ -683,54 +733,6 @@ async fn ws_connections_loop(
         }
         tokio::time::sleep(Duration::from_millis(1200)).await;
     }
-}
-
-fn record_connection_deltas(
-    payload: &Value,
-    prev_totals: &mut HashMap<String, (i64, i64)>,
-    db: &TrafficDb,
-) {
-    let Some(conns) = payload.get("connections").and_then(|v| v.as_array()) else {
-        return;
-    };
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let mut live_ids = HashSet::with_capacity(conns.len());
-    for c in conns {
-        let Some(id) = c.get("id").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        live_ids.insert(id.to_string());
-        let up = c.get("upload").and_then(|v| v.as_i64()).unwrap_or(0);
-        let dn = c.get("download").and_then(|v| v.as_i64()).unwrap_or(0);
-        let (prev_up, prev_dn) = prev_totals.get(id).copied().unwrap_or((0, 0));
-        let delta_up = (up - prev_up).max(0);
-        let delta_dn = (dn - prev_dn).max(0);
-        prev_totals.insert(id.to_string(), (up, dn));
-        if delta_up == 0 && delta_dn == 0 {
-            continue;
-        }
-        let meta = c.get("metadata");
-        let source_ip = meta
-            .and_then(|m| m.get("sourceIP"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let host = meta
-            .and_then(|m| m.get("host").or_else(|| m.get("sniffHost")).or_else(|| m.get("destinationIP")))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Unknown");
-        let process = meta
-            .and_then(|m| m.get("process"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let outbound = c
-            .get("chains")
-            .and_then(|v| v.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|v| v.as_str())
-            .unwrap_or("DIRECT");
-        let _ = db.record_sample(now_ms, source_ip, host, outbound, process, delta_up, delta_dn);
-    }
-    prev_totals.retain(|id, _| live_ids.contains(id));
 }
 
 struct RuntimeDiagnostics {
@@ -973,7 +975,8 @@ mod tests {
 
         #[cfg(target_os = "windows")]
         {
-            let non_admin = evaluate_runtime_diagnostics(true, true, false, false, "rule", "", None);
+            let non_admin =
+                evaluate_runtime_diagnostics(true, true, false, false, "rule", "", None);
             assert!(!non_admin.tun_active);
             assert_eq!(non_admin.error_code, Some("TUN_ADMIN_REQUIRED"));
         }

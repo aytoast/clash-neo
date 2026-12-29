@@ -1,3 +1,5 @@
+import { normalizeRuleType } from '../../../../shared/local-rules'
+
 export function isCustomRulesFile(item: {
   id: string
   name: string
@@ -15,15 +17,24 @@ export function classifyRuleOrigin(isCustom: boolean, hasSource: boolean): 'over
   return isCustom && !hasSource ? 'override' : 'source'
 }
 
+export function ruleMatchKey(
+  type: string,
+  payload: string | undefined,
+  target: string | undefined
+): string {
+  const normType = normalizeRuleType(type)
+  const normPayload = normType === 'MATCH' ? '' : (payload ?? '').trim().toLowerCase()
+  const normTarget = (target ?? '').trim().toLowerCase()
+  return `${normType.toLowerCase()}|${normPayload}|${normTarget}`
+}
+
 export function sameRule(
   entry: { type: string; payload: string; target: string },
   rule: { type: string; payload: string; proxy: string }
 ): boolean {
-  const normalize = (value: string): string => value.trim().toLowerCase()
   return (
-    normalize(entry.type) === normalize(rule.type) &&
-    (normalize(rule.type) === 'match' || normalize(entry.payload) === normalize(rule.payload)) &&
-    normalize(entry.target) === normalize(rule.proxy)
+    ruleMatchKey(entry.type, entry.payload, entry.target) ===
+    ruleMatchKey(rule.type, rule.payload, rule.proxy)
   )
 }
 

@@ -36,7 +36,9 @@ if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     },
     ipcRenderer: {
       invoke: (channel: string, ...args: unknown[]): Promise<unknown> =>
-        tauriInvoke('ipc_invoke', { channel, args }),
+        channel === 'getGeoSiteData'
+          ? tauriInvoke('geo_site_data')
+          : tauriInvoke('ipc_invoke', { channel, args }),
       send: (channel: string, ...args: unknown[]): void => {
         void tauriInvoke('ipc_send', { channel, args }).catch(() => {})
       },

@@ -5,7 +5,7 @@
   "identifier": "party.mihomo.app",
   "build": {
     "beforeBuildCommand": "pnpm run build:web:tauri",
-    "beforeDevCommand": "pnpm exec vite --host 127.0.0.1 --port 5173",
+    "beforeDevCommand": "pnpm exec vite --config vite.tauri.config.ts --host 127.0.0.1 --port 5173 --strictPort",
     "devUrl": "http://127.0.0.1:5173",
     "frontendDist": "../dist-tauri-web"
   },

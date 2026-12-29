@@ -86,9 +86,7 @@ impl AppPaths {
     }
 
     pub fn override_file_path(&self, id: &str, ext: &str) -> PathBuf {
-        self.data_dir
-            .join("override")
-            .join(format!("{id}.{ext}"))
+        self.data_dir.join("override").join(format!("{id}.{ext}"))
     }
 
     pub fn work_dir(&self) -> PathBuf {
@@ -121,6 +119,14 @@ impl AppPaths {
     }
 
     pub fn mihomo_bin_path(&self) -> PathBuf {
+        #[cfg(target_os = "android")]
+        if let Some(dir) = std::env::var_os("CLASH_NEO_NATIVE_LIB_DIR") {
+            let installed = PathBuf::from(dir).join("libmihomo.so");
+            if installed.is_file() {
+                return installed;
+            }
+        }
+
         #[cfg(target_os = "windows")]
         let bin = "mihomo.exe";
         #[cfg(not(target_os = "windows"))]

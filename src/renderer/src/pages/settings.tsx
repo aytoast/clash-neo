@@ -1,6 +1,6 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button } from '@heroui/react'
+import { Button } from '@renderer/components/ui/button'
 import BasePage from '@renderer/components/base/base-page'
 import { IoLogoGithub } from 'react-icons/io5'
 import WebdavConfig from '@renderer/components/settings/webdav-config'
@@ -26,12 +26,12 @@ const Settings: React.FC<SettingsProps> = ({
   const toolbarHeader = (
     <div className="flex items-center gap-1 app-nodrag">
       <Button
-        isIconOnly
         size="sm"
-        variant="light"
-        className="app-nodrag"
+        variant="ghost"
+        className="app-nodrag h-8 w-8 p-0"
         title={t('settings.links.github')}
-        onPress={() => {
+        aria-label={t('settings.links.github')}
+        onClick={() => {
           window.open('https://github.com/clash-neo/clash-neo')
         }}
       >

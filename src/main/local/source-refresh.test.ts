@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultLocalDraft } from '../../shared/local-config'
+import { refreshLocalSource } from './service'
 
 const mocks = vi.hoisted(() => ({
   getLocalState: vi.fn(),
@@ -24,7 +25,6 @@ vi.mock('../config/profile', () => ({
 vi.mock('../config/controledMihomo', () => ({
   getControledMihomoConfig: mocks.getControledMihomoConfig
 }))
-import { refreshLocalSource } from './service'
 
 describe('refresh local source', () => {
   beforeEach(() => {
