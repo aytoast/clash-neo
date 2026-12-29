@@ -1,0 +1,19 @@
+[
+  {
+    "tag_name": "android-v2.1.6",
+    "html_url": "https://github.com/aytoast/clash-neo/releases/tag/android-v2.1.6",
+    "draft": false,
+    "prerelease": false,
+    "body": "Clash Neo 2.1.6 for Android ARM64\n\n- Keeps the existing Android VPN tunnel when recovering the local proxy engine after repeated failed checks.\n- Limits controller waits during startup and avoids a duplicate core restart from Quick Settings.\n- Uses a separate package from the older 2.1.5 test install. This APK does not migrate data from a different package.\n\n### Installation\n\nInstall this signed APK on Android 7 or later. Grant Android VPN access when prompted. This version requires a manual update to the first build with built-in app updates. Keep the app installed to preserve its settings.\n\n**Package** `party.mihomo.app.mobile.smoketest`\n\n**Signing certificate SHA-256** `fd1a53c48d01ec4dee136eda21f780e8a154907451f2d13e2a765f71db9c09e0`\n",
+    "assets": [
+      {
+        "name": "clash-neo-android-2.1.6-arm64-v8a.apk",
+        "browser_download_url": "https://github.com/aytoast/clash-neo/releases/download/android-v2.1.6/clash-neo-android-2.1.6-arm64-v8a.apk",
+        "digest": "sha256:52adcf96cbb3829a251ef7d654f348b452e6f7317c603967b59ab2749488b795",
+        "size": 34627095,
+        "state": "uploaded",
+        "created_at": "2026-12-29T02:27:33Z"
+      }
+    ]
+  }
+]
