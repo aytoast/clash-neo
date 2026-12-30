@@ -139,7 +139,7 @@ export function matchedRule(
   return (
     !!s.rule &&
     kind(s.rule) === kind(r.type) &&
-    s.payload === (r.payload || '') &&
+    (kind(s.rule) === 'match' || s.payload === (r.payload || '')) &&
     s.group === r.proxy
   )
 }

@@ -118,6 +118,11 @@ describe('Recent Android routes', () => {
     const rows = groupRoutes([waiting, row({ at: now - 300 })], resolve, now)[0].rows
     expect(laterSetup(rows[0])).toBeUndefined()
   })
+  it('matches the empty core payload to the override editor label for a final MATCH', () => {
+    const sample = row({ rule: 'Match', payload: '' })
+    expect(matchedRule(sample, { type: 'MATCH', payload: 'MATCH', proxy: 'Proxy' })).toBe(true)
+    expect(matchedRule(sample, { type: 'MATCH', payload: 'MATCH', proxy: 'DIRECT' })).toBe(false)
+  })
   it('matches only the recorded rule type, payload and policy, never just the exit', () => {
     expect(
       matchedRule(row(), { type: 'DOMAIN-SUFFIX', payload: 'douyinvod.com', proxy: 'Proxy' })

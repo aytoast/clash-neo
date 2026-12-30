@@ -139,7 +139,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const zh = i18n.language.startsWith('zh')
   const location = useLocation()
   const navigate = useNavigate()
-  const [inspection, setInspection] = useState<RouteMatch>()
+  const [inspection, setInspection] = useState<RouteMatch & { saved?: boolean }>()
   const [serviceReview, setServiceReview] = useState<ServiceRouteReview>()
   const { rules, mutate } = useRules()
   const { groups } = useGroups()
@@ -695,6 +695,15 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       setOverrideRevision((r) => r + 1)
       await mutateOverrideConfig()
       mutate()
+      if (inspection) {
+        setInspection({
+          host: inspection.host,
+          rule: normalizedType,
+          payload: normalizedType === 'MATCH' ? '' : payload,
+          group: editRuleTarget,
+          saved: true
+        })
+      }
       toast.success(successMessage)
       setRuleToEdit(null)
     } catch (e) {
@@ -740,6 +749,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           setOverrideRevision((r) => r + 1)
           await mutateOverrideConfig()
           mutate()
+          setInspection(undefined)
           toast.success(t('rules.toast.overrideDeleted', 'Deleted override rule'))
           if (ruleToEdit?.rule.payload === rule.payload) {
             setRuleToEdit(null)
@@ -1282,7 +1292,13 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
         >
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium">
-              {zh ? '来自 Activity · ' : 'From Activity · '}
+              {inspection.saved
+                ? zh
+                  ? '已保存覆盖规则 · '
+                  : 'Saved override · '
+                : zh
+                  ? '来自 Activity · '
+                  : 'From Activity · '}
               {inspection.host}
             </div>
             <div className="truncate text-default-500">
@@ -1959,7 +1975,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
               </label>
               <input
                 type="text"
-                autoFocus
+                autoFocus={!quickRulePayload}
                 aria-label={t('rules.form.rule', 'Rule')}
                 placeholder={t(
                   'rules.form.hostPatternPlaceholder',

@@ -117,10 +117,11 @@ class MainActivity : TauriActivity() {
     val content = findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
       val safe = insets.getInsets(
-        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
       )
       view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-      // Forward the remaining keyboard insets without applying the safe area twice.
+      // Keep bottom sheets above the IME and avoid resizing the WebView twice.
       insets.inset(safe.left, safe.top, safe.right, safe.bottom)
     }
     ViewCompat.requestApplyInsets(content)
