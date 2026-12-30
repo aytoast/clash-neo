@@ -6,21 +6,28 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.system.Os
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 @Keep
 object VpnBridge {
+  @JvmStatic private external fun initializeBackend(dataDir: String): Boolean
   @JvmStatic external fun ready(): Boolean
   @JvmStatic external fun setTunnel(fd: Int): Boolean
   @JvmStatic external fun completeRequest(success: Boolean)
@@ -29,10 +36,45 @@ object VpnBridge {
   @JvmStatic external fun control(request: String): String
   @JvmStatic external fun notificationStats(refresh: Boolean): String?
 
+  enum class State(val subtitle: Int) {
+    OFF(R.string.tile_off), CONNECTING(R.string.tile_connecting),
+    ON(R.string.tile_on), DISCONNECTING(R.string.tile_disconnecting)
+  }
+
   @Volatile var initialized = false
-  @Volatile var fromTile = false
-  @Volatile var connected = false
-  @Volatile var changing = false
+  @Volatile var state = State.OFF
+  val connected get() = state == State.ON
+  val changing get() = state == State.CONNECTING || state == State.DISCONNECTING
+
+  // Either the service or the activity can be first after Android reclaims the process.
+  @Synchronized fun prepareFiles(context: Context) {
+    Os.setenv("CLASH_NEO_NATIVE_LIB_DIR", context.applicationInfo.nativeLibraryDir, true)
+    if (context.packageName.endsWith(".smoketest")) Os.setenv("CLASH_NEO_DOMESTIC_DIRECT", "1", true)
+    val work = File(context.dataDir, "work")
+    for (name in listOf("geoip.metadb", "geosite.dat")) {
+      val target = File(work, name)
+      if (target.exists()) continue
+      val temp = File(work, "$name.tmp")
+      try {
+        work.mkdirs()
+        context.assets.open("files/$name").use { input ->
+          temp.outputStream().use { output -> input.copyTo(output) }
+        }
+        if (!temp.renameTo(target)) throw IOException("Failed to install $name")
+      } catch (e: IOException) {
+        temp.delete()
+        Log.e("ClashNeo", "Failed to initialize $name", e)
+      }
+    }
+  }
+
+  fun prepareBackend(context: Context) {
+    if (initialized && ready()) return
+    prepareFiles(context)
+    System.loadLibrary("clash_neo_lib")
+    initialized = true
+    check(initializeBackend(context.dataDir.absolutePath)) { "VPN backend unavailable" }
+  }
 
   fun needsNotificationPrompt(context: Context): Boolean =
     Build.VERSION.SDK_INT >= 33 &&
@@ -44,14 +86,39 @@ object VpnBridge {
     try {
       ContextCompat.startForegroundService(context, Intent(context, NeoVpnService::class.java))
     } catch (e: RuntimeException) {
-      Log.e("NeoVPN", "Unable to start VPN service", e)
-      completeRequest(false)
+      startFailed(context, e)
     }
+  }
+
+  fun startFailed(context: Context, error: Throwable) {
+    Log.e("NeoVPN", "Unable to start VPN service", error)
+    if (initialized) completeRequest(false)
+    Toast.makeText(context, R.string.vpn_start_failed, Toast.LENGTH_LONG).show()
+    NeoTileService.refresh(context)
   }
 
   fun stop(context: Context) {
     if (connected) context.startService(Intent(context, NeoVpnService::class.java).setAction("disconnect"))
-    else completeRequest(!changing)
+    else if (initialized) completeRequest(!changing)
+  }
+}
+
+/** Only hosts Android's VPN approval dialog. Never initializes Tauri or a WebView. */
+class VpnConsentActivity : ComponentActivity() {
+  private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    if (it.resultCode == RESULT_OK && VpnService.prepare(this) == null) VpnBridge.start(this)
+    finish()
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    if (savedInstanceState != null) return
+    val prompt = VpnService.prepare(this)
+    if (prompt != null) consent.launch(prompt)
+    else {
+      VpnBridge.start(this)
+      finish()
+    }
   }
 }
 
@@ -109,19 +176,27 @@ class NeoVpnService : VpnService() {
       shutdown()
       return START_NOT_STICKY
     }
-    if (VpnBridge.connected || VpnBridge.changing) {
-      VpnBridge.completeRequest(VpnBridge.connected)
+    if (closed || VpnBridge.connected || VpnBridge.changing) {
+      if (VpnBridge.connected) VpnBridge.completeRequest(true)
       return START_NOT_STICKY
     }
     val manager = getSystemService(NotificationManager::class.java)
     if (Build.VERSION.SDK_INT >= 26) {
       manager.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
     }
-    startForeground(ID, notification("Connecting…"))
-    VpnBridge.changing = true
+    // The user may revoke VPN authorization between the tap and service start.
+    try {
+      startForeground(ID, notification(getString(R.string.tile_connecting)))
+    } catch (e: RuntimeException) {
+      VpnBridge.startFailed(this, e)
+      stopSelf(startId)
+      return START_NOT_STICKY
+    }
+    VpnBridge.state = VpnBridge.State.CONNECTING
+    NeoTileService.refresh(this)
     worker.execute {
       try {
-        check(VpnBridge.initialized && VpnBridge.ready()) { "Open Clash Neo first" }
+        VpnBridge.prepareBackend(applicationContext)
         check(prepare(this) == null) { "VPN permission required" }
         if (closed) return@execute
         val builder = Builder().setSession(getString(R.string.app_name)).setMtu(1500)
@@ -136,8 +211,7 @@ class NeoVpnService : VpnService() {
         check(attached) { "Mihomo did not accept the Android tunnel" }
         main.post {
           if (!closed) {
-            VpnBridge.connected = true
-            VpnBridge.changing = false
+            VpnBridge.state = VpnBridge.State.ON
             VpnBridge.completeRequest(true)
             manager.notify(ID, notification("VPN connected"))
             updateNotification(manager)
@@ -146,12 +220,11 @@ class NeoVpnService : VpnService() {
             monitor()
           }
         }
-      } catch (e: Exception) {
-        Log.e("NeoVPN", "Tunnel startup failed", e)
+      } catch (e: Throwable) {
+        if (e !is Exception && e !is LinkageError) throw e
         main.post {
           if (!closed) {
-            VpnBridge.completeRequest(false)
-            Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
+            VpnBridge.startFailed(this, e)
             shutdown()
           }
         }
@@ -196,20 +269,21 @@ class NeoVpnService : VpnService() {
     closed = true
     liveUpdate?.cancel(false)
     val wasConnected = VpnBridge.connected
-    VpnBridge.connected = false
-    VpnBridge.changing = true
+    VpnBridge.state = VpnBridge.State.DISCONNECTING
     stopForeground(STOP_FOREGROUND_REMOVE)
     NeoTileService.refresh(this)
     worker.execute {
       descriptor?.use { if (attached) VpnBridge.setTunnel(-1) }
       attached = false
       descriptor = null
-      VpnBridge.changing = false
-      if (VpnBridge.initialized) VpnBridge.completeRequest(wasConnected)
-      if (wasConnected) NeoUpdates.idle(applicationContext)
-      NeoTileService.refresh(this)
-      main.post { stopSelf() }
-      Log.i("NeoVPN", "Tunnel closed")
+      main.post {
+        stopSelf()
+        VpnBridge.state = VpnBridge.State.OFF
+        if (VpnBridge.initialized) VpnBridge.completeRequest(wasConnected)
+        if (wasConnected) NeoUpdates.idle(applicationContext)
+        NeoTileService.refresh(this)
+        Log.i("NeoVPN", "Tunnel closed")
+      }
     }
   }
 
@@ -232,11 +306,13 @@ class NeoTileService : TileService() {
 
   private fun render() {
     val tile = qsTile ?: return
-    tile.state = if (VpnBridge.connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-    tile.label = getString(R.string.app_name)
-    if (Build.VERSION.SDK_INT >= 29) {
-      tile.subtitle = if (VpnBridge.connected) "Connected" else "Off"
+    tile.state = when {
+      VpnBridge.changing -> Tile.STATE_UNAVAILABLE
+      VpnBridge.connected -> Tile.STATE_ACTIVE
+      else -> Tile.STATE_INACTIVE
     }
+    tile.label = getString(R.string.app_name)
+    if (Build.VERSION.SDK_INT >= 29) tile.subtitle = getString(VpnBridge.state.subtitle)
     tile.updateTile()
   }
 
@@ -261,14 +337,10 @@ class NeoTileService : TileService() {
     if (VpnBridge.changing) return
     if (VpnBridge.connected) {
       VpnBridge.stop(this)
-    } else if (
-      VpnBridge.initialized && VpnBridge.ready() &&
-      !VpnBridge.needsNotificationPrompt(this) && VpnService.prepare(this) == null
-    ) {
+    } else if (VpnService.prepare(this) == null) {
       VpnBridge.start(this)
     } else {
-      VpnBridge.fromTile = true
-      val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      val intent = Intent(this, VpnConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       if (Build.VERSION.SDK_INT >= 34) {
         startActivityAndCollapse(PendingIntent.getActivity(this, 10, intent, PendingIntent.FLAG_IMMUTABLE))
       } else startActivityAndCollapse(intent)

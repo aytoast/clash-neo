@@ -20,6 +20,7 @@ use crate::profiles::{
 };
 use crate::traffic::TrafficDb;
 
+#[derive(Clone)]
 pub struct AppState {
     pub paths: AppPaths,
     pub mihomo: Arc<MihomoManager>,

@@ -1,4 +1,9 @@
 <resources>
+    <string name="tile_on">已连接</string>
+    <string name="tile_off">已关闭</string>
+    <string name="tile_connecting">正在连接…</string>
+    <string name="tile_disconnecting">正在断开…</string>
+    <string name="vpn_start_failed">VPN 启动失败，请在 Clash Neo 中检查配置和 VPN 权限。</string>
     <string name="update_channel">应用更新</string>
     <string name="update_available">有新的稳定版，点按查看更新。</string>
     <string name="update_deferred">更新已下载，将等到 VPN 关闭后再安装。</string>

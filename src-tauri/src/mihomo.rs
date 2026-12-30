@@ -18,6 +18,16 @@ use crate::config::{generate_runtime_config, get_mihomo_config, read_yaml_as_jso
 use crate::paths::AppPaths;
 use crate::traffic::TrafficDb;
 
+// A tunnel started by Android may outlive the window that observes it, or
+// already be carrying traffic when the first window is opened.
+fn emit_core_event(app: Option<&AppHandle>, event: &str, value: Value) {
+    #[cfg(target_os = "android")]
+    let app = app.or_else(|| crate::android_vpn::APP.get());
+    if let Some(app) = app {
+        let _ = app.emit(event, value);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CoreReadyState {
     Starting,
@@ -76,14 +86,14 @@ impl MihomoManager {
 
     pub async fn start(self: &Arc<Self>, app: AppHandle) -> Result<(), String> {
         let _lock = self.lifecycle.lock().await;
-        self.start_locked(app).await
+        self.start_locked(Some(&app)).await
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) async fn tunnel_running(&self) -> bool {
-        // A stalled controller must not tie up the VPN worker for ten HTTP timeouts.
-        tokio::time::timeout(Duration::from_secs(4), async {
-            for _ in 0..10 {
+    pub(crate) async fn wait_for_tunnel(&self, timeout: Duration) -> bool {
+        // The controller can answer /version before the providers and TUN are ready.
+        tokio::time::timeout(timeout, async {
+            loop {
                 if let Ok(cfg) = self.get_json("/configs").await {
                     if cfg["tun"]["enable"] == true {
                         return true;
@@ -91,17 +101,19 @@ impl MihomoManager {
                 }
                 tokio::time::sleep(Duration::from_millis(150)).await;
             }
-            false
         })
         .await
         .unwrap_or(false)
     }
 
-    pub(crate) async fn start_locked(self: &Arc<Self>, app: AppHandle) -> Result<(), String> {
+    pub(crate) async fn start_locked(
+        self: &Arc<Self>,
+        app: Option<&AppHandle>,
+    ) -> Result<(), String> {
         #[cfg(target_os = "android")]
         crate::mobile_control::reset_rates();
         let _ = self.ready_tx.send(CoreReadyState::Starting);
-        let res = self.start_inner(&app).await;
+        let res = self.start_inner(app).await;
         match &res {
             Ok(()) => {
                 let _ = self.ready_tx.send(CoreReadyState::Ready);
@@ -109,13 +121,13 @@ impl MihomoManager {
             Err(err) => {
                 self.append_app_log(&format!("Mihomo start failed: {err}"));
                 let _ = self.ready_tx.send(CoreReadyState::Failed(err.clone()));
-                let _ = app.emit("core-error", json!(err));
+                emit_core_event(app, "core-error", json!(err));
             }
         }
         res
     }
 
-    async fn start_inner(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
+    async fn start_inner(self: &Arc<Self>, app: Option<&AppHandle>) -> Result<(), String> {
         self.stop().await;
 
         let port = find_free_port()?;
@@ -200,8 +212,8 @@ impl MihomoManager {
             self.stop().await;
             return Err(err);
         }
-        let _ = app.emit("core-started", json!(null));
-        self.spawn_streams(app.clone(), ctl_addr, secret).await;
+        emit_core_event(app, "core-started", json!(null));
+        self.spawn_streams(app.cloned(), ctl_addr, secret).await;
         Ok(())
     }
 
@@ -297,7 +309,12 @@ impl MihomoManager {
         })
     }
 
-    async fn spawn_streams(self: &Arc<Self>, app: AppHandle, ctl_addr: String, secret: String) {
+    async fn spawn_streams(
+        self: &Arc<Self>,
+        app: Option<AppHandle>,
+        ctl_addr: String,
+        secret: String,
+    ) {
         let mut tasks = Vec::new();
         for (endpoint, event_name) in [
             ("/traffic", "mihomoTraffic"),
@@ -661,7 +678,7 @@ pub fn shape_mihomo_groups_ordered(
 }
 
 async fn ws_forward_loop(
-    app: AppHandle,
+    app: Option<AppHandle>,
     ctl_addr: String,
     secret: String,
     endpoint: String,
@@ -683,7 +700,7 @@ async fn ws_forward_loop(
                                     if endpoint == "/traffic" {
                                         crate::mobile_control::record_rates(&val);
                                     }
-                                    let _ = app.emit(&event_name, val);
+                                    emit_core_event(app.as_ref(), &event_name, val);
                                 }
                             }
                         }
@@ -699,7 +716,7 @@ async fn ws_forward_loop(
 }
 
 async fn ws_connections_loop(
-    app: AppHandle,
+    app: Option<AppHandle>,
     ctl_addr: String,
     secret: String,
     traffic_db: Arc<TrafficDb>,
@@ -720,7 +737,7 @@ async fn ws_connections_loop(
                                     if let Err(err) = traffic_db.record_snapshot(&val, now) {
                                         eprintln!("Traffic recording failed: {err}");
                                     }
-                                    let _ = app.emit("mihomoConnections", val);
+                                    emit_core_event(app.as_ref(), "mihomoConnections", val);
                                 }
                             }
                         }

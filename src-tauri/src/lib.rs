@@ -29,6 +29,19 @@ use crate::mihomo::MihomoManager;
 use crate::paths::AppPaths;
 use crate::traffic::TrafficDb;
 
+fn open_state(paths: AppPaths) -> Result<AppState, String> {
+    paths.ensure_dirs()?;
+    paths.ensure_geo_files();
+    let traffic_db = Arc::new(TrafficDb::open(&paths.traffic_db_path())?);
+    let mihomo = Arc::new(MihomoManager::new(paths.clone(), traffic_db.clone()));
+    mihomo.apply_traffic_config(&config::get_app_config(&paths))?;
+    Ok(AppState {
+        paths,
+        mihomo,
+        traffic_db,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -38,18 +51,13 @@ pub fn run() {
             let resource_dir = app.path().resource_dir().ok();
             let app_data_dir = app.path().app_data_dir().ok();
             let paths = AppPaths::resolve(resource_dir, app_data_dir);
-            paths.ensure_dirs()?;
-            paths.ensure_geo_files();
-
-            let traffic_db = Arc::new(TrafficDb::open(&paths.traffic_db_path())?);
-            let mihomo = Arc::new(MihomoManager::new(paths.clone(), traffic_db.clone()));
-            mihomo.apply_traffic_config(&config::get_app_config(&paths))?;
-
-            app.manage(AppState {
-                paths: paths.clone(),
-                mihomo: mihomo.clone(),
-                traffic_db,
-            });
+            #[cfg(target_os = "android")]
+            let state = android_vpn::shared_state(paths)?.clone();
+            #[cfg(not(target_os = "android"))]
+            let state = open_state(paths)?;
+            let paths = state.paths.clone();
+            let mihomo = state.mihomo.clone();
+            app.manage(state);
 
             // Build system tray (desktop only)
             #[cfg(desktop)]
@@ -130,7 +138,7 @@ pub fn run() {
                     // A cold quick-settings start may already have attached a live tunnel.
                     let _lock = mihomo_bg.lifecycle.lock().await;
                     if android_vpn::fd().is_none() {
-                        let _ = mihomo_bg.start_locked(app_handle).await;
+                        let _ = mihomo_bg.start_locked(Some(&app_handle)).await;
                     }
                 }
                 #[cfg(not(target_os = "android"))]

@@ -102,7 +102,7 @@ fn validate(patch: &Value) -> Result<(), String> {
 mod bridge {
     use super::*;
     use crate::{
-        android_vpn::{active, APP},
+        android_vpn::{active, APP, STATE},
         config::{atomic_write_str, get_override_config, read_yaml_as_json, set_override_config},
         ipc::AppState,
     };
@@ -146,13 +146,12 @@ mod bridge {
         _: JClass,
         refresh: jboolean,
     ) -> jstring {
-        let Some(app) = APP.get() else {
+        let Some(st) = STATE.get() else {
             return std::ptr::null_mut();
         };
         let name = if refresh != 0 {
-            let st = app.state::<AppState>();
             tauri::async_runtime::block_on(async {
-                tokio::time::timeout(Duration::from_millis(800), node(&st))
+                tokio::time::timeout(Duration::from_millis(800), node(st))
                     .await
                     .ok()
                     .and_then(Result::ok)
@@ -271,7 +270,7 @@ mod bridge {
                 let result = async {
                     set_override_config(&st.paths, &cfg)?;
                     m.hot_reload(app).await?;
-                    if active() && !m.tunnel_running().await {
+                    if active() && !m.wait_for_tunnel(Duration::from_secs(4)).await {
                         return Err("VPN listener unavailable".to_string());
                     }
                     Ok::<(), String>(())

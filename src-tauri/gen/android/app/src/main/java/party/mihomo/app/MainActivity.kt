@@ -1,14 +1,11 @@
 package party.mihomo.app
 
 import android.os.Bundle
-import android.system.Os
-import android.util.Log
 import android.view.View
+import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import java.io.File
-import java.io.IOException
 
 class MainActivity : TauriActivity() {
   @androidx.annotation.Keep
@@ -100,39 +97,20 @@ class MainActivity : TauriActivity() {
     VpnBridge.initialized = true
     NeoUpdates.resumed(this)
     reviewUpdate(intent)
-    if (VpnBridge.fromTile) {
-      VpnBridge.fromTile = false
-      startFromTile(80)
-    }
-  }
-
-  private fun startFromTile(remaining: Int) {
-    if (isFinishing || isDestroyed) return
-    if (VpnBridge.ready()) requestVpn(true)
-    else if (remaining > 0) window.decorView.postDelayed({ startFromTile(remaining - 1) }, 125)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    Os.setenv("CLASH_NEO_NATIVE_LIB_DIR", applicationInfo.nativeLibraryDir, true)
-    if (packageName.endsWith(".smoketest")) Os.setenv("CLASH_NEO_DOMESTIC_DIRECT", "1", true)
-    // Tauri resolves app_data_dir to dataDir. APK assets have no filesystem path.
-    val work = File(dataDir, "work")
-    for (name in listOf("geoip.metadb", "geosite.dat")) {
-      val target = File(work, name)
-      if (target.exists()) continue
-      val temp = File(work, "$name.tmp")
-      try {
-        work.mkdirs()
-        assets.open("files/$name").use { input ->
-          temp.outputStream().use { output -> input.copyTo(output) }
-        }
-        if (!temp.renameTo(target)) throw IOException("Failed to install $name")
-      } catch (e: IOException) {
-        temp.delete()
-        Log.e("ClashNeo", "Failed to initialize $name", e)
-      }
-    }
+    VpnBridge.prepareFiles(this)
     enableEdgeToEdge()
+    // Register before Tauri so WebView history still takes precedence. Finishing a
+    // tile-launched task would also exit the process hosting the active VPN.
+    onBackPressedDispatcher.addCallback(this) {
+      if (isTaskRoot && (VpnBridge.connected || VpnBridge.changing) && moveTaskToBack(true)) {
+        return@addCallback
+      }
+      isEnabled = false
+      try { onBackPressedDispatcher.onBackPressed() } finally { isEnabled = true }
+    }
     super.onCreate(savedInstanceState)
 
     // Overlays mounted outside the React shell also need to avoid system bars.

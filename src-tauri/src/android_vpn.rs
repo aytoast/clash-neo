@@ -1,6 +1,6 @@
 //! The VPN service owns the Android tunnel. Only the child inherits a duplicate.
 use jni::{
-    objects::{JClass, JValue},
+    objects::{JClass, JString, JValue},
     sys::{jboolean, jint},
     JNIEnv,
 };
@@ -11,10 +11,41 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
+use crate::{ipc::AppState, paths::AppPaths};
+
 pub static APP: OnceLock<AppHandle> = OnceLock::new();
+pub(crate) static STATE: OnceLock<AppState> = OnceLock::new();
 static TUN: Mutex<Option<Arc<OwnedFd>>> = Mutex::new(None);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static REQUEST: Mutex<Option<oneshot::Sender<bool>>> = Mutex::new(None);
+
+// The service and Tauri can race on a cold start. Open the database and
+// manager once, and leave initialization retryable after an I/O error.
+pub(crate) fn shared_state(paths: AppPaths) -> Result<&'static AppState, String> {
+    static INIT: Mutex<()> = Mutex::new(());
+    let _guard = INIT.lock().map_err(|_| "VPN initialization failed")?;
+    if let Some(state) = STATE.get() {
+        return Ok(state);
+    }
+    let state = crate::open_state(paths)?;
+    Ok(STATE.get_or_init(|| state))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_party_mihomo_app_VpnBridge_initializeBackend(
+    mut env: JNIEnv,
+    _: JClass,
+    data_dir: JString,
+) -> jboolean {
+    let Ok(path) = env.get_string(&data_dir) else {
+        return 0;
+    };
+    let path = std::path::PathBuf::from(String::from(path));
+    if !path.is_absolute() {
+        return 0;
+    }
+    shared_state(AppPaths::resolve(None, Some(path))).is_ok() as u8
+}
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
@@ -103,10 +134,9 @@ pub extern "system" fn Java_party_mihomo_app_VpnBridge_ready(_: JNIEnv, _: JClas
 
 #[no_mangle]
 pub extern "system" fn Java_party_mihomo_app_VpnBridge_healthy(_: JNIEnv, _: JClass) -> jboolean {
-    let Some(app) = APP.get() else {
+    let Some(state) = STATE.get() else {
         return 0;
     };
-    let state = app.state::<crate::ipc::AppState>();
     if !active() {
         return 0;
     }
@@ -114,7 +144,7 @@ pub extern "system" fn Java_party_mihomo_app_VpnBridge_healthy(_: JNIEnv, _: JCl
     let Ok(_lock) = state.mihomo.lifecycle.try_lock() else {
         return 1;
     };
-    tauri::async_runtime::block_on(state.mihomo.tunnel_running()) as u8
+    tauri::async_runtime::block_on(state.mihomo.wait_for_tunnel(Duration::from_secs(4))) as u8
 }
 
 // Called on the service's serial worker, never the UI thread.
@@ -124,7 +154,7 @@ pub extern "system" fn Java_party_mihomo_app_VpnBridge_setTunnel(
     _: JClass,
     raw_fd: jint,
 ) -> jboolean {
-    let Some(app) = APP.get() else {
+    let Some(state) = STATE.get() else {
         return 0;
     };
     let next = if raw_fd >= 0 {
@@ -137,15 +167,19 @@ pub extern "system" fn Java_party_mihomo_app_VpnBridge_setTunnel(
     } else {
         None
     };
-    let state = app.state::<crate::ipc::AppState>();
     let m = &state.mihomo;
     tauri::async_runtime::block_on(async {
         let _lock = m.lifecycle.lock().await;
         ACTIVE.store(false, Ordering::Release);
         *TUN.lock().unwrap() = next;
-        let mut ok = m.start_locked(app.clone()).await.is_ok();
+        // With no UI there is no proxy-only session to restore on disconnect.
+        if raw_fd < 0 && APP.get().is_none() {
+            m.stop().await;
+            return 1;
+        }
+        let mut ok = m.start_locked(APP.get()).await.is_ok();
         if raw_fd >= 0 {
-            ok = ok && m.tunnel_running().await;
+            ok = ok && m.wait_for_tunnel(Duration::from_secs(16)).await;
             if !ok {
                 // Preserve the TUN-specific failure before the proxy-only restart truncates the log.
                 let log = std::fs::read_to_string(state.paths.data_dir.join("logs/tauri-core.log"))
@@ -167,11 +201,17 @@ pub extern "system" fn Java_party_mihomo_app_VpnBridge_setTunnel(
                     );
                 }
                 TUN.lock().unwrap().take();
-                let _ = m.start_locked(app.clone()).await;
+                if let Some(app) = APP.get() {
+                    let _ = m.start_locked(Some(app)).await;
+                } else {
+                    m.stop().await;
+                }
             }
             ACTIVE.store(ok, Ordering::Release);
         }
-        let _ = app.emit("controledMihomoConfigUpdated", ());
+        if let Some(app) = APP.get() {
+            let _ = app.emit("controledMihomoConfigUpdated", ());
+        }
         ok as u8
     })
 }

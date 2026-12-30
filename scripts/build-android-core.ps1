@@ -31,8 +31,19 @@ try {
     $target = (Resolve-Path listener/sing_tun/server_android.go).Path
     (Get-Content listener/sing_tun/server_notandroid.go -Raw).Replace('!android || cmfa','android && !cmfa') |
         Set-Content -LiteralPath $shim -Encoding utf8NoBOM
+    # Android announces the VPN at establish(). Mihomo rejects new TCP and UDP
+    # traffic until the providers finish loading. Keep packets queued on the
+    # Android descriptor until the core is ready to read them.
+    $executor = (Resolve-Path hub/executor/executor.go).Path
+    $androidExecutor = Join-Path $dir 'android-executor.go'
+    $code = (Get-Content $executor -Raw).Replace("`r`n", "`n")
+    $listen = "`tupdateTun(cfg.General) // tun should not care `"force`"`n"
+    $ready = "`ttunnel.OnRunning()`n"
+    if (!$code.Contains($listen) -or !$code.Contains($ready)) { throw 'Unexpected Mihomo initialization order' }
+    $code.Replace($listen, '').Replace($ready, $ready + $listen) |
+        Set-Content -LiteralPath $androidExecutor -Encoding utf8NoBOM
     $overlay = Join-Path $dir 'android-overlay.json'
-    @{Replace=@{$target=$shim}} | ConvertTo-Json | Set-Content $overlay -Encoding utf8NoBOM
+    @{Replace=@{$target=$shim; $executor=$androidExecutor}} | ConvertTo-Json | Set-Content $overlay -Encoding utf8NoBOM
     $output = Join-Path $dir 'libmihomo.so'
     go build -mod=readonly -trimpath -buildvcs=false -overlay $overlay -tags with_gvisor -ldflags '-s -w -X github.com/metacubex/mihomo/constant.Version=alpha-8800161-android' -o $output .
     if ($LASTEXITCODE) { throw 'Mihomo build failed' }
