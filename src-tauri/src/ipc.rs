@@ -266,7 +266,16 @@ async fn dispatch_invoke(
                 .and_then(|v| v.as_i64())
                 .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
             let bucket = args.get(3).and_then(|v| v.as_i64()).unwrap_or(60_000);
-            state.traffic_db.query_overview(dim, start, end, bucket)
+            let overview = state.traffic_db.query_overview(dim, start, end, bucket)?;
+            #[cfg(target_os = "android")]
+            if args.get(4).and_then(Value::as_bool) == Some(true) {
+                let mut result = overview;
+                result["routeSamples"] = state
+                    .traffic_db
+                    .recent_routes(chrono::Utc::now().timestamp_millis());
+                return Ok(result);
+            }
+            Ok(overview)
         }
         "queryTrafficUsageBreakdown" => {
             let query = args.first().ok_or("Missing traffic query")?;

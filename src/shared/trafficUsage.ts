@@ -59,7 +59,25 @@ export interface TrafficUsageTimelineSession {
   spans: TrafficUsageTimelineSpan[]
 }
 
+// Android-only, bounded in memory. Timings measure setup, never page load time.
+export interface RouteSample {
+  at: number
+  host: string
+  network: 'tcp' | 'udp'
+  rule: string
+  payload: string
+  group: string
+  node: string
+  lookup: number
+  dial: number
+  attempts: number
+  error: '' | 'blocked' | 'dns' | 'tls' | 'timeout' | 'refused' | 'failed' | 'waiting'
+  waitMs: number
+  replied?: boolean
+}
+
 export interface TrafficUsageOverview {
+  routeSamples?: RouteSample[]
   rankings: TrafficUsageAggregate[]
   trend: TrafficUsageTrendPoint[]
   totals: Omit<TrafficUsageAggregate, 'label'>

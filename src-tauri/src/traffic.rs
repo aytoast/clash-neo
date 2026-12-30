@@ -1,5 +1,7 @@
 mod queries;
 mod recording;
+#[cfg(any(test, target_os = "android"))]
+mod routes;
 #[cfg(test)]
 mod tests;
 
@@ -67,6 +69,10 @@ impl TrafficDb {
     }
 
     pub fn clear_all(&self) -> Result<(), String> {
+        #[cfg(any(test, target_os = "android"))]
+        {
+            self.recorder.lock().map_err(|e| e.to_string())?.routes = Default::default();
+        }
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         tx.execute_batch("DELETE FROM traffic_usage; DELETE FROM traffic_usage_batches;")

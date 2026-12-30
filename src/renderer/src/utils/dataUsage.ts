@@ -31,11 +31,12 @@ export async function getTrafficOverview(
   type: DataUsageType,
   startTime: number,
   endTime: number,
-  bucketSizeMs: number
+  bucketSizeMs: number,
+  includeRouteSamples = false
 ): Promise<TrafficUsageOverview> {
   const result = __LEGACY_BUILD__
     ? await legacyTrafficUsageDatabase.overview(type, startTime, endTime, bucketSizeMs)
-    : await queryTrafficUsageOverview(type, startTime, endTime, bucketSizeMs)
+    : await queryTrafficUsageOverview(type, startTime, endTime, bucketSizeMs, includeRouteSamples)
   return {
     ...result,
     trend: fillTrend(result.trend, startTime, endTime, bucketSizeMs)

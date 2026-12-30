@@ -16,7 +16,9 @@ ON CONFLICT (resolution, bucket, source_ip, host, outbound, process) DO UPDATE S
 
 #[derive(Default)]
 pub(super) struct Recorder {
-    enabled_at: Option<i64>,
+    pub(super) enabled_at: Option<i64>,
+    #[cfg(any(test, target_os = "android"))]
+    pub(super) routes: super::routes::RecentRoutes,
     totals: HashMap<String, (i64, i64)>,
 }
 
@@ -49,6 +51,10 @@ impl TrafficDb {
     pub fn set_enabled(&self, enabled: bool) -> Result<(), String> {
         let mut recorder = self.recorder.lock().map_err(|e| e.to_string())?;
         if enabled != recorder.enabled_at.is_some() {
+            #[cfg(any(test, target_os = "android"))]
+            {
+                recorder.routes = Default::default();
+            }
             recorder.enabled_at = enabled.then(|| chrono::Utc::now().timestamp_millis());
             recorder.totals.clear();
         }
@@ -60,6 +66,8 @@ impl TrafficDb {
         let Some(enabled_at) = recorder.enabled_at else {
             return Ok(());
         };
+        #[cfg(any(test, target_os = "android"))]
+        recorder.routes.observe(payload, now);
         let Some(connections) = payload["connections"].as_array() else {
             if payload.get("connections") == Some(&Value::Null) {
                 recorder.totals.clear();

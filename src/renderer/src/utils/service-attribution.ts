@@ -4,7 +4,34 @@ import { normalizeGeoSiteHost, type GeoSiteCategory } from './geosite'
 type Service = { id: string; name: string }
 export type ServiceMatch = Service & { evidence: string; routable: boolean }
 
+// DOUYIN and BYTEDANCE overlap. Only resolve product-specific hosts, keeping
+// shared delivery domains and other ByteDance products outside this group.
+// This display attribution does not expand the automatic repair allowlist.
+const douyin = { id: 'douyin', name: '抖音' }
+const douyinHosts = new Set([
+  'douyin.com',
+  'douyincdn.com',
+  'douyinvod.com',
+  'douyinpic.com',
+  'douyinstatic.com',
+  'douyinliving.com',
+  'douyinfe.com',
+  'iesdouyin.com',
+  'iesdouyin.net',
+  'amemv.com',
+  'amemv.cn',
+  'amemv.net',
+  'idouyinvod.com',
+  'idouyinpic.com',
+  'idouyinstatic.com',
+  'idouyinliving.com'
+])
+
 const apps = new Map<string, Service>([
+  ['com.ss.android.ugc.aweme', douyin],
+  ['com.ss.android.ugc.aweme.lite', douyin],
+  ['douyin', douyin],
+  ['抖音', douyin],
   ['chatgpt', chatgpt],
   ['com.openai.chatgpt', chatgpt],
   ['claude', claude],
@@ -29,6 +56,8 @@ const displayNames = new Map([
   ['WHATSAPP', 'WhatsApp'],
   ['TIKTOK', 'TikTok'],
   ['DEEPSEEK', 'DeepSeek'],
+  ['BYTEDANCE', 'ByteDance'],
+  ['DOUYIN', douyin.name],
   ['BILIBILI', 'Bilibili']
 ])
 
@@ -115,7 +144,7 @@ export function createServiceMatcher(categories: GeoSiteCategory[]) {
     let matched = host
     for (let tail = host; tail.includes('.'); tail = tail.slice(tail.indexOf('.') + 1)) {
       if (sharedDomains.has(tail)) return
-      const product = products.get(tail)
+      const product = douyinHosts.has(tail) ? douyin : products.get(tail)
       if (product) return { ...product, evidence: 'Domain · ' + tail, routable: true }
       if (candidate === undefined && suffix.has(tail)) {
         candidate = suffix.get(tail)
@@ -145,7 +174,10 @@ export function createServiceMatcher(categories: GeoSiteCategory[]) {
     }
     // A native client using a shared endpoint is useful attribution, but a
     // domain rule there would redirect connections from unrelated clients.
-    if (direct && !(direct.id === 'openai-api' && app === chatgpt)) return direct
+    const appOnly =
+      (direct?.id === 'openai-api' && app === chatgpt) ||
+      (direct?.id === 'bytedance' && app === douyin)
+    if (direct && !appOnly) return direct
     if (app) return { ...app, evidence: 'App only · ' + app.name, routable: false }
     return
   }

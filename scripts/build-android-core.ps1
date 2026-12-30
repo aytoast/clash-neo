@@ -42,8 +42,36 @@ try {
     if (!$code.Contains($listen) -or !$code.Contains($ready)) { throw 'Unexpected Mihomo initialization order' }
     $code.Replace($listen, '').Replace($ready, $ready + $listen) |
         Set-Content -LiteralPath $androidExecutor -Encoding utf8NoBOM
+    # Expose connection setup timing only on the existing in-process event
+    # stream. Keep this metadata out of the core's log file.
+    $tunnel = (Resolve-Path tunnel/tunnel.go).Path
+    $trace = Join-Path $dir 'android-tunnel.go'
+    $srcText = (Get-Content $tunnel -Raw).Replace("`r`n", "`n")
+    $lookup = 'proxy, rule, err := resolveMetadata(metadata)'
+    $failed = 'logMetadataErr(metadata, rule, proxy, err)'
+    foreach ($marker in $lookup, $failed) {
+        if ([regex]::Matches($srcText, [regex]::Escape($marker)).Count -ne 2) { throw 'Unexpected Android connection handlers' }
+    }
+    $srcText = $srcText.Replace($lookup, "neoStart := time.Now()`n$lookup`nneoRouted, neoFailures := time.Now(), 0")
+    $srcText = $srcText.Replace($failed, "neoFailures++`n$failed")
+    foreach ($connection in 'remoteConn','rawPc') {
+        $success = "logMetadata(metadata, rule, $connection)"
+        $end = $srcText.IndexOf($success)
+        if ($end -lt 0) { throw "Missing $connection completion" }
+        $pos = $srcText.LastIndexOf('if err != nil {', $end)
+        if ($pos -lt $srcText.LastIndexOf($failed, $end)) { throw 'Unexpected retry control flow' }
+        $srcText = $srcText.Insert($pos, "neoRoute(metadata, rule, proxy, $connection, neoStart, neoRouted, neoFailures, err)`n")
+    }
+    Set-Content -LiteralPath $trace -Value $srcText -Encoding utf8NoBOM
+    $sample = Join-Path $src 'tunnel/neo_activity.go'
+    $sampleSource = Join-Path $PSScriptRoot 'android-activity.go'
+    $logger = (Resolve-Path log/log.go).Path
+    $events = Join-Path $dir 'android-events.go'
+    $stream = 'func NeoActivity(data string) { logCh <- Event{LogLevel: INFO, Payload: "[NeoRoute] " + data} }'
+    ((Get-Content $logger -Raw) + "`n" + $stream) | Set-Content $events -Encoding utf8NoBOM
     $overlay = Join-Path $dir 'android-overlay.json'
-    @{Replace=@{$target=$shim; $executor=$androidExecutor}} | ConvertTo-Json | Set-Content $overlay -Encoding utf8NoBOM
+    @{Replace=@{$target=$shim; $executor=$androidExecutor; $tunnel=$trace; $sample=$sampleSource; $logger=$events}} |
+        ConvertTo-Json | Set-Content $overlay -Encoding utf8NoBOM
     $output = Join-Path $dir 'libmihomo.so'
     go build -mod=readonly -trimpath -buildvcs=false -overlay $overlay -tags with_gvisor -ldflags '-s -w -X github.com/metacubex/mihomo/constant.Version=alpha-8800161-android' -o $output .
     if ($LASTEXITCODE) { throw 'Mihomo build failed' }

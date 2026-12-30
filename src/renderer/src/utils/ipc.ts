@@ -48,7 +48,8 @@ interface IpcApi {
     type: TrafficUsageDimension,
     startTime: number,
     endTime: number,
-    bucketSizeMs: number
+    bucketSizeMs: number,
+    includeRouteSamples?: boolean
   ) => Promise<TrafficUsageOverview>
   queryTrafficUsageBreakdown: (
     query: TrafficUsageBreakdownQuery

@@ -29,6 +29,7 @@ interface Host {
   routable: boolean
   evidence: string
   routes: Set<string>
+  diagnosticOnly?: boolean
 }
 
 export function serviceHosts(items: ActivityTimelineItem[]) {
@@ -167,7 +168,11 @@ export function ServiceIssues({
   )
 }
 
+export type ServiceRouteReview = { service: ServiceMatch; hosts: Host[] }
+
 interface BarProps {
+  observed?: { domain: string; match: ServiceMatch; route: string }[]
+  onReview?: (review: ServiceRouteReview) => void
   failures: ServiceIssue[]
   service: ServiceMatch
   items: ActivityTimelineItem[]
@@ -184,7 +189,9 @@ export function ServiceActivityBar({
   failures,
   onBack,
   change,
-  onChange
+  onChange,
+  observed,
+  onReview
 }: BarProps) {
   const hosts = useMemo(() => {
     const entries = serviceHosts(items)
@@ -203,8 +210,30 @@ export function ServiceActivityBar({
         routable: issue.service.routable
       })
     }
+    if (observed?.length) {
+      // Include short-lived connections that fell between throughput snapshots.
+      // An extra host requires explicit selection before a rule can be written.
+      const byDomain = new Map(entries.map((entry) => [entry.domain, entry]))
+      for (const { domain, match, route } of observed) {
+        if (match.id !== service.id) continue
+        let host = byDomain.get(domain)
+        if (!host) {
+          host = {
+            domain,
+            routable: match.routable,
+            evidence: match.evidence,
+            routes: new Set(),
+            diagnosticOnly: true
+          }
+          byDomain.set(domain, host)
+          entries.push(host)
+        }
+        if (!match.routable) host.routable = false
+        if (route) host.routes.add(route)
+      }
+    }
     return entries
-  }, [items, failures, service.id])
+  }, [items, failures, service.id, observed])
   const [review, setReview] = useState<Host[]>()
   const [undoing, setUndoing] = useState(false)
   const [error, setError] = useState('')
@@ -263,10 +292,11 @@ export function ServiceActivityBar({
           disabled={undoing || !hosts.some((h) => h.routable)}
           onClick={() => {
             setError('')
-            setReview(hosts)
+            if (onReview) onReview({ service, hosts })
+            else setReview(hosts)
           }}
         >
-          <LuRoute /> Route together
+          <LuRoute /> {onReview ? 'Routing' : 'Route together'}
         </Button>
       </div>
       {change && (
@@ -309,7 +339,7 @@ export function ServiceActivityBar({
   )
 }
 
-function ServiceRouteDialog({
+export function ServiceRouteDialog({
   service,
   hosts,
   onClose,
@@ -328,7 +358,7 @@ function ServiceRouteDialog({
   const choices = [...targets.groups, ...targets.builtIn, ...targets.nodes]
   const [target, setTarget] = useState('')
   const [selected, setSelected] = useState(
-    () => new Set(hosts.filter((h) => h.routable).map((h) => h.domain))
+    () => new Set(hosts.filter((h) => h.routable && !h.diagnosticOnly).map((h) => h.domain))
   )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')

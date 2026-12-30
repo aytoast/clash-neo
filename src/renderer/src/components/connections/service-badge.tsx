@@ -5,6 +5,7 @@ import {
   SiGithub,
   SiGoogle,
   SiSpotify,
+  SiTiktok,
   SiTelegram,
   SiXiaohongshu,
   SiYoutube
@@ -22,6 +23,7 @@ const marks: Record<string, [IconType, string]> = {
   google: [SiGoogle, 'text-blue-500'],
   discord: [SiDiscord, 'text-indigo-500'],
   youtube: [SiYoutube, 'text-red-500'],
+  douyin: [SiTiktok, 'text-foreground'],
   spotify: [SiSpotify, 'text-green-500'],
   telegram: [SiTelegram, 'text-sky-500'],
   xiaohongshu: [SiXiaohongshu, 'text-rose-500']

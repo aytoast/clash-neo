@@ -109,3 +109,56 @@ fn disabled_logging_excludes_traffic_before_reenable() {
     }
     assert_eq!(overview(&db)["totals"]["upload"], 30);
 }
+
+#[test]
+fn android_activity_retains_short_failures_without_recording_sensitive_fields() {
+    let db = database();
+    let t = chrono::Utc::now().timestamp_millis();
+    let event = json!({"Host":"V3.DOUYINVOD.COM.","Network":"tcp","Rule":"DomainSuffix",
+        "Payload":"douyinvod.com","Group":"Proxy","Node":"","Error":"timeout",
+        "At":t,"Lookup":22,"Dial":2050,"Attempts":3,"sourceIP":"192.0.2.5","url":"secret"});
+    db.record_route(&event.to_string(), t);
+    let samples = db.recent_routes(t);
+    assert_eq!(samples[0]["host"], "v3.douyinvod.com");
+    assert_eq!(samples[0]["attempts"], 3);
+    assert_eq!(samples[0]["error"], "timeout");
+    assert!(!samples.to_string().contains("secret"));
+    assert!(!samples.to_string().contains("192.0.2.5"));
+    assert_eq!(db.recent_routes(t + 300_001), json!([]));
+    db.record_route(&event.to_string(), t);
+    db.clear_all().unwrap();
+    assert_eq!(db.recent_routes(t), json!([]));
+    db.set_enabled(false).unwrap();
+    db.record_route(&event.to_string(), t);
+    assert_eq!(db.recent_routes(t), json!([]));
+}
+
+#[test]
+fn activity_waits_for_outgoing_data_and_reports_each_stall_once() {
+    let db = database();
+    let t = chrono::Utc::now().timestamp_millis();
+    let sample = |up, down| {
+        json!({"connections":[{
+            "id":"x","metadata":{"host":"p3.douyinpic.com","network":"tcp","type":"Tun"},
+            "rule":"GeoSite","rulePayload":"cn","chains":["JP","Proxy"],"upload":up,"download":down
+        }]})
+    };
+    db.record_snapshot(&sample(0, 0), t).unwrap();
+    db.record_snapshot(&sample(200, 0), t + 9000).unwrap();
+    db.record_snapshot(&sample(300, 0), t + 11999).unwrap();
+    assert_eq!(db.recent_routes(t + 11999), json!([]));
+    db.record_snapshot(&sample(300, 0), t + 12000).unwrap();
+    db.record_snapshot(&sample(300, 0), t + 14000).unwrap();
+    assert_eq!(db.recent_routes(t + 14000)[0]["replied"], false);
+    db.record_snapshot(&sample(300, 1100), t + 15000).unwrap();
+    let events = db.recent_routes(t + 15000);
+    assert_eq!(events.as_array().unwrap().len(), 1);
+    assert_eq!(events[0]["error"], "waiting");
+    assert_eq!(events[0]["waitMs"], 5000);
+    assert_eq!(events[0]["replied"], true);
+    assert!(events[0].get("waitingId").is_none());
+    assert_eq!(events[0]["node"], "JP");
+    assert_eq!(events[0]["group"], "Proxy");
+    db.set_enabled(false).unwrap();
+    assert_eq!(db.recent_routes(t + 15000), json!([]));
+}

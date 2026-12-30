@@ -8,6 +8,48 @@ const category = (name: string, value: string, type = 2): GeoSiteCategory => ({
 })
 
 describe('Activity service attribution', () => {
+  it('identifies Douyin media within overlapping publisher lists without absorbing sibling services', () => {
+    for (const domain of [
+      'douyin.com',
+      'douyinvod.com',
+      'douyincdn.com',
+      'douyinpic.com',
+      'douyinstatic.com',
+      'amemv.com',
+      'iesdouyin.com'
+    ]) {
+      const lists = [category('BYTEDANCE', domain), category('DOUYIN', domain)]
+      for (const resolve of [
+        createServiceMatcher(lists),
+        createServiceMatcher([...lists].reverse()),
+        createServiceMatcher([])
+      ]) {
+        expect(resolve('v1.' + domain)).toMatchObject({
+          id: 'douyin',
+          name: '抖音',
+          routable: true
+        })
+      }
+    }
+    const resolve = createServiceMatcher([
+      category('BYTEDANCE', 'byteimg.com'),
+      category('BYTEDANCE', 'snssdk.com'),
+      category('TIKTOK', 'tiktok.com')
+    ])
+    expect(resolve('v5.byteimg.com')?.id).toBe('bytedance')
+    expect(resolve('api.snssdk.com')?.id).toBe('bytedance')
+    expect(resolve('v5.byteimg.com', 'com.ss.android.ugc.aweme')).toMatchObject({
+      id: 'douyin',
+      routable: false
+    })
+    expect(resolve('v5.tiktok.com', 'com.ss.android.ugc.aweme')?.id).toBe('tiktok')
+    expect(resolve('douyin.com.invalid')).toBeUndefined()
+    expect(resolve('fake-douyinvod.com')).toBeUndefined()
+    expect(resolve('cdn.unknown.net', undefined, 'p3.douyinpic.com')).toMatchObject({
+      id: 'douyin',
+      routable: false
+    })
+  })
   const match = createServiceMatcher([
     category('CN', 'lilithgames.com'),
     category('OPENAI', 'openai.com'),

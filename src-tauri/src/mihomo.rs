@@ -699,6 +699,19 @@ async fn ws_forward_loop(
                                     #[cfg(target_os = "android")]
                                     if endpoint == "/traffic" {
                                         crate::mobile_control::record_rates(&val);
+                                    } else if event_name == "mihomoLogs" {
+                                        if let Some(raw) = val["payload"]
+                                            .as_str()
+                                            .and_then(|p| p.strip_prefix("[NeoRoute] "))
+                                        {
+                                            if let Some(st) = crate::android_vpn::STATE.get() {
+                                                st.traffic_db.record_route(
+                                                    raw,
+                                                    chrono::Utc::now().timestamp_millis(),
+                                                );
+                                            }
+                                            continue;
+                                        }
                                     }
                                     emit_core_event(app.as_ref(), &event_name, val);
                                 }

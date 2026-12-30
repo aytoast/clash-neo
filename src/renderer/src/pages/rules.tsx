@@ -26,6 +26,12 @@ import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
 import { cleanNodeName } from '@renderer/utils/clean-nodes'
 import { includesIgnoreCase } from '@renderer/utils/includes'
 import { useTranslation } from 'react-i18next'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { matchedRule, type RouteMatch } from '@renderer/components/connections/recent-routes'
+import {
+  ServiceRouteDialog,
+  type ServiceRouteReview
+} from '@renderer/components/connections/service-activity'
 import { useActiveProfile } from '@renderer/hooks/use-active-profile'
 import useSWR from 'swr'
 import { MdAdd, MdEdit } from 'react-icons/md'
@@ -124,7 +130,22 @@ interface RulesProps {
 }
 
 const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const zh = i18n.language.startsWith('zh')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [inspection, setInspection] = useState<RouteMatch>()
+  const [serviceReview, setServiceReview] = useState<ServiceRouteReview>()
+  useEffect(() => {
+    const request = location.state as {
+      activityRule?: RouteMatch
+      activityService?: ServiceRouteReview
+    } | null
+    if (!request?.activityRule && !request?.activityService) return
+    setInspection(request.activityRule)
+    setServiceReview(request.activityService)
+    navigate(location.pathname, { replace: true, state: null })
+  }, [location.pathname, location.state, navigate])
   const { rules, mutate } = useRules()
   const { groups } = useGroups()
   const {
@@ -229,7 +250,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [searchOpen, setSearchOpen] = useState(false)
   const [originFilter, setOriginFilter] = useState<RuleOriginFilter>('all')
   const isEditorFiltered =
-    Boolean(filter.trim()) || originFilter !== 'all' || notionRuleFilters.some(isNotionRuleActive)
+    !!inspection ||
+    Boolean(filter.trim()) ||
+    originFilter !== 'all' ||
+    notionRuleFilters.some(isNotionRuleActive)
   const { addProfileItem, updateProfileItem, removeProfileItem, mutateProfileConfig } =
     useProfileConfig()
   const { ruleSources, profileRulesMap, mutateCapabilities } = useSources()
@@ -459,7 +483,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     return rules?.rules || []
   }, [rules, editing, data])
 
-  const deferredFilter = useDeferredValue(filter)
+  const deferredFilter = useDeferredValue(inspection ? '' : filter)
 
   const findPrimaryCustomRulesFile = useCallback(
     () =>
@@ -805,10 +829,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     [activeRuleFilterCount, notionRuleFilters, ruleKindMap]
   )
 
-  const filteredRules = useMemo(
-    () => filterByNotionRules(baseFilteredRules),
-    [filterByNotionRules, baseFilteredRules]
-  )
+  const filteredRules = useMemo(() => {
+    const visible = filterByNotionRules(baseFilteredRules)
+    return inspection ? visible.filter((r) => matchedRule(inspection, r)) : visible
+  }, [filterByNotionRules, baseFilteredRules, inspection])
 
   const baseOverrideRules = useMemo<IMihomoRulesDetail[]>(() => {
     const base = editing ? [] : customRuleEntries
@@ -821,10 +845,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     )
   }, [customRuleEntries, editing, deferredFilter])
 
-  const overrideRules = useMemo(
-    () => filterByNotionRules(baseOverrideRules),
-    [filterByNotionRules, baseOverrideRules]
-  )
+  const overrideRules = useMemo(() => {
+    const visible = filterByNotionRules(baseOverrideRules)
+    return inspection ? visible.filter((r) => matchedRule(inspection, r)) : visible
+  }, [filterByNotionRules, baseOverrideRules, inspection])
   const filterDataset = useMemo(
     () =>
       originFilter === 'all' ? [...baseOverrideRules, ...baseFilteredRules] : baseFilteredRules,
@@ -1039,8 +1063,11 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       <InlineSearchButton
         open={searchOpen}
         onOpenChange={setSearchOpen}
-        value={filter}
-        onChange={setFilter}
+        value={inspection ? '' : filter}
+        onChange={(value) => {
+          setInspection(undefined)
+          setFilter(value)
+        }}
         placeholder={t('rules.filter')}
       />
       {!editing && (
@@ -1235,6 +1262,35 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
   const subheaderContent = (
     <div data-review-target="routing-toolbar" className="flex flex-col gap-1.5">
+      {inspection && (
+        <div
+          data-activity-rule=""
+          className="flex items-center gap-2 rounded-lg bg-content2 px-2.5 py-1.5 text-xs"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium">
+              {zh ? '来自 Activity · ' : 'From Activity · '}
+              {inspection.host}
+            </div>
+            <div className="truncate text-default-500">
+              {[inspection.rule, inspection.payload].filter(Boolean).join(' · ')} →{' '}
+              {inspection.group}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="shrink-0 min-h-9 px-1 font-medium text-primary"
+            onClick={() => {
+              setInspection(undefined)
+              setFilter('')
+              setOriginFilter('all')
+              setNotionRuleFilters([])
+            }}
+          >
+            {zh ? '全部规则' : 'All rules'}
+          </button>
+        </div>
+      )}
       {!routingRulesEnabled && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-2xs">
           <span className="min-w-0 truncate text-amber-800 dark:text-amber-300">
@@ -1544,6 +1600,17 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       )}
       {editingGeoSource && (
         <EditGeoSourceModal kind={editingGeoSource} onClose={() => setEditingGeoSource(null)} />
+      )}
+      {serviceReview && (
+        <ServiceRouteDialog
+          {...serviceReview}
+          onClose={() => setServiceReview(undefined)}
+          onSaved={() => setServiceReview(undefined)}
+          refresh={() => {
+            void mutateOverrideConfig()
+            void mutate()
+          }}
+        />
       )}
       {/* Rule Details Modal (matching Activity Connection Details bottom sheet) */}
       <Dialog
@@ -2036,13 +2103,21 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
           ) : unifiedListItems.length === 0 ? (
             <div className="page-gutter py-10 text-center space-y-1.5">
               <div className="empty-state-title">
-                {t('rules.empty.title', 'No matching rules found')}
+                {inspection
+                  ? zh
+                    ? '当前列表中没有这条规则'
+                    : 'Recorded rule unavailable'
+                  : t('rules.empty.title', 'No matching rules found')}
               </div>
               <div className="empty-state-copy mx-auto max-w-[260px]">
-                {t(
-                  'rules.empty.description',
-                  'Try clearing the search query or switching rule filters.'
-                )}
+                {inspection
+                  ? zh
+                    ? '请检查筛选条件，或确认配置和策略组是否已改变。'
+                    : 'Check filters or whether the profile or policy has changed.'
+                  : t(
+                      'rules.empty.description',
+                      'Try clearing the search query or switching rule filters.'
+                    )}
               </div>
             </div>
           ) : (

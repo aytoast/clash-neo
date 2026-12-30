@@ -1,5 +1,7 @@
+import { platform } from '@renderer/utils/init'
 import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
 import { useAppInfoRegistry } from '@renderer/hooks/use-app-info'
+import { RecentRoutes } from '@renderer/components/connections/recent-route-details'
 import type { ServiceMatch } from '@renderer/utils/service-attribution'
 import {
   useServiceMatcher,
@@ -101,6 +103,7 @@ import {
   useConnectionLogs,
   useLiveConnections
 } from '@renderer/components/connections/use-live-connections'
+import type { RouteSample } from '../../../shared/trafficUsage'
 import type { LocalRuleEditor } from '../../../shared/local-config'
 
 const CONNECTIONS_FILTER_KEY = 'connections-filter'
@@ -131,6 +134,7 @@ function formatInspectTimestamp(ts: number): string {
     : dayjs(ts).format('MMM D, HH:mm:ss')
 }
 
+const serviceSearchName = (match?: ServiceMatch) => match && [match.name, match.id].join(' ')
 type TimelineWindow = TimelineTimeWindow
 
 const WINDOW_MS_MAP: Record<TimelineWindow, number> = {
@@ -165,6 +169,9 @@ const Connections: React.FC<ConnectionsProps> = ({
   )
   const [timelineAnchor, setTimelineAnchor] = useState(() => Date.now())
   const [followNow, setFollowNow] = useState(true)
+  const { appConfig, patchAppConfig } = useAppConfig()
+  const [routeSamples, setRouteSamples] = useState<RouteSample[]>()
+  const [sampleTime, setSampleTime] = useState(0)
   const [historyResetKey, setHistoryResetKey] = useState(0)
   const [trendData, setTrendData] = useState<
     { timestamp: number; upload: number; download: number }[]
@@ -177,6 +184,8 @@ const Connections: React.FC<ConnectionsProps> = ({
   const lastChange = routeChanges.at(-1)
   const isHistoryMode = timeWindow !== '1h'
   const pinnedOverviewEnd = followNow ? null : timelineAnchor
+  const requestSamples =
+    timeWindow === '1h' && followNow && appConfig?.enableTrafficLogger !== false
 
   useEffect(() => {
     if (!followNow) return
@@ -197,12 +206,21 @@ const Connections: React.FC<ConnectionsProps> = ({
       try {
         const end = pinnedOverviewEnd ?? Date.now()
         const start = end - WINDOW_MS_MAP[timeWindow]
-        const overview = await getTrafficOverview('process', start, end, BUCKET_MS_MAP[timeWindow])
+        const overview = await getTrafficOverview(
+          'process',
+          start,
+          end,
+          BUCKET_MS_MAP[timeWindow],
+          requestSamples
+        )
         if (cancelled) return
         setTrendData(overview.trend)
         setHistorySessions(overview.sessions ?? [])
+        setRouteSamples(requestSamples ? overview.routeSamples : undefined)
+        if (overview.routeSamples) setSampleTime(Date.now())
       } catch (err) {
         if (cancelled) return
+        setRouteSamples(undefined)
         if (isInitial) {
           setTrendData([])
           setHistorySessions([])
@@ -225,7 +243,7 @@ const Connections: React.FC<ConnectionsProps> = ({
       cancelled = true
       clearInterval(timer)
     }
-  }, [timeWindow, historyResetKey, pinnedOverviewEnd])
+  }, [timeWindow, historyResetKey, pinnedOverviewEnd, requestSamples])
 
   useEffect(() => {
     if (qWindow && ['1h', '24h', '7d', '30d'].includes(qWindow)) {
@@ -246,7 +264,6 @@ const Connections: React.FC<ConnectionsProps> = ({
   const serviceFor = useServiceMatcher(categories)
   const { recent, repair } = useServiceHealth()
   const [cleared, setCleared] = useState(false)
-  const { appConfig, patchAppConfig } = useAppConfig()
   const { rules, mutate: mutateRules } = useRules()
   const nextRoutes = useMemo(() => {
     const next = new Map<string, string>()
@@ -432,7 +449,7 @@ const Connections: React.FC<ConnectionsProps> = ({
             return (
               includesIgnoreCase(raw, filter) ||
               includesIgnoreCase(
-                serviceFor(host || '', connection.metadata.process, sniffHost)?.name,
+                serviceSearchName(serviceFor(host || '', connection.metadata.process, sniffHost)),
                 filter
               ) ||
               includesIgnoreCase(geoSiteLabel?.(host, sniffHost), filter)
@@ -679,6 +696,15 @@ const Connections: React.FC<ConnectionsProps> = ({
     setGroupBy('none')
     setService(match)
   }
+  const observed = useMemo(() => {
+    if (!service || !requestSamples || isPaused || filter || activeFilterCount || !routeSamples)
+      return
+    return routeSamples.flatMap((sample) => {
+      const match = serviceFor(sample.host)
+      if (match?.id !== service.id) return []
+      return [{ domain: sample.host, match, route: sample.node || sample.group }]
+    })
+  }, [service, requestSamples, isPaused, filter, activeFilterCount, routeSamples, serviceFor])
   const issues = Array.from(recent.values())
     .reverse()
     .map((event) => ({ ...event, service: serviceFor(event.host) }))
@@ -697,7 +723,7 @@ const Connections: React.FC<ConnectionsProps> = ({
       sessions: service
         ? historySessions.filter((s) => serviceFor(s.host, s.process)?.id === service.id)
         : historySessions,
-      serviceName: (host, process) => serviceFor(host, process)?.name,
+      serviceName: (host, process) => serviceSearchName(serviceFor(host, process)),
       proxyProvidersMap,
       routeFilter,
       selectedProvider,
@@ -1425,6 +1451,7 @@ const Connections: React.FC<ConnectionsProps> = ({
               if (confirmBulkAction.type === 'clear-history') {
                 try {
                   await clearTrafficUsageData()
+                  setRouteSamples(undefined)
                   setHistoryResetKey((k) => k + 1)
                   setConfirmBulkAction(null)
                 } catch (err) {
@@ -1602,7 +1629,17 @@ const Connections: React.FC<ConnectionsProps> = ({
           </button>
         </div>
       )}
-      {timeWindow === '1h' && !isPaused && (
+      {requestSamples && !isPaused && !activeFilterCount && routeSamples && (
+        <RecentRoutes
+          samples={routeSamples}
+          now={sampleTime}
+          resolve={serviceFor}
+          selected={service}
+          query={filter}
+          onSelect={selectService}
+        />
+      )}
+      {timeWindow === '1h' && !isPaused && routeSamples === undefined && (
         <ServiceIssues
           issues={issues}
           repair={activeRepair}
@@ -1624,9 +1661,17 @@ const Connections: React.FC<ConnectionsProps> = ({
               <ServiceActivityBar
                 key={service.id}
                 service={service}
+                observed={observed}
+                onReview={
+                  String(platform) === 'android' || routeSamples !== undefined
+                    ? (review) => navigate('/routing', { state: { activityService: review } })
+                    : undefined
+                }
                 items={visibleItems}
                 failures={
-                  timeWindow === '1h' && !isPaused && !filter && !activeFilterCount ? issues : []
+                  timeWindow === '1h' && !isPaused && !filter && !activeFilterCount && !routeSamples
+                    ? issues
+                    : []
                 }
                 change={lastChange?.service.id === service.id ? lastChange : undefined}
                 onChange={(value) =>
