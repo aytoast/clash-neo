@@ -10,6 +10,7 @@ import {
   elapsed,
   groupRoutes,
   signalFor,
+  reviewInRouting,
   routePurpose,
   laterSetup,
   type RouteGroup
@@ -263,16 +264,18 @@ export function RecentRoutes({
                           data-inspect-rule=""
                           className="flex shrink-0 items-center gap-1 min-h-9 px-1.5 rounded-lg text-primary font-medium hover:bg-default-100"
                           onClick={() =>
-                            navigate('/routing', {
-                              state: {
-                                activityRule: {
+                            navigate(
+                              '/routing',
+                              reviewInRouting({
+                                kind: 'inspect',
+                                match: {
                                   host: s.host,
                                   rule: s.rule,
                                   payload: s.payload,
                                   group: s.group
                                 }
-                              }
-                            })
+                              })
+                            )
                           }
                         >
                           <LuRoute className="size-3.5" />

@@ -1,5 +1,52 @@
+import type { LocalRuleEditor } from '../../../../shared/local-config'
 import type { RouteSample } from '../../../../shared/trafficUsage'
 import type { ServiceMatch } from '../../utils/service-attribution'
+import type { ServiceRouteReview } from './service-activity'
+
+export type ActivityRequest =
+  | { kind: 'inspect'; match: RouteMatch }
+  | { kind: 'service'; review: ServiceRouteReview }
+  | { kind: 'override'; host: string }
+  | { kind: 'editor'; ruleValue: string; data: LocalRuleEditor }
+
+// Browser history gets a one-use number, never hostnames, rules or profile data.
+let sequence = 0
+let pending:
+  { key: number; request: ActivityRequest; timer: ReturnType<typeof setTimeout> } | undefined
+export function reviewInRouting(request: ActivityRequest) {
+  if (pending) clearTimeout(pending.timer)
+  const key = ++sequence
+  pending = {
+    key,
+    request,
+    timer: setTimeout(() => {
+      if (pending?.key === key) pending = undefined
+    }, 30000)
+  }
+  return { state: { activityRequest: key } }
+}
+
+export function takeActivityRequest(state: unknown) {
+  if (!pending || (state as { activityRequest?: number } | null)?.activityRequest !== pending.key)
+    return
+  const { request, timer } = pending
+  clearTimeout(timer)
+  pending = undefined
+  return request
+}
+
+export function exactHostRule(host: string) {
+  const value = host.trim().replace(/\.$/, '')
+  if (value.includes(':') && /^[0-9a-f:.]+$/i.test(value))
+    return { type: 'IP-CIDR6', payload: value + '/128' }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(value)) return { type: 'IP-CIDR', payload: value + '/32' }
+  return { type: 'DOMAIN', payload: /^[a-z\d._-]+$/i.test(value) ? value : '' }
+}
+
+export function observedHost(connection: IMihomoConnectionDetail) {
+  const { host, sniffHost, destinationIP } = connection.metadata
+  return host || sniffHost || destinationIP || ''
+}
 
 export function signalFor(s: RouteSample) {
   if (s.error) return s.error

@@ -1,6 +1,7 @@
 import { platform } from '@renderer/utils/init'
 import { useProfileProxies } from '@renderer/hooks/use-profile-proxies'
 import { useAppInfoRegistry } from '@renderer/hooks/use-app-info'
+import { reviewInRouting, observedHost } from '@renderer/components/connections/recent-routes'
 import { RecentRoutes } from '@renderer/components/connections/recent-route-details'
 import type { ServiceMatch } from '@renderer/utils/service-attribution'
 import {
@@ -171,6 +172,7 @@ const Connections: React.FC<ConnectionsProps> = ({
   const [followNow, setFollowNow] = useState(true)
   const { appConfig, patchAppConfig } = useAppConfig()
   const [routeSamples, setRouteSamples] = useState<RouteSample[]>()
+  const editInRouting = String(platform) === 'android' || routeSamples !== undefined
   const [sampleTime, setSampleTime] = useState(0)
   const [historyResetKey, setHistoryResetKey] = useState(0)
   const [trendData, setTrendData] = useState<
@@ -1545,9 +1547,33 @@ const Connections: React.FC<ConnectionsProps> = ({
               getLogs={getLogs}
               tab={sheetInspect.tab}
               onTabChange={(tab) => setSheetInspect((prev) => (prev ? { ...prev, tab } : null))}
+              onInspectRule={
+                editInRouting
+                  ? (target) => {
+                      setSheetInspect(null)
+                      navigate(
+                        '/routing',
+                        reviewInRouting({
+                          kind: 'inspect',
+                          match: {
+                            host: observedHost(target),
+                            rule: target.rule,
+                            payload: target.rulePayload || '',
+                            group: target.chains.at(-1) || ''
+                          }
+                        })
+                      )
+                    }
+                  : undefined
+              }
               onReroute={(target) => {
                 setSheetInspect(null)
-                setQuickRouteConn(target)
+                if (editInRouting)
+                  navigate(
+                    '/routing',
+                    reviewInRouting({ kind: 'override', host: observedHost(target) })
+                  )
+                else setQuickRouteConn(target)
               }}
               onCloseConnection={(target) => {
                 setSheetInspect(null)
@@ -1555,7 +1581,9 @@ const Connections: React.FC<ConnectionsProps> = ({
               }}
               onOpenRuleEditor={(ruleValue, data) => {
                 setSheetInspect(null)
-                setRuleEditorDraft({ ruleValue, data })
+                if (editInRouting)
+                  navigate('/routing', reviewInRouting({ kind: 'editor', ruleValue, data }))
+                else setRuleEditorDraft({ ruleValue, data })
               }}
             />
           ) : (
@@ -1663,8 +1691,8 @@ const Connections: React.FC<ConnectionsProps> = ({
                 service={service}
                 observed={observed}
                 onReview={
-                  String(platform) === 'android' || routeSamples !== undefined
-                    ? (review) => navigate('/routing', { state: { activityService: review } })
+                  editInRouting
+                    ? (review) => navigate('/routing', reviewInRouting({ kind: 'service', review }))
                     : undefined
                 }
                 items={visibleItems}

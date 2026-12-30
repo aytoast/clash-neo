@@ -1,8 +1,48 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { createServiceMatcher } from '../../utils/service-attribution'
 import type { RouteSample } from '../../../../shared/trafficUsage'
-import { groupRoutes, matchedRule, signalFor, routePurpose, laterSetup } from './recent-routes'
+import {
+  groupRoutes,
+  matchedRule,
+  signalFor,
+  routePurpose,
+  laterSetup,
+  reviewInRouting,
+  takeActivityRequest,
+  exactHostRule
+} from './recent-routes'
 
+describe('Activity links to Routing', () => {
+  it('prefills a single address, never a parent suffix or subnet', () => {
+    expect(exactHostRule('api.media.example.co.uk.')).toEqual({
+      type: 'DOMAIN',
+      payload: 'api.media.example.co.uk'
+    })
+    expect(exactHostRule('198.51.100.5')).toEqual({ type: 'IP-CIDR', payload: '198.51.100.5/32' })
+    expect(exactHostRule('2001:db8::2')).toEqual({ type: 'IP-CIDR6', payload: '2001:db8::2/128' })
+    expect(exactHostRule('example.org,REJECT').payload).toBe('')
+  })
+  it('keeps hostnames out of the navigation state and consumes a request once', () => {
+    const request = { kind: 'override' as const, host: 'v3.douyinvod.com' }
+    const obsolete = reviewInRouting(request)
+    const active = reviewInRouting(request)
+    expect(JSON.stringify(active)).not.toContain(request.host)
+    expect(takeActivityRequest(obsolete.state)).toBeUndefined()
+    expect(takeActivityRequest(null)).toBeUndefined()
+    expect(takeActivityRequest(active.state)).toEqual(request)
+    expect(takeActivityRequest(active.state)).toBeUndefined()
+  })
+  it('expires an abandoned draft without waiting for another navigation', () => {
+    vi.useFakeTimers()
+    try {
+      const { state } = reviewInRouting({ kind: 'override', host: 'example.org' })
+      vi.advanceTimersByTime(30001)
+      expect(takeActivityRequest(state)).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 const resolve = createServiceMatcher([])
 const now = 1_800_000_000_000
 const row = (patch: Partial<RouteSample> = {}): RouteSample => ({

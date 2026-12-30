@@ -28,6 +28,7 @@ export interface ConnectionInspectorPanelProps {
   getLogs?: (conn: IMihomoConnectionDetail) => IMihomoLogInfo[]
   tab: 'details' | 'logs'
   onTabChange: (tab: 'details' | 'logs') => void
+  onInspectRule?: (conn: IMihomoConnectionDetail) => void
   onReroute?: (conn: IMihomoConnectionDetail) => void
   onCloseConnection?: (conn: IMihomoConnectionDetail) => void
   onOpenRuleEditor?: (ruleValue: string, editorData: LocalRuleEditor) => void
@@ -193,11 +194,12 @@ export const ConnectionInspectorPanel: React.FC<ConnectionInspectorPanelProps> =
     getLogs,
     tab,
     onTabChange,
+    onInspectRule,
     onReroute,
     onCloseConnection,
     onOpenRuleEditor
   } = props
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [activeConnId, setActiveConnId] = React.useState(connection.id)
   const [copiedValue, setCopiedValue] = React.useState<string | null>(null)
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -340,7 +342,29 @@ export const ConnectionInspectorPanel: React.FC<ConnectionInspectorPanelProps> =
             />
             <DetailRow
               label={t('connections.detail.rule')}
-              value={`${displayedConn.rule}${displayedConn.rulePayload ? `(${displayedConn.rulePayload})` : ''}`}
+              value={
+                onInspectRule && displayedConn.rule && displayedConn.chains.length ? (
+                  <button
+                    type="button"
+                    data-connection-rule=""
+                    className="flex items-center min-w-0 gap-1.5 text-primary min-h-7"
+                    onClick={() => onInspectRule(displayedConn)}
+                  >
+                    <span className="truncate">
+                      {displayedConn.rule}
+                      {displayedConn.rulePayload && '(' + displayedConn.rulePayload + ')'}
+                    </span>
+                    <span className="text-[11px] shrink-0 font-sans">
+                      {i18n.language.startsWith('zh') ? '查看规则' : 'View rule'}
+                    </span>
+                  </button>
+                ) : (
+                  [
+                    displayedConn.rule,
+                    displayedConn.rulePayload ? '(' + displayedConn.rulePayload + ')' : ''
+                  ].join('')
+                )
+              }
             />
             <DetailRow
               label={t('connections.detail.proxyChain')}

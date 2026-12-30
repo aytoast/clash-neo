@@ -27,7 +27,12 @@ import { cleanNodeName } from '@renderer/utils/clean-nodes'
 import { includesIgnoreCase } from '@renderer/utils/includes'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { matchedRule, type RouteMatch } from '@renderer/components/connections/recent-routes'
+import {
+  matchedRule,
+  takeActivityRequest,
+  exactHostRule,
+  type RouteMatch
+} from '@renderer/components/connections/recent-routes'
 import {
   ServiceRouteDialog,
   type ServiceRouteReview
@@ -136,16 +141,6 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const navigate = useNavigate()
   const [inspection, setInspection] = useState<RouteMatch>()
   const [serviceReview, setServiceReview] = useState<ServiceRouteReview>()
-  useEffect(() => {
-    const request = location.state as {
-      activityRule?: RouteMatch
-      activityService?: ServiceRouteReview
-    } | null
-    if (!request?.activityRule && !request?.activityService) return
-    setInspection(request.activityRule)
-    setServiceReview(request.activityService)
-    navigate(location.pathname, { replace: true, state: null })
-  }, [location.pathname, location.state, navigate])
   const { rules, mutate } = useRules()
   const { groups } = useGroups()
   const {
@@ -377,8 +372,26 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [editor, setEditor] = useState<{
     index: number | null
     insertAt?: number
+    initialValue?: string
     data: LocalRuleEditor
   }>()
+  useEffect(() => {
+    const request = takeActivityRequest(location.state)
+    if (!request) return
+    if (request.kind === 'inspect') setInspection(request.match)
+    if (request.kind === 'service') setServiceReview(request.review)
+    if (request.kind === 'editor') {
+      setEditor({ index: null, insertAt: 0, initialValue: request.ruleValue, data: request.data })
+    }
+    if (request.kind === 'override') {
+      const draft = exactHostRule(request.host)
+      setQuickRuleType(draft.type)
+      setQuickRulePayload(draft.payload)
+      setQuickRuleTarget('DIRECT')
+      setShowQuickRule(true)
+    }
+    navigate(location.pathname, { replace: true, state: null })
+  }, [location.pathname, location.state, navigate])
   const [savingOrder, setSavingOrder] = useState(false)
   useEffect(() => {
     if (!editing) return
@@ -1778,8 +1791,9 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             })()}
         </DialogContent>
       </Dialog>
-      {editing && editor && (
+      {editor && (editing || editor.initialValue) && (
         <RuleEditorModal
+          initialValue={editor.initialValue}
           index={editor.index}
           insertAt={editor.insertAt}
           data={editor.data}
