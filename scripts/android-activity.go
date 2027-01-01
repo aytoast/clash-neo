@@ -3,7 +3,6 @@ package tunnel
 
 import (
 	"encoding/json"
-	"net"
 	"strings"
 	"time"
 
@@ -21,17 +20,24 @@ func neoRoute(m *C.Metadata, rule C.Rule, proxy C.Proxy, conn C.Connection, star
 	if host == "" {
 		host = m.SniffHost
 	}
-	if host == "" || len(host) > 253 || net.ParseIP(host) != nil {
+	if host == "" && m.DstIP.IsValid() {
+		host = m.DstIP.Unmap().String()
+	}
+	if host == "" || len(host) > 253 {
 		return
 	}
 
 	now := time.Now()
 	out := struct {
 		Host, Network, Rule, Payload, Group, Node, Error string
+		Package                                          string
+		Uid                                              uint32
 		At, Lookup, Dial                                 int64
 		Attempts                                         int
+		Port                                             uint16
 	}{
-		Host: host, Network: m.NetWork.String(), At: now.UnixMilli(),
+		Host: host, Port: m.DstPort, Network: m.NetWork.String(), At: now.UnixMilli(),
+		Package: m.Process, Uid: m.Uid,
 		Lookup: routed.Sub(start).Milliseconds(), Dial: now.Sub(routed).Milliseconds(),
 		Attempts: failures,
 	}

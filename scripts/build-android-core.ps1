@@ -47,12 +47,25 @@ try {
     $tunnel = (Resolve-Path tunnel/tunnel.go).Path
     $trace = Join-Path $dir 'android-tunnel.go'
     $srcText = (Get-Content $tunnel -Raw).Replace("`r`n", "`n")
+    # Android needs the kernel's original 5-tuple, including the fake IP.
+    $hooks = @{
+        'if err := preHandleMetadata(metadata.Clone()); err != nil {' = "if err := preHandleMetadata(metadata.Clone()); err != nil {`nneoFailure(metadata,err)`n"
+        'preHandleFailed := false' = "neoOwner(metadata)`npreHandleFailed := false"
+        'metadata = metadata.Clone() // don''t modify PacketAdapter''s metadata' = "metadata = metadata.Clone()`nneoOwner(metadata)"
+        'attemptProcessLookup = metadata.Type != C.INNER' = 'attemptProcessLookup = metadata.Type != C.INNER && metadata.Type != C.TUN'
+        'if err := sender.DoSniff(metadata); err != nil {' = "if err := sender.DoSniff(metadata); err != nil {`nneoFailure(metadata, err)"
+        'if preHandleFailed {' = "if preHandleFailed {`nneoFailure(metadata, fmt.Errorf(`"fake DNS record missing`"))"
+    }
+    foreach ($key in $hooks.Keys) {
+        if ([regex]::Matches($srcText,[regex]::Escape($key)).Count -ne 1) { throw "Unexpected Android owner hook: $key" }
+        $srcText = $srcText.Replace($key,$hooks[$key])
+    }
     $lookup = 'proxy, rule, err := resolveMetadata(metadata)'
     $failed = 'logMetadataErr(metadata, rule, proxy, err)'
     foreach ($marker in $lookup, $failed) {
         if ([regex]::Matches($srcText, [regex]::Escape($marker)).Count -ne 2) { throw 'Unexpected Android connection handlers' }
     }
-    $srcText = $srcText.Replace($lookup, "neoStart := time.Now()`n$lookup`nneoRouted, neoFailures := time.Now(), 0")
+    $srcText = $srcText.Replace($lookup, "neoStart := time.Now()`n$lookup`nneoRouted, neoFailures := time.Now(), 0`nif err != nil { neoRoute(metadata, rule, proxy, nil, neoStart, neoRouted, 0, err) }")
     $srcText = $srcText.Replace($failed, "neoFailures++`n$failed")
     foreach ($connection in 'remoteConn','rawPc') {
         $success = "logMetadata(metadata, rule, $connection)"
@@ -62,6 +75,7 @@ try {
         if ($pos -lt $srcText.LastIndexOf($failed, $end)) { throw 'Unexpected retry control flow' }
         $srcText = $srcText.Insert($pos, "neoRoute(metadata, rule, proxy, $connection, neoStart, neoRouted, neoFailures, err)`n")
     }
+    $srcText = & (Join-Path $PSScriptRoot 'android-transport-overlay.ps1') -Source $srcText
     Set-Content -LiteralPath $trace -Value $srcText -Encoding utf8NoBOM
     $sample = Join-Path $src 'tunnel/neo_activity.go'
     $sampleSource = Join-Path $PSScriptRoot 'android-activity.go'
@@ -70,7 +84,24 @@ try {
     $stream = 'func NeoActivity(data string) { logCh <- Event{LogLevel: INFO, Payload: "[NeoRoute] " + data} }'
     ((Get-Content $logger -Raw) + "`n" + $stream) | Set-Content $events -Encoding utf8NoBOM
     $overlay = Join-Path $dir 'android-overlay.json'
-    @{Replace=@{$target=$shim; $executor=$androidExecutor; $tunnel=$trace; $sample=$sampleSource; $logger=$events}} |
+    $owner = Join-Path $src 'tunnel/neo_owner.go'
+    $transport = Join-Path $src 'tunnel/neo_transport.go'
+    $tcp = Join-Path $src 'common/net/neo_tcp.go'
+    $node = Join-Path $src 'adapter/outbound/neo_node.go'
+    $anytls = (Resolve-Path adapter/outbound/anytls.go).Path
+    $nodeOverlay = Join-Path $dir 'android-anytls.go'
+    $nodeCode = Get-Content $anytls -Raw
+    $dial = 'singDialer := proxydialer.NewSingDialer(outbound.dialer)'
+    if (!$nodeCode.Contains($dial)) { throw 'Unexpected AnyTLS dialer' }
+    $nodeCode.Replace($dial, 'var sessionDialer C.Dialer = outbound.dialer
+    if option.DialerProxy == "" { sessionDialer = neoNodeDialer{sessionDialer,option.Name} }
+    singDialer := proxydialer.NewSingDialer(sessionDialer)') | Set-Content $nodeOverlay -Encoding utf8NoBOM
+    @{Replace=@{$target=$shim; $executor=$androidExecutor; $tunnel=$trace; $sample=$sampleSource; $logger=$events
+        $tcp=(Join-Path $PSScriptRoot 'android-tcp.go')
+        $node=(Join-Path $PSScriptRoot 'android-node.go')
+        $anytls=$nodeOverlay
+        $owner=(Join-Path $PSScriptRoot 'android-owner.go')
+        $transport=(Join-Path $PSScriptRoot 'android-transport.go')}} |
         ConvertTo-Json | Set-Content $overlay -Encoding utf8NoBOM
     $output = Join-Path $dir 'libmihomo.so'
     go build -mod=readonly -trimpath -buildvcs=false -overlay $overlay -tags with_gvisor -ldflags '-s -w -X github.com/metacubex/mihomo/constant.Version=alpha-8800161-android' -o $output .

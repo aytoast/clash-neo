@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="root" path="traffic-usage.db" />
+    <exclude domain="root" path="traffic-usage.db-wal" />
+    <exclude domain="root" path="traffic-usage.db-shm" />
+    <exclude domain="root" path="traffic-usage.db-journal" />
+</full-backup-content>

@@ -129,7 +129,7 @@ pub extern "system" fn Java_party_mihomo_app_VpnBridge_completeRequest(
 
 #[no_mangle]
 pub extern "system" fn Java_party_mihomo_app_VpnBridge_ready(_: JNIEnv, _: JClass) -> jboolean {
-    APP.get().is_some() as u8
+    STATE.get().is_some() as u8
 }
 
 #[no_mangle]

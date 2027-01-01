@@ -17,33 +17,25 @@ import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-c
 import { mihomoUpgradeGeo } from '@renderer/utils/ipc'
 import { GEO_SOURCE_DEFS, type GeoSourceKey } from '@renderer/utils/sources'
 
-const DEFAULT_GEOX_URLS: Record<GeoSourceKey, string> = {
-  geoip: GEO_SOURCE_DEFS[0].defaultUrl,
-  geosite: GEO_SOURCE_DEFS[1].defaultUrl,
-  mmdb: GEO_SOURCE_DEFS[2].defaultUrl,
-  asn: GEO_SOURCE_DEFS[3].defaultUrl
-}
-
 interface EditGeoSourceModalProps {
   kind: GeoSourceKey
   onClose: () => void
 }
 
 const EditGeoSourceModal: React.FC<EditGeoSourceModalProps> = ({ kind, onClose }) => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const zh = i18n.language.startsWith('zh')
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
   const def = GEO_SOURCE_DEFS.find((d) => d.key === kind) ?? GEO_SOURCE_DEFS[0]
-  const currentUrls = {
-    ...DEFAULT_GEOX_URLS,
-    ...(controledMihomoConfig?.['geox-url'] ?? {})
-  }
-
-  const [url, setUrl] = useState(currentUrls[kind] ?? def.defaultUrl)
-  const [geoMode, setGeoMode] = useState(controledMihomoConfig?.['geodata-mode'] ?? true)
-  const [autoUpdate, setAutoUpdate] = useState(controledMihomoConfig?.['geo-auto-update'] ?? true)
-  const [updateInterval, setUpdateInterval] = useState(
-    String(controledMihomoConfig?.['geo-update-interval'] ?? 24)
-  )
+  const currentUrls = controledMihomoConfig?.['geox-url'] ?? {}
+  const initialUrl = currentUrls[kind] ?? def.defaultUrl
+  const initialMode = controledMihomoConfig?.['geodata-mode'] ?? false
+  const initialAutoUpdate = controledMihomoConfig?.['geo-auto-update'] ?? false
+  const initialInterval = controledMihomoConfig?.['geo-update-interval'] ?? 24
+  const [url, setUrl] = useState(initialUrl)
+  const [geoMode, setGeoMode] = useState(initialMode)
+  const [autoUpdate, setAutoUpdate] = useState(initialAutoUpdate)
+  const [updateInterval, setUpdateInterval] = useState(String(initialInterval))
   const [saving, setSaving] = useState(false)
   const [updating, setUpdating] = useState(false)
 
@@ -54,18 +46,23 @@ const EditGeoSourceModal: React.FC<EditGeoSourceModalProps> = ({ kind, onClose }
       toast.error(t('profiles.editInfo.urlRequired', 'Source URL is required'))
       return
     }
-    const parsedInterval = Number.parseInt(updateInterval, 10)
+    const parsedInterval = Number(updateInterval)
+    if (autoUpdate && (!Number.isSafeInteger(parsedInterval) || parsedInterval < 1)) {
+      toast.error(zh ? '更新间隔至少为 1 小时' : 'Enter a whole number of hours, at least 1.')
+      return
+    }
     setSaving(true)
     try {
-      await patchControledMihomoConfig({
-        'geox-url': { ...currentUrls, [kind]: trimmedUrl },
-        'geodata-mode': geoMode,
-        'geo-auto-update': autoUpdate,
-        ...(!Number.isNaN(parsedInterval) && parsedInterval > 0
-          ? { 'geo-update-interval': parsedInterval }
-          : {})
-      })
-      toast.success(`${def.label} updated`)
+      const changes: Partial<IMihomoConfig> = {}
+      if (trimmedUrl !== initialUrl) changes['geox-url'] = { ...currentUrls, [kind]: trimmedUrl }
+      if (geoMode !== initialMode) changes['geodata-mode'] = geoMode
+      if (autoUpdate !== initialAutoUpdate) changes['geo-auto-update'] = autoUpdate
+      if (autoUpdate && parsedInterval !== initialInterval)
+        changes['geo-update-interval'] = parsedInterval
+      if (Object.keys(changes).length > 0) {
+        await patchControledMihomoConfig(changes, { throwOnError: true })
+        toast.success(zh ? '数据库设置已保存' : 'Database settings saved')
+      }
       onClose()
     } catch (e) {
       toast.error(String(e))
@@ -92,7 +89,7 @@ const EditGeoSourceModal: React.FC<EditGeoSourceModalProps> = ({ kind, onClose }
       <DialogContent className="max-w-md gap-3">
         <DialogHeader>
           <DialogTitle>
-            {t('profiles.editInfo.title', 'Edit Info')} · {def.label}
+            {zh ? '数据库' : 'Databases'} · {def.label}
           </DialogTitle>
         </DialogHeader>
 
@@ -120,14 +117,17 @@ const EditGeoSourceModal: React.FC<EditGeoSourceModalProps> = ({ kind, onClose }
             />
           </div>
 
+          <p className="border-t border-divider/60 pt-3 text-xs font-medium">
+            {zh ? '数据库共用设置' : 'Shared database settings'}
+          </p>
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs font-medium text-muted-foreground">
-              {t('resources.geoData.mode', 'Format')}
+              {zh ? 'IP 地区数据库' : 'IP region database'}
             </span>
             <Tabs value={geoMode ? 'dat' : 'db'} onValueChange={(v) => setGeoMode(v === 'dat')}>
               <TabsList>
-                <TabsTrigger value="db">db</TabsTrigger>
-                <TabsTrigger value="dat">dat</TabsTrigger>
+                <TabsTrigger value="db">MMDB</TabsTrigger>
+                <TabsTrigger value="dat">DAT</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -164,7 +164,7 @@ const EditGeoSourceModal: React.FC<EditGeoSourceModalProps> = ({ kind, onClose }
             onClick={() => void handleUpdateNow()}
           >
             {updating && <InlineSpinner className="size-3" />}
-            {t('common.update', 'Update')}
+            {zh ? '更新数据库' : 'Update databases'}
           </Button>
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" onClick={onClose}>

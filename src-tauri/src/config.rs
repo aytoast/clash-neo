@@ -739,6 +739,12 @@ pub fn set_override_config(paths: &AppPaths, cfg: &Value) -> Result<(), String> 
     write_json_as_yaml(&paths.override_config_path(), cfg)
 }
 
+fn is_terminal_rule(rule: &Value) -> bool {
+    rule.as_str()
+        .and_then(|s| s.split_once(','))
+        .is_some_and(|(kind, _)| matches!(kind.trim(), "MATCH" | "FINAL"))
+}
+
 pub fn generate_runtime_config(
     paths: &AppPaths,
     ext_ctl_addr: &str,
@@ -778,7 +784,7 @@ pub fn generate_runtime_config(
             "proxy-groups": [
                 { "name": "Proxy", "type": "select", "proxies": ["DIRECT"] }
             ],
-            "rules": ["MATCH,Proxy"]
+            "rules": (if cfg!(target_os = "android") { json!([]) } else { json!(["MATCH,Proxy"]) })
         }),
     };
 
@@ -792,6 +798,13 @@ pub fn generate_runtime_config(
         current_id.as_deref(),
         &mut base_profile,
     );
+
+    // Android routing comes from profiles and override files. Core settings must
+    // not replace those rules after the override merge.
+    #[cfg(target_os = "android")]
+    if let Some(ctrl) = mihomo_ctrl.as_object_mut() {
+        ctrl.remove("rules");
+    }
 
     // Apply global YAML overrides (+rules / rules+ / rules)
     if let Some(items) = override_cfg.get("items").and_then(|v| v.as_array()) {
@@ -832,6 +845,15 @@ pub fn generate_runtime_config(
                         rules_vec = rep;
                     }
                     if let Some(mut pre) = prepend {
+                        // The editor prepends new rules. A MATCH override always
+                        // replaces only the fallback in the runtime copy.
+                        if let Some(fallback) =
+                            pre.iter().find(|rule| is_terminal_rule(rule)).cloned()
+                        {
+                            pre.retain(|rule| !is_terminal_rule(rule));
+                            rules_vec.retain(|rule| !is_terminal_rule(rule));
+                            rules_vec.push(fallback);
+                        }
                         pre.extend(rules_vec);
                         rules_vec = pre;
                     }
@@ -892,14 +914,6 @@ pub fn generate_runtime_config(
         obj.insert("secret".to_string(), Value::String(secret.to_string()));
     }
 
-    #[cfg(target_os = "android")]
-    if !disable_routing_rules
-        && app_cfg["domesticDirect"]
-            .as_bool()
-            .unwrap_or_else(|| std::env::var("CLASH_NEO_DOMESTIC_DIRECT").as_deref() == Ok("1"))
-    {
-        domestic_default(&mut merged);
-    }
     #[cfg(target_os = "android")]
     apply_android_tunnel(
         &mut merged,
@@ -962,6 +976,86 @@ mod tests {
         assert_eq!(runtime["secret"], "sec");
         assert!(paths.work_config_path().exists());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn override_edits_survive_regeneration_and_keep_profile_rules() {
+        let tmp = std::env::temp_dir().join(format!(
+            "neo-routes-{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let paths = AppPaths {
+            data_dir: tmp.clone(),
+            resource_dir: tmp.join("res"),
+        };
+        paths.ensure_dirs().unwrap();
+        set_profile_config(&paths, &json!({"current":"p1","items":[{"id":"p1"}]})).unwrap();
+        let profile = json!({"rules":["DOMAIN,profile.example,REJECT","MATCH,DIRECT"]});
+        write_json_as_yaml(&paths.profile_file_path("p1"), &profile).unwrap();
+        let mut index = json!({"items":[
+            {"id":"routes","global":true,"ext":"yaml"},
+            {"id":"custom","global":true,"ext":"yaml"}
+        ]});
+        set_override_config(&paths, &index).unwrap();
+        let routes = paths.override_file_path("routes", "yaml");
+        write_json_as_yaml(
+            &routes,
+            &json!({"+rules": [
+                "MATCH,Proxy",
+                "PROCESS-NAME,com.test.app,DIRECT",
+                "DOMAIN-SUFFIX,example.org,Proxy",
+                "GEOIP,private,DIRECT,no-resolve"
+            ]}),
+        )
+        .unwrap();
+        write_json_as_yaml(
+            &paths.override_file_path("custom", "yaml"),
+            &json!({"+rules":["DOMAIN,custom.example,DIRECT"]}),
+        )
+        .unwrap();
+        let runtime =
+            || generate_runtime_config(&paths, "127.0.0.1:19999", "key").unwrap()["rules"].clone();
+        assert_eq!(
+            runtime(),
+            json!([
+                "DOMAIN,custom.example,DIRECT",
+                "PROCESS-NAME,com.test.app,DIRECT",
+                "DOMAIN-SUFFIX,example.org,Proxy",
+                "GEOIP,private,DIRECT,no-resolve",
+                "DOMAIN,profile.example,REJECT",
+                "MATCH,Proxy"
+            ])
+        );
+        write_json_as_yaml(
+            &routes,
+            &json!({"+rules":["PROCESS-NAME,com.test.app,Proxy","MATCH,REJECT"]}),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                runtime(),
+                json!([
+                    "DOMAIN,custom.example,DIRECT",
+                    "PROCESS-NAME,com.test.app,Proxy",
+                    "DOMAIN,profile.example,REJECT",
+                    "MATCH,REJECT"
+                ])
+            );
+        }
+        index["items"][0]["global"] = json!(false);
+        set_override_config(&paths, &index).unwrap();
+        assert_eq!(
+            runtime(),
+            json!([
+                "DOMAIN,custom.example,DIRECT",
+                "DOMAIN,profile.example,REJECT",
+                "MATCH,DIRECT"
+            ])
+        );
+        set_override_config(&paths, &json!({"items":[]})).unwrap();
+        assert_eq!(runtime(), profile["rules"]);
+        assert_eq!(read_yaml_as_json(&paths.profile_file_path("p1")), profile);
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -1111,141 +1205,4 @@ fn android_tunnel_uses_only_live_descriptors() {
     assert_eq!(cfg["tun"]["auto-detect-interface"], false);
     assert_eq!(cfg["dns"]["enable"], true);
     assert_eq!(cfg["dns"]["nameserver"][0], "9.9.9.9");
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn domestic_default(cfg: &mut Value) {
-    if !cfg["proxy-groups"]
-        .as_array()
-        .is_some_and(|gs| gs.iter().any(|g| g["name"] == "Proxy"))
-    {
-        return;
-    }
-    let Some(rules) = cfg["rules"].as_array_mut() else {
-        return;
-    };
-    // Match literal LAN addresses without forcing DNS before service rules.
-    for rule in rules.iter_mut() {
-        if let Some(
-            text @ ("IP-CIDR,10.0.0.0/8,DIRECT"
-            | "IP-CIDR,172.16.0.0/12,DIRECT"
-            | "IP-CIDR,192.168.0.0/16,DIRECT"),
-        ) = rule.as_str()
-        {
-            *rule = json!(format!("{text},no-resolve"));
-        }
-    }
-    // Keep explicit service, LAN and deny rules. Add missing service domains
-    // before GeoIP fallbacks, then send unclassified traffic directly.
-    if let Some(i) = rules.iter().position(|r| {
-        r.as_str()
-            .is_some_and(|v| v.starts_with("MATCH,") || v.starts_with("FINAL,"))
-    }) {
-        if matches!(
-            rules[i].as_str().and_then(|s| s.split(',').nth(1)),
-            Some("REJECT" | "REJECT-DROP")
-        ) {
-            return;
-        }
-        rules.truncate(i);
-    }
-    let idx = rules
-        .iter()
-        .position(|r| {
-            r.as_str()
-                .is_some_and(|s| s.starts_with("GEOIP,CN,") || s.starts_with("GEOIP,cn,"))
-        })
-        .unwrap_or(rules.len());
-    let mut extra = Vec::new();
-    for domain in [
-        "x.com",
-        "twitter.com",
-        "twimg.com",
-        "t.co",
-        "facebook.com",
-        "facebook.net",
-        "fbcdn.net",
-        "messenger.com",
-        "instagram.com",
-        "cdninstagram.com",
-        "whatsapp.com",
-        "whatsapp.net",
-        "telegram.org",
-        "t.me",
-        "discord.com",
-        "discord.gg",
-        "discordapp.net",
-        "youtube.com",
-        "youtu.be",
-        "ytimg.com",
-        "googlevideo.com",
-        "youtubei.googleapis.com",
-        "ggpht.com",
-        "google.com",
-        "gstatic.com",
-        "googleapis.com",
-        "googleusercontent.com",
-        "gmail.com",
-        "tiktok.com",
-        "tiktokcdn.com",
-        "tiktokv.com",
-        "reddit.com",
-        "redd.it",
-        "netflix.com",
-        "nflxvideo.net",
-        "chatgpt.com",
-        "openai.com",
-        "oaistatic.com",
-        "oaiusercontent.com",
-        "claude.ai",
-        "anthropic.com",
-        "perplexity.ai",
-        "grok.com",
-        "x.ai",
-    ] {
-        let prefix = format!("DOMAIN-SUFFIX,{domain},");
-        if !rules
-            .iter()
-            .any(|r| r.as_str().is_some_and(|s| s.starts_with(&prefix)))
-        {
-            extra.push(json!(format!("{prefix}Proxy")));
-        }
-    }
-    rules.splice(idx..idx, extra);
-    rules.push(json!("MATCH,DIRECT"));
-}
-
-#[test]
-fn domestic_default_retains_explicit_actions_and_covers_services() {
-    let mut cfg = json!({"proxy-groups":[{"name":"Proxy"}],"rules":[
-        "DOMAIN-SUFFIX,local,DIRECT","DOMAIN,blocked.example,REJECT",
-        "DOMAIN-SUFFIX,facebook.com,Proxy","GEOIP,CN,DIRECT","MATCH,Proxy"
-    ]});
-    domestic_default(&mut cfg);
-    let rules = cfg["rules"].as_array().unwrap();
-    for rule in [
-        "DOMAIN-SUFFIX,local,DIRECT",
-        "DOMAIN,blocked.example,REJECT",
-        "DOMAIN-SUFFIX,facebook.com,Proxy",
-        "DOMAIN-SUFFIX,youtube.com,Proxy",
-        "DOMAIN-SUFFIX,x.com,Proxy",
-        "DOMAIN-SUFFIX,chatgpt.com,Proxy",
-    ] {
-        assert_eq!(rules.iter().filter(|v| **v == rule).count(), 1);
-    }
-    assert_eq!(rules.last().unwrap(), "MATCH,DIRECT");
-    assert!(!rules.contains(&json!("MATCH,Proxy")));
-}
-
-#[test]
-fn private_ranges_skip_preemptive_domain_lookup() {
-    let mut cfg = json!({"proxy-groups":[{"name":"Proxy"}],"rules":[
-        "IP-CIDR,10.0.0.0/8,DIRECT","IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
-        "IP-CIDR,172.16.0.0/12,DIRECT","IP-CIDR,203.0.113.0/24,REJECT","MATCH,Proxy"
-    ]});
-    domestic_default(&mut cfg);
-    assert_eq!(cfg["rules"][0], "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve");
-    assert_eq!(cfg["rules"][1], "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve");
-    assert_eq!(cfg["rules"][2], "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve");
-    assert_eq!(cfg["rules"][3], "IP-CIDR,203.0.113.0/24,REJECT");
 }

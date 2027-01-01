@@ -1,4 +1,33 @@
-import { normalizeRuleType } from '../../../../shared/local-rules'
+import { normalizeRuleType, parseLocalRule } from '../../../../shared/local-rules'
+
+export function activeOverridesByPriority(items: readonly IOverrideItem[]): IOverrideItem[] {
+  // Each +rules block is prepended, so the last enabled file takes priority.
+  return items.filter((item) => item.global && item.ext === 'yaml').reverse()
+}
+
+// The core applies a fallback override after the profile's specific rules.
+export function orderWithRuntimeFallback<
+  T extends { rule: { type: string; proxy: string }; forceOverride?: boolean }
+>(entries: T[], last: { type: string; proxy: string } | undefined): T[] {
+  if (!last || normalizeRuleType(last.type) !== 'MATCH') return entries
+  const index = entries.findIndex(
+    ({ rule, forceOverride }) =>
+      forceOverride && normalizeRuleType(rule.type) === 'MATCH' && rule.proxy === last.proxy
+  )
+  if (index < 0 || index === entries.length - 1) return entries
+  return [...entries.slice(0, index), ...entries.slice(index + 1), entries[index]]
+}
+
+export function withOriginalRuleOptions(original: string, replacement: string): string {
+  const { type, options } = parseLocalRule(original)
+  if (
+    !options.length ||
+    normalizeRuleType(type) !== normalizeRuleType(parseLocalRule(replacement).type)
+  ) {
+    return replacement
+  }
+  return [replacement, ...options].join(',')
+}
 
 export function isCustomRulesFile(item: {
   id: string
@@ -9,7 +38,10 @@ export function isCustomRulesFile(item: {
   return (
     item.type === 'local' &&
     item.ext === 'yaml' &&
-    (item.id === 'custom-rules' || item.name === 'Custom Rules' || item.name.startsWith('Route: '))
+    (item.id === 'custom-rules' ||
+      item.id.startsWith('neo-cli-') ||
+      item.name === 'Custom Rules' ||
+      item.name.startsWith('Route: '))
   )
 }
 
@@ -50,4 +82,16 @@ export function withoutCustomOccurrences<
     remaining.splice(index, 1)
     return false
   })
+}
+
+export function rulesByOrigin<T extends { type: string; payload: string; proxy: string }>(
+  runtime: T[],
+  custom: T[],
+  origin: string
+): { sourceRules: T[]; manualRules: T[] } {
+  if (origin === 'overrides') return { sourceRules: [], manualRules: custom }
+  return {
+    sourceRules: withoutCustomOccurrences(runtime, custom),
+    manualRules: origin === 'all' ? custom : []
+  }
 }

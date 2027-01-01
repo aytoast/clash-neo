@@ -53,13 +53,23 @@ fn validate(patch: &Value) -> Result<(), String> {
         if rules.is_empty() || rules.len() > 250 {
             return Err("Expected 1-250 rules".into());
         }
-        for value in rules {
+        for (index, value) in rules.iter().enumerate() {
             let rule = value.as_str().ok_or("Expected a rule")?;
             let parts: Vec<_> = rule.split(',').collect();
+            if let ["MATCH", target] = parts.as_slice() {
+                if index + 1 != rules.len()
+                    || target.trim().is_empty()
+                    || rule.chars().any(char::is_control)
+                {
+                    return Err("Expected a final MATCH with a target".into());
+                }
+                continue;
+            }
             if !matches!(parts.len(), 3 | 4)
                 || !matches!(
                     parts[0],
-                    "DOMAIN"
+                    "PROCESS-NAME"
+                        | "DOMAIN"
                         | "DOMAIN-SUFFIX"
                         | "DOMAIN-KEYWORD"
                         | "IP-CIDR"
@@ -103,7 +113,10 @@ mod bridge {
     use super::*;
     use crate::{
         android_vpn::{active, APP, STATE},
-        config::{atomic_write_str, get_override_config, read_yaml_as_json, set_override_config},
+        config::{
+            atomic_write_str, get_override_config, read_yaml_as_json, set_override_config,
+            write_json_as_yaml,
+        },
         ipc::AppState,
     };
     use jni::{
@@ -183,7 +196,8 @@ mod bridge {
             || item["type"] != "local"
             || item["ext"] != "yaml"
             || item["global"] != true
-            || item["name"] != format!("CLI · {}", &id[8..])
+            || (item["name"] != format!("CLI · {}", &id[8..])
+                && item["name"] != format!("Route: {}", &id[8..]))
         {
             return Err("Override is not CLI-managed".into());
         }
@@ -193,10 +207,21 @@ mod bridge {
     }
 
     async fn dispatch(req: Value) -> Result<Value, String> {
+        let op = req["op"].as_str().ok_or("Missing operation")?;
+        // The VPN tile can start the backend without creating a Tauri window.
+        if matches!(op, "routeHistory" | "setRouteHistory") {
+            let st = STATE.get().ok_or("NOT_READY")?;
+            if op == "routeHistory" {
+                return st.traffic_db.route_history(&req);
+            }
+            let enabled = req["enabled"].as_bool().ok_or("Expected enabled boolean")?;
+            let _guard = WRITES.lock().await;
+            st.traffic_db.set_route_history_enabled(enabled)?;
+            return Ok(json!({"enabled":enabled}));
+        }
         let app = APP.get().ok_or("NOT_READY")?;
         let st = app.state::<AppState>();
         let m = &st.mihomo;
-        let op = req["op"].as_str().ok_or("Missing operation")?;
         let id = req["id"].as_str().unwrap_or("");
         match op {
             "status" => Ok(
@@ -259,13 +284,21 @@ mod bridge {
                 if next.is_null() {
                     items.retain(|x| x["id"] != id);
                 } else {
-                    let item = json!({"id":id,"type":"local","ext":"yaml","global":true,"name":format!("CLI · {}",&id[8..]),"updated":chrono::Utc::now().timestamp_millis()});
+                    let item = json!({"id":id,"type":"local","ext":"yaml","global":true,"name":format!("Route: {}",&id[8..]),"updated":chrono::Utc::now().timestamp_millis()});
                     if let Some(slot) = items.iter_mut().find(|v| v["id"] == id) {
-                        *slot = item;
+                        slot["updated"] = item["updated"].clone();
+                    } else if next["+rules"]
+                        .as_array()
+                        .and_then(|rules| rules.last())
+                        .and_then(Value::as_str)
+                        .is_some_and(|rule| rule.starts_with("MATCH,"))
+                    {
+                        // Prepend lower-priority defaults before existing custom overrides.
+                        items.insert(0, item);
                     } else {
                         items.push(item);
                     }
-                    atomic_write_str(&path, &next.to_string())?;
+                    write_json_as_yaml(&path, next)?;
                 }
                 let result = async {
                     set_override_config(&st.paths, &cfg)?;
@@ -357,7 +390,12 @@ mod tests {
         }
         assert!(validate(&json!({"+rules":["DOMAIN-SUFFIX,example.org,DIRECT"]})).is_ok());
         assert!(validate(&json!({"secret":"s"})).is_err());
-        assert!(validate(&json!({"+rules":["MATCH,Proxy"]})).is_err());
+        assert!(
+            validate(&json!({"+rules":["PROCESS-NAME,com.test.app,DIRECT","MATCH,Proxy"]})).is_ok()
+        );
+        assert!(validate(&json!({"+rules":["MATCH,Proxy","DOMAIN,foo,DIRECT"]})).is_err());
+        assert!(validate(&json!({"+rules":["MATCH,"]})).is_err());
+        assert!(validate(&json!({"+rules":["MATCH,Proxy\n"]})).is_err());
         assert!(validate(&json!({"+rules":["DOMAIN,foo,Proxy\nMATCH,Proxy"]})).is_err());
     }
 }

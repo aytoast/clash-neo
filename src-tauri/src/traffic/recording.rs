@@ -19,7 +19,11 @@ pub(super) struct Recorder {
     pub(super) enabled_at: Option<i64>,
     #[cfg(any(test, target_os = "android"))]
     pub(super) routes: super::routes::RecentRoutes,
-    totals: HashMap<String, (i64, i64)>,
+    #[cfg(any(test, target_os = "android"))]
+    pub(super) history_since: Option<i64>,
+    #[cfg(any(test, target_os = "android"))]
+    pub(super) next_history_expiry: i64,
+    pub(super) totals: HashMap<String, (i64, i64)>,
 }
 
 #[derive(Deserialize)]
@@ -63,11 +67,27 @@ impl TrafficDb {
 
     pub fn record_snapshot(&self, payload: &Value, now: i64) -> Result<(), String> {
         let mut recorder = self.recorder.lock().map_err(|e| e.to_string())?;
+        #[cfg(any(test, target_os = "android"))]
+        if now >= recorder.next_history_expiry {
+            if let Ok(conn) = self.conn.lock() {
+                let _ = super::history::expire(&conn, now);
+            }
+            recorder.next_history_expiry = now.saturating_add(MINUTE_MS);
+        }
         let Some(enabled_at) = recorder.enabled_at else {
             return Ok(());
         };
         #[cfg(any(test, target_os = "android"))]
-        recorder.routes.observe(payload, now);
+        {
+            let conn = recorder
+                .history_since
+                .and_then(|since| self.conn.lock().ok().map(|db| (db, since)));
+            recorder.routes.observe(
+                payload,
+                now,
+                conn.as_ref().map(|(db, since)| (&**db, *since)),
+            );
+        }
         let Some(connections) = payload["connections"].as_array() else {
             if payload.get("connections") == Some(&Value::Null) {
                 recorder.totals.clear();

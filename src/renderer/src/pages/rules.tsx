@@ -87,14 +87,12 @@ import {
   DialogHeader,
   DialogTitle
 } from '@renderer/components/ui/dialog'
-import EditGeoSourceModal from '@renderer/components/rules/edit-geo-source-modal'
+import RoutingDatabases from '@renderer/components/rules/routing-databases'
 import { useSources } from '@renderer/hooks/use-sources'
 import {
   getGeoSourceForRuleType,
-  matchesGeoSourceRule,
   normalizeSourceRuleKey,
-  type AppSource,
-  type GeoSourceKey
+  type AppSource
 } from '@renderer/utils/sources'
 import {
   DropdownMenu,
@@ -109,7 +107,6 @@ import {
   getOverride,
   mihomoHotReloadConfig,
   mihomoRulesDisable,
-  mihomoUpgradeGeo,
   readTextFile,
   saveLocalRules,
   setOverride,
@@ -117,11 +114,14 @@ import {
 } from '@renderer/utils/ipc'
 import { toast } from '@renderer/components/base/toast'
 import {
+  activeOverridesByPriority,
   classifyRuleOrigin,
   isCustomRulesFile,
+  orderWithRuntimeFallback,
   ruleMatchKey,
   sameRule,
-  withoutCustomOccurrences
+  rulesByOrigin,
+  withOriginalRuleOptions
 } from '@renderer/components/rules/rule-provenance'
 import { normalizeRuleType, parseLocalRule } from '../../../shared/local-rules'
 import { type LocalRuleEditor } from '../../../shared/local-config'
@@ -161,6 +161,10 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     [groups, profileProxies]
   )
   const overrideItems = useMemo(() => overrideConfig?.items ?? [], [overrideConfig?.items])
+  const activeYamlOverrides = useMemo(
+    () => activeOverridesByPriority(overrideItems),
+    [overrideItems]
+  )
   const [overrideRevision, setOverrideRevision] = useState(0)
   const [customRuleEntries, setCustomRuleEntries] = useState<IMihomoRulesDetail[]>([])
   const [overrideRuleKeys, setOverrideRuleKeys] = useState<Set<string>>(() => new Set())
@@ -170,7 +174,6 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
   useEffect(() => {
     let cancelled = false
-    const activeYamlOverrides = overrideItems.filter((item) => item.global && item.ext === 'yaml')
     if (activeYamlOverrides.length === 0) {
       setCustomRuleEntries([])
       setOverrideRuleKeys(new Set())
@@ -221,7 +224,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     return () => {
       cancelled = true
     }
-  }, [overrideItems, overrideRevision, t])
+  }, [activeYamlOverrides, overrideRevision, t])
 
   const { appConfig } = useAppConfig()
   const routingRulesEnabled = appConfig?.disableRoutingRules !== true
@@ -258,7 +261,6 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   const [editingOverrideFile, setEditingOverrideFile] = useState<IOverrideItem | null>(null)
   const [deleteConfirmSource, setDeleteConfirmSource] = useState<AppSource | null>(null)
   const [sourceMenuId, setSourceMenuId] = useState<string | null>(null)
-  const [editingGeoSource, setEditingGeoSource] = useState<GeoSourceKey | null>(null)
   const [updatingSourceId, setUpdatingSourceId] = useState<string | null>(null)
   const [ruleToInspect, setRuleToInspect] = useState<{
     rule: IMihomoRulesDetail
@@ -296,10 +298,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       if (updatingSourceId !== null || !source.canUpdate) return
       setUpdatingSourceId(source.id)
       try {
-        if (source.backing === 'geo') {
-          await mihomoUpgradeGeo()
-          toast.success(t('resources.geoData.updateSuccess', `${source.name} updated`))
-        } else if (source.backing === 'profile' && source.profile) {
+        if (source.backing === 'profile' && source.profile) {
           await addProfileItem(source.profile)
           mutateProfileConfig()
           mutateCapabilities()
@@ -323,8 +322,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       mutateProfileConfig,
       mutateOverrideConfig,
       mutateCapabilities,
-      mutate,
-      t
+      mutate
     ]
   )
 
@@ -654,11 +652,8 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
       if (ruleToEdit.isOverride) {
         successMessage = t('rules.toast.overrideUpdated', 'Updated override rule')
         let updated = false
-        const activeYamlOverrides = overrideItems.filter(
-          (item) => item.global && isCustomRulesFile(item)
-        )
-
         for (const item of activeYamlOverrides) {
+          if (!isCustomRulesFile(item)) continue
           try {
             const raw = await getOverride(item.id, 'yaml')
             const doc = parse(raw) as Record<string, unknown> | null
@@ -670,7 +665,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                 sameRule(parseLocalRule(entry), ruleToEdit.rule)
               )
               if (matchIdx >= 0) {
-                rulesList[matchIdx] = newRuleStr
+                rulesList[matchIdx] = withOriginalRuleOptions(rulesList[matchIdx], newRuleStr)
                 doc['+rules'] = rulesList
                 await setOverride(item.id, 'yaml', stringify(doc))
                 rollback = async () => {
@@ -718,10 +713,8 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   }
 
   const handleDeleteOverrideRule = async (rule: IMihomoRulesDetail): Promise<void> => {
-    const activeYamlOverrides = overrideItems.filter(
-      (item) => item.global && isCustomRulesFile(item)
-    )
     for (const item of activeYamlOverrides) {
+      if (!isCustomRulesFile(item)) continue
       try {
         const raw = await getOverride(item.id, 'yaml')
         const doc = parse(raw) as Record<string, unknown> | null
@@ -762,19 +755,24 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     }
   }
 
-  const baseFilteredRules = useMemo<IMihomoRulesDetail[]>(() => {
-    let result = editing ? allRules : withoutCustomOccurrences(allRules, customRuleEntries)
+  const { sourceRules, manualRules } = useMemo(
+    () =>
+      editing
+        ? { sourceRules: allRules, manualRules: [] }
+        : rulesByOrigin(allRules, customRuleEntries, originFilter),
+    [allRules, customRuleEntries, editing, originFilter]
+  )
 
-    if (originFilter.startsWith('geo:')) {
-      const geoKey = originFilter.slice('geo:'.length) as GeoSourceKey
-      result = result.filter((rule) => matchesGeoSourceRule(rule.type, geoKey))
-    } else if (originFilter.startsWith('profile:')) {
+  const baseFilteredRules = useMemo<IMihomoRulesDetail[]>(() => {
+    let result = sourceRules
+
+    if (!editing && originFilter.startsWith('profile:')) {
       const profileId = originFilter.slice('profile:'.length)
       const keys = profileRulesMap[profileId]
       result = keys
         ? result.filter((rule) => keys.has(normalizeSourceRuleKey(rule.type, rule.payload)))
         : []
-    } else if (originFilter.startsWith('override:')) {
+    } else if (!editing && originFilter.startsWith('override:')) {
       const source = overrideItems.find(
         (item) => item.id === originFilter.slice('override:'.length)
       )
@@ -798,8 +796,7 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
     }
     return result
   }, [
-    allRules,
-    customRuleEntries,
+    sourceRules,
     editing,
     originFilter,
     deferredFilter,
@@ -858,24 +855,22 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   }, [filterByNotionRules, baseFilteredRules, inspection])
 
   const baseOverrideRules = useMemo<IMihomoRulesDetail[]>(() => {
-    const base = editing ? [] : customRuleEntries
-    if (deferredFilter === '') return base
-    return base.filter(
+    if (deferredFilter === '') return manualRules
+    return manualRules.filter(
       (rule) =>
         includesIgnoreCase(rule.payload, deferredFilter) ||
         includesIgnoreCase(rule.type, deferredFilter) ||
         includesIgnoreCase(rule.proxy, deferredFilter)
     )
-  }, [customRuleEntries, editing, deferredFilter])
+  }, [manualRules, deferredFilter])
 
   const overrideRules = useMemo(() => {
     const visible = filterByNotionRules(baseOverrideRules)
     return inspection ? visible.filter((r) => matchedRule(inspection, r)) : visible
   }, [filterByNotionRules, baseOverrideRules, inspection])
   const filterDataset = useMemo(
-    () =>
-      originFilter === 'all' ? [...baseOverrideRules, ...baseFilteredRules] : baseFilteredRules,
-    [originFilter, baseOverrideRules, baseFilteredRules]
+    () => [...baseOverrideRules, ...baseFilteredRules],
+    [baseOverrideRules, baseFilteredRules]
   )
   const filterChoices = useMemo(() => getRuleFilterChoices(filterDataset), [filterDataset])
   const filterCounts = useMemo(
@@ -891,21 +886,19 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
   }
 
   const unifiedListItems = useMemo<UnifiedListEntry[]>(() => {
-    const customEntries: UnifiedListEntry[] =
-      originFilter === 'all'
-        ? overrideRules.map((rule, listIndex) => ({
-            kind: 'rule',
-            rule,
-            listIndex,
-            forceOverride: true
-          }))
-        : []
+    const customEntries: UnifiedListEntry[] = overrideRules.map((rule, listIndex) => ({
+      kind: 'rule',
+      rule,
+      listIndex,
+      forceOverride: true
+    }))
     const entries = [
       ...customEntries,
       ...filteredRules.map((rule, listIndex) => ({ kind: 'rule' as const, rule, listIndex }))
     ]
-    return sortRuleEntriesForDisplay(entries, ruleSortBy, ruleSortDirection)
-  }, [filteredRules, overrideRules, originFilter, ruleSortBy, ruleSortDirection])
+    const ordered = orderWithRuntimeFallback(entries, allRules.at(-1))
+    return sortRuleEntriesForDisplay(ordered, ruleSortBy, ruleSortDirection)
+  }, [allRules, filteredRules, overrideRules, ruleSortBy, ruleSortDirection])
 
   const groupedRuleSections = useMemo(() => {
     if (ruleGroupBy === 'none') return null
@@ -1347,141 +1340,155 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
 
       {/* Unified Routing Rule Sources Filter Strip */}
       {!editing && (
-        <ScrollableChipStrip
-          ariaLabel={t('rules.originStrip.ariaLabel', 'Source filters')}
-          stripClassName="gap-1"
-        >
-          <button
-            type="button"
-            data-review-origin="all"
-            onClick={() => setOriginFilter('all')}
-            data-selected={originFilter === 'all'}
-            aria-pressed={originFilter === 'all'}
-            className="filter-tab px-2.5"
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ScrollableChipStrip
+            className="flex-1"
+            ariaLabel={t('rules.originStrip.ariaLabel', 'Source filters')}
+            stripClassName="gap-1"
           >
-            {t('rules.all', 'All')}
-          </button>
-          {ruleSources.map((source) => {
-            const active = originFilter === source.id
-            const isUpdating = updatingSourceId === source.id
-            return (
-              <DropdownMenu
-                key={source.id}
-                open={sourceMenuId === source.id}
-                onOpenChange={(open) => setSourceMenuId(open ? source.id : null)}
-              >
-                <div
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    setSourceMenuId(source.id)
-                  }}
-                  data-selected={active}
-                  className={`filter-tab ${!source.enabled ? 'opacity-55' : ''}`}
-                >
-                  <button
-                    type="button"
-                    data-review-origin={source.id}
-                    aria-pressed={active}
-                    onClick={() =>
-                      setOriginFilter((prev) => (prev === source.id ? 'all' : source.id))
-                    }
-                    className="pl-2.5 pr-1 h-full inline-flex items-center gap-1.5 font-medium"
+            <button
+              type="button"
+              data-review-origin="all"
+              onClick={() => setOriginFilter('all')}
+              data-selected={originFilter === 'all'}
+              aria-pressed={originFilter === 'all'}
+              className="filter-tab px-2.5"
+            >
+              {t('rules.all', 'All')}
+            </button>
+            <button
+              type="button"
+              data-review-origin="overrides"
+              onClick={() => setOriginFilter('overrides')}
+              data-selected={originFilter === 'overrides'}
+              aria-pressed={originFilter === 'overrides'}
+              className="filter-tab px-2.5"
+            >
+              {t('rules.origin.override', 'Override')}
+            </button>
+            {ruleSources
+              .filter((source) => source.backing !== 'geo')
+              .map((source) => {
+                const active = originFilter === source.id
+                const isUpdating = updatingSourceId === source.id
+                return (
+                  <DropdownMenu
+                    key={source.id}
+                    open={sourceMenuId === source.id}
+                    onOpenChange={(open) => setSourceMenuId(open ? source.id : null)}
                   >
-                    <span title={source.name} className="max-w-36 truncate">
-                      {source.name}
-                    </span>
-                  </button>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      disabled={isUpdating}
-                      aria-busy={isUpdating}
-                      title={t('rules.originMenu.manage', {
-                        name: source.name,
-                        defaultValue: `Manage ${source.name}`
-                      })}
-                      aria-label={t('rules.originMenu.manage', {
-                        name: source.name,
-                        defaultValue: `Manage ${source.name}`
-                      })}
-                      className={`px-1.5 h-full inline-flex items-center transition-colors ${
-                        active
-                          ? 'text-primary-foreground/70 hover:text-primary-foreground'
-                          : 'text-default-400 hover:text-foreground'
-                      }`}
+                    <div
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setSourceMenuId(source.id)
+                      }}
+                      data-selected={active}
+                      className={`filter-tab ${!source.enabled ? 'opacity-55' : ''}`}
                     >
-                      {isUpdating ? (
-                        <InlineSpinner className="size-3" />
-                      ) : (
-                        <LuEllipsis className="size-3.5" />
-                      )}
-                    </button>
-                  </DropdownMenuTrigger>
-                </div>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      if (source.backing === 'profile' && source.profile) {
-                        setImportItem(source.profile)
-                      } else if (source.backing === 'override' && source.override) {
-                        setEditingOverrideInfo(source.override)
-                      } else if (source.backing === 'geo' && source.geoKey) {
-                        setEditingGeoSource(source.geoKey)
-                      }
-                    }}
-                  >
-                    {t('profiles.editInfo.title')}
-                  </DropdownMenuItem>
-                  {source.canUpdate && (
-                    <DropdownMenuItem
-                      disabled={updatingSourceId !== null}
-                      onSelect={() => void handleUpdateSource(source)}
-                    >
-                      {t('common.update', 'Update')}
-                    </DropdownMenuItem>
-                  )}
-                  {source.canEditFile && (
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        if (source.backing === 'profile' && source.profile) {
-                          setEditingFileId(source.profile.id)
-                        } else if (source.backing === 'override' && source.override) {
-                          setEditingOverrideFile(source.override)
+                      <button
+                        type="button"
+                        data-review-origin={source.id}
+                        aria-pressed={active}
+                        onClick={() =>
+                          setOriginFilter((prev) => (prev === source.id ? 'all' : source.id))
                         }
-                      }}
-                    >
-                      {t('profiles.editFile.title')}
-                    </DropdownMenuItem>
-                  )}
-                  {source.backing === 'override' && source.override && (
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        const target = source.override
-                        if (!target) return
-                        void updateOverrideItem({ ...target, global: !target.global })
-                      }}
-                    >
-                      {source.enabled
-                        ? t('rules.originMenu.disable', 'Disable')
-                        : t('rules.originMenu.enable', 'Enable')}
-                    </DropdownMenuItem>
-                  )}
-                  {source.canDelete && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        className="text-danger focus:text-danger"
-                        onSelect={() => setDeleteConfirmSource(source)}
+                        className="pl-2.5 pr-1 h-full inline-flex items-center gap-1.5 font-medium"
                       >
-                        {t('common.delete')}
+                        <span title={source.name} className="max-w-36 truncate">
+                          {source.name}
+                        </span>
+                      </button>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          aria-busy={isUpdating}
+                          title={t('rules.originMenu.manage', {
+                            name: source.name,
+                            defaultValue: `Manage ${source.name}`
+                          })}
+                          aria-label={t('rules.originMenu.manage', {
+                            name: source.name,
+                            defaultValue: `Manage ${source.name}`
+                          })}
+                          className={`px-1.5 h-full inline-flex items-center transition-colors ${
+                            active
+                              ? 'text-primary-foreground/70 hover:text-primary-foreground'
+                              : 'text-default-400 hover:text-foreground'
+                          }`}
+                        >
+                          {isUpdating ? (
+                            <InlineSpinner className="size-3" />
+                          ) : (
+                            <LuEllipsis className="size-3.5" />
+                          )}
+                        </button>
+                      </DropdownMenuTrigger>
+                    </div>
+                    <DropdownMenuContent align="start">
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          if (source.backing === 'profile' && source.profile) {
+                            setImportItem(source.profile)
+                          } else if (source.backing === 'override' && source.override) {
+                            setEditingOverrideInfo(source.override)
+                          }
+                        }}
+                      >
+                        {t('profiles.editInfo.title')}
                       </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )
-          })}
-        </ScrollableChipStrip>
+                      {source.canUpdate && (
+                        <DropdownMenuItem
+                          disabled={updatingSourceId !== null}
+                          onSelect={() => void handleUpdateSource(source)}
+                        >
+                          {t('common.update', 'Update')}
+                        </DropdownMenuItem>
+                      )}
+                      {source.canEditFile && (
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            if (source.backing === 'profile' && source.profile) {
+                              setEditingFileId(source.profile.id)
+                            } else if (source.backing === 'override' && source.override) {
+                              setEditingOverrideFile(source.override)
+                            }
+                          }}
+                        >
+                          {t('profiles.editFile.title')}
+                        </DropdownMenuItem>
+                      )}
+                      {source.backing === 'override' && source.override && (
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            const target = source.override
+                            if (!target) return
+                            void updateOverrideItem({ ...target, global: !target.global })
+                          }}
+                        >
+                          {source.enabled
+                            ? t('rules.originMenu.disable', 'Disable')
+                            : t('rules.originMenu.enable', 'Enable')}
+                        </DropdownMenuItem>
+                      )}
+                      {source.canDelete && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-danger focus:text-danger"
+                            onSelect={() => setDeleteConfirmSource(source)}
+                          >
+                            {t('common.delete')}
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )
+              })}
+          </ScrollableChipStrip>
+          <RoutingDatabases />
+        </div>
       )}
 
       {!editing && isRuleFilterBarOpen && (
@@ -1626,9 +1633,6 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
             setDeleteConfirmSource(null)
           }}
         />
-      )}
-      {editingGeoSource && (
-        <EditGeoSourceModal kind={editingGeoSource} onClose={() => setEditingGeoSource(null)} />
       )}
       {serviceReview && (
         <ServiceRouteDialog
@@ -2240,7 +2244,9 @@ const Rules: React.FC<RulesProps> = ({ embedded = false }: RulesProps) => {
                 <span className="truncate">
                   {groupedRuleSections ? `${groupedRuleSections.groupsList.length} groups · ` : ''}
                   {unifiedListItems.length.toLocaleString()} rules
-                  {overrideRules.length > 0 ? ` · ${overrideRules.length} overrides` : ''}
+                  {originFilter === 'all' && overrideRules.length > 0
+                    ? ` · ${overrideRules.length} overrides`
+                    : ''}
                 </span>
                 <span className="shrink-0">
                   {ruleGroupBy !== 'none'

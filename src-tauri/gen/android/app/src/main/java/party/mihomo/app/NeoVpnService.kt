@@ -49,7 +49,6 @@ object VpnBridge {
   // Either the service or the activity can be first after Android reclaims the process.
   @Synchronized fun prepareFiles(context: Context) {
     Os.setenv("CLASH_NEO_NATIVE_LIB_DIR", context.applicationInfo.nativeLibraryDir, true)
-    if (context.packageName.endsWith(".smoketest")) Os.setenv("CLASH_NEO_DOMESTIC_DIRECT", "1", true)
     val work = File(context.dataDir, "work")
     for (name in listOf("geoip.metadb", "geosite.dat")) {
       val target = File(work, name)
@@ -204,6 +203,7 @@ class NeoVpnService : VpnService() {
           .addAddress("fdfe:dcba:9876::1", 126).addRoute("::", 0)
           .addDnsServer("172.19.0.2")
           .addDisallowedApplication(packageName)
+        ConnectionOwners.start(applicationContext)
         if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
         val tun = checkNotNull(builder.establish()) { "VPN permission expired" }
         descriptor = tun
