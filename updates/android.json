@@ -1,18 +1,18 @@
 [
   {
-    "tag_name": "android-v2.1.8",
-    "html_url": "https://github.com/aytoast/clash-neo/releases/tag/android-v2.1.8",
+    "tag_name": "android-v2.1.18",
+    "html_url": "https://github.com/aytoast/clash-neo/releases/tag/android-v2.1.18",
     "draft": false,
     "prerelease": false,
-    "body": "Stable release for Android ARM64 devices. Updates from 2.1.6 and 2.1.7 in place with the same package ID and signing certificate.\n\n- Settings, the guide and the release button now link to aytoast/clash-neo, the repository already used by background checks.\n- Automatic checks continue in the background. Neo verifies the package, signing certificate, version, size and SHA-256. Automatic installation waits until the VPN is idle.\n\nFrom 2.1.7, use the built-in updater. From 2.1.6, install this APK over the existing app and open it once. Under Settings → General & Window, keep Auto Check Update and Silent Update enabled. Use Update permission to allow installs from Clash Neo. Android may still request confirmation.\n\n2.1.7 可在应用内更新。2.1.6 请直接覆盖安装此 APK，保留原应用和配置，安装后打开一次。进入 Settings → General & Window，开启自动检查更新和静默更新，点“安装更新权限”进入系统设置。系统可能要求你确认安装。",
+    "body": "Stable release for Android ARM64. Install over the existing Android build to keep your profiles and settings. The package ID and signing certificate match 2.1.8.\n\n- Routing now separates manual overrides from profile rules. Choose Override to edit a manual rule, or Databases to manage GeoIP, GeoSite, MMDB and ASN.\n- An override with MATCH changes the fallback while keeping specific profile rules in effect. Review the match order after updating if you previously used a catch-all override.\n- App-specific direct routes can run inside the VPN using PROCESS-NAME rules. Personal routing lists are not bundled.\n- Activity shows recent connection attempts and delays. Optional on-device history keeps ordinary records for 24 hours and issues for 7 days. It can include domains and application IDs. History is off by default. TCP retransmissions are diagnostic signals, not an end-to-end packet loss measurement.\n- Use the Android Quick Settings tile to toggle the VPN. Automatic installation waits until the VPN is idle.\n\nAndroid ARM64 稳定版。沿用 2.1.8 的应用包名和签名，直接覆盖安装即可保留配置。\n\n- 在 Routing 的 Override 中查看和编辑手动规则。右侧 Databases 统一管理 GeoIP、GeoSite、MMDB 和 ASN。\n- Override 中的 MATCH 只覆盖兜底策略，Profile 的具体规则仍参与匹配。此前使用过全局兜底规则的用户，建议更新后检查匹配顺序。\n- 支持在 VPN 内按应用包名指定直连，安装包不含个人分流名单。\n- Activity 可查看近期连接尝试和延迟。可选的本地诊断历史默认关闭，开启后可能记录域名和应用标识，普通记录保留 24 小时，异常记录保留 7 天。\n- 支持通过 Android 快捷设置开关 VPN。自动安装会等到 VPN 空闲。\r\n",
     "assets": [
       {
-        "name": "clash-neo-android-2.1.8-arm64-v8a.apk",
-        "browser_download_url": "https://github.com/aytoast/clash-neo/releases/download/android-v2.1.8/clash-neo-android-2.1.8-arm64-v8a.apk",
-        "digest": "sha256:6cebf4093e75bf699c0c6c7d22dc8cc5e3adbff3c7a3bea24e10ed8be20e3f21",
-        "size": 34647575,
+        "name": "clash-neo-android-2.1.18-arm64-v8a.apk",
+        "browser_download_url": "https://github.com/aytoast/clash-neo/releases/download/android-v2.1.18/clash-neo-android-2.1.18-arm64-v8a.apk",
+        "digest": "sha256:bfbcf5dd6f671831ab9d65aef4b6870959de37ba8c3685efba1d482bb79b17e2",
+        "size": 34700935,
         "state": "uploaded",
-        "created_at": "2026-12-29T04:12:34Z"
+        "created_at": "2027-01-01T11:58:29Z"
       }
     ]
   }
